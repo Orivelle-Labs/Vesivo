@@ -234,7 +234,7 @@ impl Service {
         let mid = s(&op["arguments"]["parentMessageId"]);
         let rows =
             self.read_reply_reactions(s(&ctx["policy"]["readGrantId"]), s(&op["chatId"]), &[mid])?;
-        self.reaction_operation(ctx, exact.is_none())?;
+        self.reaction_operation(ctx, ctx["toolName"] == "messages_react_reconcile")?;
         Ok(matches_readback(&rows[mid], op, exact, self.now()))
     }
 
@@ -245,7 +245,18 @@ impl Service {
         if name == "messages_react_reconcile" {
             let op = self.reaction_operation(ctx, true)?;
             self.reaction_source(ctx)?;
-            return Ok(if self.verify_reaction(&op, ctx, None)? {
+            // A later addition of the same emoji is a different action. Only
+            // a write with no platform receipt can use the operation window.
+            let exact = if op["status"] == "accepted" {
+                let at = &op["result"]["data"]["actionTimeMs"];
+                if !integer(at, n(&op["createdAtMs"]), self.now()) {
+                    return Ok(receipt(&op, "unknown", "unknown"));
+                }
+                Some(n(at))
+            } else {
+                None
+            };
+            return Ok(if self.verify_reaction(&op, ctx, exact)? {
                 receipt(&op, "verified", "success")
             } else {
                 receipt(&op, "unknown", "unknown")
@@ -276,7 +287,9 @@ impl Service {
                 if self.verify_reaction(&op, ctx, Some(at)).unwrap_or(false) {
                     receipt(&op, "verified", "success")
                 } else {
-                    receipt(&op, "accepted", "unknown")
+                    let mut pending = receipt(&op, "accepted", "unknown");
+                    pending["data"]["actionTimeMs"] = json!(at);
+                    pending
                 }
             }
         })

@@ -22,7 +22,7 @@
 | macOS | 正式版标识 `app.vesivo.client`，默认使用 `~/Library/Application Support/Vesivo`，开发版和工程包用[独立目录](../development/build-and-release.md#本地开发)。[飞书登录](feishu.md#账号和凭据)和 [API Key](models-and-credentials.md#凭据和配置变更)在应用目录内各自保存。目录备份含密文和解密密钥，不含钥匙串中的 ChatGPT 授权与飞书登记恢复凭据。 |
 | Windows x64 工程版 | 当前用户本地应用数据目录下，调试版使用 `Vesivo-Development`，安装包使用 `Vesivo-Engineering`。两者都拒绝 `VESIVO_DATA_DIR` 覆盖。模型凭据由桌面用户保管，[飞书服务](feishu.md#windows-专用账户)有单独的账户和目录。正式目录 `Vesivo` 保留，凭据不自动迁移。 |
 
-推理时，获准的消息、任务、资料或记忆会发给选择的模型。发消息、创建日程等操作还要核对[飞书权限和本机会话许可](feishu.md#资料消息和日历)。
+推理时，获准的消息、图片、[本人表情回应](agent.md#表情回应)、任务、资料或记忆会发给所选模型。发消息、添加表情和创建日程等操作还要核对[飞书权限和本机会话许可](feishu.md#资料消息和日历)。
 
 ### 统计与清理
 

@@ -32,7 +32,9 @@ test('source conflicts, multiple wiki nodes and more than ten documents are refu
 });
 
 test('only official HTTPS docx/wiki links are normalized and accepted', () => {
-  for (const link of ['http://fixture.feishu.cn/wiki/node_fixture', 'https://feishu.cn.evil.invalid/wiki/node_fixture', 'https://user:secret@fixture.feishu.cn/wiki/node_fixture', 'https://fixture.feishu.cn:8443/wiki/node_fixture', 'https://fixture.feishu.cn/wiki/node_fixture/extra', 'https://fixture.feishu.cn/drive/node_fixture']) {
+  assert.deepEqual(parseDocumentSources(DOCX + '?share=fixture#position\n' + DOCX), { doc_direct: DOCX });
+  assert.throws(() => parseDocumentSources('doc_direct'));
+  for (const link of ['http://fixture.feishu.cn/docx/doc_direct', 'https://feishu.cn.evil.invalid/wiki/node_fixture', 'https://user:secret@fixture.feishu.cn/wiki/node_fixture', 'https://fixture.feishu.cn:8443/wiki/node_fixture', 'https://fixture.feishu.cn/wiki/node_fixture/extra', 'https://fixture.feishu.cn/drive/node_fixture']) {
     assert.throws(() => parseDocumentLinks(link));
   }
   assert.equal(parseDocumentLinks('https://feishu.cn/wiki/node_fixture?share=fixture').wikiSourceUrl, 'https://feishu.cn/wiki/node_fixture');

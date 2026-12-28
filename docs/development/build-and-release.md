@@ -55,10 +55,11 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.local/clang-module-cache"
 
 | 工作流 | 触发和输出 |
 | --- | --- |
-| [macOS CI](../../.github/workflows/build.yml) | 推送或 PR 到 `develop` 运行回归。目标为 `main` 时走工程 ZIP 构建与验包，跳过[常规回归](../../.github/actions/prepare-native/action.yml)。支持手动运行，无发行签名权限 |
+| [macOS CI](../../.github/workflows/build.yml) | 推送或 PR 到 `develop` 运行[常规回归](../../.github/actions/prepare-native/action.yml)。目标为 `main` 时跳过回归，构建并验证工程 ZIP。支持手动运行，无发行签名权限 |
 | [自签名测试包](../../.github/workflows/macos-self-signed.yml) | 仅在 `main` 手动运行，生成需要手动升级的 DMG |
 | [macOS 正式版](../../.github/workflows/release.yml) | 推送稳定标签 `vX.Y.Z` 后执行来源检查、回归、签名和发布。在 `main` 手动指定标签只演练 |
-| [Windows 工程验收](../../.github/workflows/windows.yml) | 回归、服务、桌面与安装验证见[验收清单](../testing/windows.md)。[加密测试包](windows.md#通过-actions-获取测试包)另行构建，不进入正式发布 |
+| [Windows 工程验收](../../.github/workflows/windows.yml) | 推送到 `develop` 或 PR 到 `develop`、`main` 均运行[四项验收](../testing/windows.md#自动验收)，上传回执。另见专用分支和手动入口 |
+| [Windows 测试包](../../.github/workflows/windows-test-installer.yml) | 在 `develop` 手动指定接收方公钥，验证安装包后交付[加密附件](windows.md#通过-actions-获取测试包)。普通 `develop` 推送不会生成测试包 |
 
 macOS 自签名测试包与正式包都在 `codesign` 环境使用 `CODESIGN_CERTIFICATE_P12_BASE64` 和 `CODESIGN_CERTIFICATE_PASSWORD` 签署应用。正式流程另用 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 签署更新归档，把仓库变量 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY` 编入正式应用。旧客户端依赖固定证书与更新公钥。两份私钥分开保管，只有发布作业需要仓库内容写权限。
 

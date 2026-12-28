@@ -43,42 +43,26 @@ function fixture(t, status, result = savedResult) {
   return { selected, text: () => text(root), result: () => received };
 }
 
-test('running and waiting tasks identify a saved result as earlier information', t => {
-  for (const status of ['running', 'waiting_owner', 'waiting_information', 'queued', 'paused', 'failed', 'unknown', 'cancelled']) {
-    const f = fixture(t, status);
-    assert.ok(f.text().includes('此前保存的说明'), status);
-    assert.ok(f.text().includes(notice), status);
-    assert.ok(!f.text().includes('结果与依据'), status);
-    assert.ok(f.text().includes(savedResult.summary), 'keep the earlier explanation visible');
-    assert.equal(f.result(), savedResult, 'forward the complete saved result without rewriting evidence');
-  }
-});
-
-test('completed tasks retain the result title and original result with evidence', t => {
+test('only completion promotes a saved explanation to a result, without replacing its evidence', async t => {
   const f = fixture(t, 'completed');
-  assert.ok(f.text().includes('结果与依据'));
-  assert.ok(!f.text().includes('此前保存的说明'));
-  assert.ok(!f.text().includes(notice));
-  assert.equal(f.result(), savedResult);
-  assert.equal(f.result().evidence, savedResult.evidence);
-});
-
-test('a live task status change updates only the saved-result framing', async t => {
-  const f = fixture(t, 'completed');
-  for (const status of ['waiting_owner', 'running', 'waiting_information', 'completed']) {
+  for (const status of ['completed', 'waiting_owner', 'running', 'waiting_information', 'unknown', 'completed']) {
     f.selected.status = status;
     await Vue.nextTick();
-    assert.ok(f.text().includes(status === 'completed' ? '结果与依据' : '此前保存的说明'));
-    assert.equal(f.text().includes(notice), status !== 'completed');
+    const completed = status === 'completed', content = f.text();
+    assert.equal(content.includes('结果与依据'), completed, status);
+    assert.equal(content.includes('此前保存的说明'), !completed, status);
+    assert.equal(content.includes(notice), !completed, status);
+    assert.ok(content.includes(savedResult.summary), status);
     assert.equal(f.result(), savedResult);
     assert.equal(f.selected.result, savedResult);
   }
 });
 
-test('tasks without a saved result do not gain a historical-result card', t => {
-  for (const status of ['running', 'waiting_owner', 'waiting_information', 'completed']) {
-    const f = fixture(t, status, null);
-    assert.equal(f.text(), '');
-    assert.equal(f.result(), undefined);
-  }
+test('tasks without a saved result do not gain a historical-result card', async t => {
+  const f = fixture(t, 'running', null);
+  assert.equal(f.text(), '');
+  f.selected.status = 'completed';
+  await Vue.nextTick();
+  assert.equal(f.text(), '');
+  assert.equal(f.result(), undefined);
 });

@@ -93,19 +93,6 @@ async function assertNoRetryOrRefund(h, before) {
   assert.equal(h.state.platformTools, 0);
 }
 
-test('native auth reply keeps verified Feishu identity and reports model settings while preserving the unknown hold', async t => {
-  let native;
-  native = new NativeModel(frame => {
-    if (frame.event === 'model') native.receive({ callId: frame.request.callId, ok: false, error: { kind: 'auth', message: RAW, diagnosticCode: 'untrusted-cause' } });
-  });
-  t.after(() => native.close());
-  const h = fixture(t, (request, options) => native.complete(request, options));
-  await h.start();
-  const before = assertModelAuth(h, 'failed');
-  assert.equal(native.pending.size, 0);
-  await assertNoRetryOrRefund(h, before);
-});
-
 test('rejected model auth is sanitized in both task and step without retrying or refunding its unknown hold', async t => {
   const h = fixture(t, async () => { throw authError(); });
   await h.start();
@@ -124,15 +111,30 @@ const nativeAuthCases = [
   { message: '模型凭据读取未完成（vault_call/returned_auth_failed），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_auth_failed', reason: '模型凭据的系统授权未通过，请核对钥匙串授权。任务和已用额度已保留。' },
   { message: '模型凭据读取未完成（vault_call/returned_other），模型请求未发送。', diagnosticCode: 'model_auth_credential_vault_call_returned_other', reason: '模型凭据读取失败，请核对系统钥匙串授权和模型设置。任务和已用额度已保留。' },
 ];
-for (const expected of nativeAuthCases) test('native fixed auth vocabulary retains only ' + expected.diagnosticCode + ' and keeps the unknown hold', async t => {
-  let native;
-  native = new NativeModel(frame => {
-    if (frame.event === 'model') native.receive({ callId: frame.request.callId, ok: false, error: { kind: 'auth', message: expected.message, diagnosticCode: RAW } });
+test('only the exact native auth vocabulary determines diagnostic codes and owner guidance', () => {
+  for (const {message,diagnosticCode,reason} of nativeAuthCases) {
+    assert.deepEqual(modelAuthDiagnostic({kind:'auth',message,diagnosticCode:RAW}),
+      {message,code:diagnosticCode,reason}, diagnosticCode);
+  }
+});
+
+// The bridge and ledger handle all recognized codes alike. Exercise a fixed
+// message, a credential-stage message and the unrecognized fallback end to end.
+for (const expected of [
+  nativeAuthCases.find(c => c.diagnosticCode === 'model_auth_http_401_403'),
+  nativeAuthCases.find(c => c.diagnosticCode === 'model_auth_credential_vault_call_returned_user_cancelled'),
+  {message:RAW},
+]) test('native auth retains Feishu identity and unknown usage for ' + (expected.diagnosticCode ?? 'private errors'), async t => {
+  const native = new NativeModel(frame => {
+    if (frame.event === 'model') native.receive({ callId: frame.request.callId, ok: false,
+      error: { kind: 'auth', message: expected.message, diagnosticCode: RAW } });
   });
   t.after(() => native.close());
   const h = fixture(t, (request, options) => native.complete(request, options));
   await h.start();
-  await assertNoRetryOrRefund(h, assertModelAuth(h, 'failed', expected));
+  const before = assertModelAuth(h, 'failed', expected);
+  assert.equal(native.pending.size, 0);
+  await assertNoRetryOrRefund(h, before);
 });
 
 test('fixed auth vocabulary is also scoped and recorded safely when model.complete rejects', async t => {

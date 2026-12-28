@@ -6,9 +6,14 @@
 
 ## 账号和凭据
 
-首次连接和续授权默认申请读取表情回应的 `im:message.reactions:read`。旧账号缺少这一项，或飞书明确返回缺少该权限时，概览和账号面板引导本人补授权。普通收信沿用已有的会话和消息权限。同一应用重新授权会保留已授予的工具范围，新应用从基础权限开始。
+首次连接和续授权默认申请[会话、消息及表情读取权限](../../crates/vesivo-core/src/feishu.rs)。同一应用续授权会保留已授予的工具范围，新应用从基础权限开始。以下权限均需结合当前账号和会话许可核对。
 
-[飞书添加表情回应接口](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-reaction/create)可用已有的 `im:message` 或 `im:message.reactions:write_only`。不新增默认写入范围。Vesivo 同时要求表情读取权限，并只在本人单条确认后添加，未开放删除。
+| 操作 | 飞书权限和本机限制 |
+| --- | --- |
+| 收信 | 需要 `im:chat:read`、`im:message` 和对应的私聊或群聊读取权限。仅缺少表情读取权限时仍可收信。 |
+| 判断已有回应 | 需要 `im:message.reactions:read`。飞书明确拒绝该权限后，[连接服务](../../crates/vesivo-core/src/feishu/connection.rs)会为当前账号保留缺权状态，直至重新授权。刷新本机登录信息不能恢复这一权限。 |
+| 发送文字 | 需单独授权 `im:message.send_as_user`。自动发送还要求能核对本人是否已用表情回应。见[发送确认与派发](agent.md#发送确认与派发)。 |
+| [添加表情](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-reaction/create) | 除表情读取权限外，需已有的 `im:message` 或 `im:message.reactions:write_only`。青雀只在本人逐条确认后添加，不提供删除操作。见[表情回应](agent.md#表情回应)。 |
 
 [连接服务](../../crates/vesivo-core/src/feishu/connection.rs)通过[锁定版本的官方 CLI](../../config/cli-lock.json)管理应用配置和本人登录。[首次配置](../../crates/vesivo-core/src/feishu/preparation.rs)与账号授权分步进行。受控窗口使用非持久会话，限制导航和外部跳转。组织审批尚未完成时，已建立的登录可以保留，缺少的权限仍不可用。
 
@@ -85,7 +90,7 @@ Windows 工程版使用[官方 CLI 原包](../../config/windows-assets.json)。W
 | 表情回应 | [逐条确认与回读](../../crates/vesivo-core/src/inbox/reaction_send.rs)核对本人、表情类型、原消息与现有回应。提交后比对平台返回的操作者和时间，再读取本人回应。回执不明时只核对原操作。 |
 | 日程 | 限本人主日历。查空闲、创建事件和邀请指定用户分别判断，邀请状态与对方实际答复分开记录。 |
 
-发送、回复、创建事件和邀请各有操作记录。结果不明时沿用原操作核对，见[执行与核验](agent.md#执行与核验)。
+发送文字、添加表情、创建日程和邀请各有操作记录。结果不明时沿用原操作核对，见[执行与核验](agent.md#执行与核验)。
 
 ## Web 授权与长连接试验
 

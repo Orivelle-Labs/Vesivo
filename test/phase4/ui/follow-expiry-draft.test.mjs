@@ -208,15 +208,28 @@ test('switching conversations loads their saved expiry and an earlier save reply
   await f.select('合成会话 B'); assert.equal(f.input().value, later); assert.equal(f.calls.length, 1);
 });
 
-test('change-committed expiry survives unpausing and is sent by the separate explicit save', async t => {
-  const f = fixture(t); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
+const futureMs = new Date(future).getTime();
+for (const [scenario, saved, edit, expected] of [
+  ['setting an expiry', null, future, futureMs],
+  ['leaving an expiry unchanged', futureMs, undefined, futureMs],
+  ['clearing an expiry', futureMs, '', null],
+]) test('unpausing uses only the saved permission before explicit save when ' + scenario, async t => {
+  const f = fixture(t, saved);
+  f.client.snapshot = f.snapshot('chat-a', { paused: true });
+  await f.select('合成会话 A');
   f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
-  await f.edit(future, 'change'); assert.equal(f.input().value, future);
-  await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
-  assert.equal(f.calls.length, 2); assert.equal(f.calls[0].params.paused, false);
-  assert.equal(f.calls[0].params.expiresAtMs, null, 'pause uses only the saved permission; it must not approve the draft');
-  assert.equal(f.calls[1].params.expiresAtMs, new Date(future).getTime());
-  assert.equal(f.client.snapshot.chats[0].expiresAtMs, new Date(future).getTime());
+  if (edit !== undefined) {
+    await f.edit(edit, 'change');
+    assert.equal(f.input().value, edit);
+  }
+  await f.click('暂停这个会话'); await f.settle();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].params.paused, false);
+  assert.equal(f.calls[0].params.expiresAtMs, saved);
+  await f.save(); await f.settle();
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].params.expiresAtMs, expected);
+  assert.equal(f.client.snapshot.chats[0].expiresAtMs, expected);
 });
 
 test('pause and save capture the actual committed control value even without a model input event', async t => {
@@ -228,21 +241,6 @@ test('pause and save capture the actual committed control value even without a m
   assert.equal(f.input().value, future); assert.equal(f.calls[0].params.expiresAtMs, null);
   await f.edit(later, 'blur'); await f.save(); await f.settle();
   assert.equal(f.calls[1].params.expiresAtMs, new Date(later).getTime());
-});
-
-test('an existing saved expiry is preserved by unpause and save without an expiry edit', async t => {
-  const f = fixture(t, new Date(future).getTime()); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
-  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
-  await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
-  assert.deepEqual(f.calls.map(request => request.params.expiresAtMs), [new Date(future).getTime(), new Date(future).getTime()]);
-});
-
-test('change-committed clearing stays nullable and only the explicit save removes the stored expiry', async t => {
-  const f = fixture(t, new Date(future).getTime()); f.client.snapshot = f.snapshot('chat-a', { paused: true }); await f.select('合成会话 A');
-  f.port.respond = async request => ({ ok: true, data: f.snapshot('chat-a', request.params) });
-  await f.edit('', 'change'); await f.click('暂停这个会话'); await f.settle(); await f.save(); await f.settle();
-  assert.deepEqual(f.calls.map(request => request.params.expiresAtMs), [new Date(future).getTime(), null]);
-  assert.equal(f.client.snapshot.chats[0].expiresAtMs, null);
 });
 
 test('an incomplete native date does not silently save null after unpausing', async t => {
