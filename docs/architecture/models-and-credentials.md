@@ -31,6 +31,19 @@ API 和 ChatGPT 登录都由模型服务决定单次输出上限。任务推理�
 
 [原生模型请求](../../src-tauri/src/agent_model.rs)核对配置指纹，处理凭据、取消与响应归一化。Responses 事件处理见 [responses.rs](../../src-tauri/src/responses.rs)。结果还需通过[工具与用量检查](agent.md#执行与核验)。
 
+### 模型调用的内部诊断
+
+开启诊断日志时，[调用记录](../../crates/vesivo-core/src/agent/inference.rs)在 `agent_calls.usage_json` 的 `diagnosticCode` 字段保存以下分类。任务界面、诊断日志界面和导出摘要沿用原有提示。诊断不保存原始响应、工具参数或消息正文。暂停日志后停止新增这些分类，清空或到期时移除分类并保留用量记录。
+
+| 内部代码 | 触发条件 |
+| --- | --- |
+| `model_response_incomplete` | 响应或输出项未完成、响应中途结束，或没有可用正文和工具调用 |
+| `model_tool_call_id_missing` | 工具调用缺少可用的非空字符串 `call_id` |
+| `model_tool_arguments_invalid` | `arguments` 缺失、类型错误或无法解析成 JSON 对象 |
+| `model_usage_inconsistent` | 用量字段格式或数值无效，或报告的总量小于已报告的输入和输出之和 |
+
+仅缺少总用量时仍按用量未完整报告处理。上述分类不会触发重试或放行工具调用。
+
 ## 凭据和配置变更
 
 [ModelStore](../../src-tauri/src/model.rs)管理 API 地址、选模和凭据引用。[登录流程](../../src-tauri/src/model_login.rs)负责 ChatGPT 回调与身份识别。[模型目录](../../src-tauri/src/model/catalog.rs)处理模型列表。工作进程无需持有模型原始密钥。

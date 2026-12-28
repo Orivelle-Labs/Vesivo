@@ -40,6 +40,24 @@ fn diagnostic_envelope(reply: &V) -> bool {
             })
         })
 }
+// Accept only the native bridge's closed error type for the current call.
+// The provider's message, raw arguments and usage payload are never copied.
+fn protocol_diagnostic(reply: &V, expected: &V) -> Option<ModelProtocolDiagnostic> {
+    let error = &reply["error"];
+    if !diagnostic_envelope(reply)
+        || reply["callId"] != expected["callId"]
+        || reply
+            .get("modelFingerprint")
+            .is_some_and(|fp| *fp != expected["modelFingerprint"])
+        || error["kind"] != "protocol"
+        || !error["message"].is_string()
+        || !error["protocolDiagnostic"].is_string()
+        || error.as_object()?.len() != 3
+    {
+        return None;
+    }
+    serde_json::from_value(error["protocolDiagnostic"].clone()).ok()
+}
 fn diagnostic(error: &V) -> V {
     let kind = s(&error["kind"]);
     let msg = s(&error["message"]);
@@ -456,6 +474,17 @@ impl Service {
                 }
             }
         }
+        let protocol_problem = if success {
+            (!coherent).then_some(ModelProtocolDiagnostic::UsageInconsistent)
+        } else {
+            protocol_diagnostic(&reply, p)
+        };
+        if let Some(code) = protocol_problem
+            && self.diagnostic_logging_enabled()
+        {
+            ledger["diagnosticCode"] = json!(code);
+            ledger["known"] = json!(false);
+        }
         if !success {
             let source = if reply["ok"] == false && reply["callId"] == id {
                 &reply["error"]
@@ -631,6 +660,36 @@ mod tests {
             json!({"totalTokens":9007199254740992_i64}),
         ] {
             assert!(!valid_usage(&v))
+        }
+    }
+    #[test]
+    fn protocol_diagnostics_require_a_closed_failure_for_the_same_call_and_model() {
+        let expected = json!({"callId":"bound","modelFingerprint":"model"});
+        let failure = json!({"callId":"bound","ok":false,"error":{"kind":"protocol","message":"never copied","protocolDiagnostic":"model_tool_arguments_invalid"}});
+        assert_eq!(
+            protocol_diagnostic(&failure, &expected),
+            Some(ModelProtocolDiagnostic::ToolArgumentsInvalid)
+        );
+        for patch in [
+            json!({"callId":"other"}),
+            json!({"modelFingerprint":"other"}),
+            json!({"ok":true}),
+            json!({"extra":"secret"}),
+        ] {
+            assert_eq!(
+                protocol_diagnostic(&merged(failure.clone(), &patch), &expected),
+                None
+            );
+        }
+        for patch in [
+            json!({"kind":"auth"}),
+            json!({"raw":"secret"}),
+            json!({"protocolDiagnostic":"model_arbitrary_private_string"}),
+            json!({"protocolDiagnostic":{"model_tool_arguments_invalid":null}}),
+        ] {
+            let mut reply = failure.clone();
+            extend(&mut reply["error"], patch);
+            assert_eq!(protocol_diagnostic(&reply, &expected), None);
         }
     }
     #[test]

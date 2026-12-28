@@ -18,6 +18,7 @@ pub struct NativeError {
     pub message: &'static str,
     pub(crate) http_diagnostic: Option<crate::http_rejection::HttpDiagnostic>,
     pub(crate) api_local_diagnostic: Option<crate::agent_model::ApiLocalDiagnostic>,
+    pub(crate) protocol_diagnostic: Option<vesivo_core::ModelProtocolDiagnostic>,
 }
 impl NativeError {
     pub fn new(kind: &'static str, message: &'static str) -> Self {
@@ -26,7 +27,15 @@ impl NativeError {
             message,
             http_diagnostic: None,
             api_local_diagnostic: None,
+            protocol_diagnostic: None,
         }
+    }
+    pub(crate) fn with_protocol_diagnostic(
+        mut self,
+        diagnostic: vesivo_core::ModelProtocolDiagnostic,
+    ) -> Self {
+        self.protocol_diagnostic = Some(diagnostic);
+        self
     }
     pub(crate) fn with_http_diagnostic(
         mut self,
@@ -46,6 +55,9 @@ impl NativeError {
         let mut value = json!({"kind":self.kind,"message":self.message});
         if let Some(diagnostic) = self.http_diagnostic {
             value["httpDiagnostic"] = json!(diagnostic);
+        }
+        if let Some(diagnostic) = self.protocol_diagnostic {
+            value["protocolDiagnostic"] = json!(diagnostic);
         }
         value
     }
