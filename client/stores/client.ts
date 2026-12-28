@@ -155,6 +155,14 @@ export const useClientStore = defineStore('client', () => {
   const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
   const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
   const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
+  const connectionInterrupted = computed(() => {
+    const c = snapshot.value?.connection;
+    if (!ownedFeishuProfile.value || !c?.accountAlias || c.replacingApp || c.configState !== 'ready'
+        || c.identityState !== 'unverified') return false;
+    // A newly issued grant still awaits the normal identity check.
+    if (c.oauthState === 'complete' || c.oauthState === 'partial') return c.refresh?.status !== 'reported';
+    return ['network_error','expired','needs_authorization','security_confirmation_required'].includes(c.oauthState);
+  });
   const connectionPrompt = computed(() => {
     const c = snapshot.value?.connection;
     if (c?.identityState === 'restoring') return { action: '正在自动登录…', note: '正在核对飞书账号…' };
@@ -612,5 +620,5 @@ export const useClientStore = defineStore('client', () => {
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
-    selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
+    selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

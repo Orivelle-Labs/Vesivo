@@ -318,6 +318,31 @@ function reviewRenderer(client) {
   };
 }
 
+test('only a previously bound Feishu account with an interrupted login needs a warning',t=>{
+  const {client,initial}=replyFixture(t);
+  const show=patch=>{
+    client.snapshot={...initial,connection:{...initial.connection,configState:'ready',identityState:'unverified',
+      readReady:false,oauthState:'complete',refresh:{status:'local_metadata'},...patch}};
+    return client.connectionInterrupted;
+  };
+  for (const oauthState of ['complete','partial','network_error','expired','needs_authorization','security_confirmation_required']) {
+    assert.equal(show({oauthState}),true,oauthState);
+    assert.equal(show({oauthState,accountAlias:null}),false,'first login: '+oauthState);
+  }
+  for (const oauthState of ['disconnected','cancelled','declined_by_owner','waiting_browser','polling']) {
+    assert.equal(show({oauthState}),false,oauthState);
+  }
+  for (const patch of [
+    {identityState:'restoring'}, {identityState:'awaiting_confirmation'}, {identityState:'mismatch'},
+    {identityState:'verified',oauthState:'partial'}, {refresh:{status:'reported'}}, {replacingApp:true},
+    {configState:'preparing'}, {independentStorageAccepted:false},
+  ]) assert.equal(show(patch),false,JSON.stringify(patch));
+  assert.equal(show({}),true);
+  assert.equal(client.connectionPrompt.note,'连接飞书后查看会话和任务。');
+  assert.equal(client.connectionLabel,'待重新连接');
+  assert.equal(show({identityState:'verified',readReady:true}),false);
+});
+
 test('a held draft names the actual blocker and keeps its send and review guards', async t => {
   const {client,initial,expiresAtMs}=timedReplyFixture(t);
   client.now=expiresAtMs;
