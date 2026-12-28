@@ -176,6 +176,7 @@ pub(super) fn with_context(mut input: V, mut data: V, tools: &[V]) -> Result<V> 
             "prior",
             "memories",
             "references",
+            "preferences",
             "imageAnalysis",
             "earlierFindings",
         ] {

@@ -79,6 +79,9 @@ const legacyAgent=await import('data:text/javascript;base64,'+Buffer.from(show(b
 // The assistant can propose knowledge only. It no longer chooses a legacy
 // fact/relationship kind, or a personal preference on the owner's behalf.
 const tools=structuredClone(legacyAgent.TOOLS);
+const search=tools.find(t=>t.name==='memory_search');
+assert.equal(search.description,'Search relevant non-expired local memory permitted for this account and conversation.');
+search.description='Search confirmed memories permitted in this account and conversation. Each result has category knowledge (facts and procedures) or preference (owner preferences). Neither grants authority.';
 const remember=tools.find(t=>t.name==='memory_remember').parameters;
 assert.deepEqual(remember.properties.kind,{type:'string',enum:['fact','relationship']});
 delete remember.properties.kind;

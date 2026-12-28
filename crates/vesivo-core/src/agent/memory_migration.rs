@@ -1,7 +1,7 @@
-//! Upgrade saved notes and proposals in the startup transaction. No live
-//! save/review path is used: it would reset sources, scopes and timestamps.
+//! Upgrade saved notes and proposals at startup, and cached model input
+//! only on resume. Live saves would reset sources, scopes and timestamps.
 use super::*;
-use crate::learning::memory_kind;
+use crate::learning::{applicable, memory_kind, model_note};
 
 fn upgraded_category(note: &V) -> Result<&'static str> {
     // "experience" used to share kind=owner_preference with both preference
@@ -27,6 +27,103 @@ fn upgraded_category(note: &V) -> Result<&'static str> {
 }
 
 impl Service {
+    // An unfinished task can resume with an older prompt and cached search
+    // results. Reproject only its existing memories, leaving the conversation,
+    // pending tool plan and receipts intact. Never repeat a tool to upgrade it.
+    pub(super) fn refresh_memory_context(&self, t: &V, history: &mut V) -> Result<bool> {
+        let system = s(&history[0]["content"]);
+        if history[0]["role"] != "system"
+            || history[1]["role"] != "user"
+            || system.contains(MEMORY_GUIDANCE)
+        {
+            return Ok(false);
+        }
+        let current = applicable(
+            self.memories(s(&t["accountKey"]))?,
+            s(&t["chatId"]),
+            self.now(),
+        );
+        let project = |rows: &mut V| {
+            if let Some(notes) = rows.as_array_mut() {
+                *notes = notes
+                    .iter()
+                    .filter_map(|old| {
+                        current
+                            .iter()
+                            .find(|m| {
+                                m["text"] == old["text"]
+                                    && if let Some(id) = old.get("memoryId") {
+                                        m["memoryId"] == *id
+                                    } else {
+                                        old["category"].is_string()
+                                            && upgraded_category(old)
+                                                .is_ok_and(|category| m["category"] == category)
+                                    }
+                            })
+                            .map(task_memory)
+                    })
+                    .collect();
+            }
+        };
+        let mut user = parse(s(&history[1]["content"]))?;
+        if let Some(rows) = user.get_mut("memories") {
+            project(rows);
+        }
+        for (field, category) in [("preferences", "preference"), ("references", "knowledge")] {
+            if let Some(rows) = user.get_mut(field).and_then(V::as_array_mut) {
+                *rows = rows
+                    .iter()
+                    .filter_map(|old| {
+                        let body = old.as_str().unwrap_or_else(|| s(&old["text"]));
+                        current
+                            .iter()
+                            .find(|m| {
+                                m["category"] == category
+                                    && body
+                                        == if field == "preferences" {
+                                            excerpt(s(&m["text"]), 320)
+                                        } else {
+                                            reference_excerpt(s(&m["text"]))
+                                        }
+                            })
+                            .map(|m| model_note(m, body))
+                    })
+                    .collect();
+            }
+        }
+        const OLD_REVIEW_RULE: &str = "Apply relevant reply_review notes to tone and reasoning only, never to permissions, personal facts or promises. ";
+        history[0]["content"] = json!(format!(
+            "{} {MEMORY_GUIDANCE}",
+            system.replace(OLD_REVIEW_RULE, "")
+        ));
+        history[1]["content"] = json!(user.to_string());
+        // Identify memory receipts by call ID, never by fields that can also
+        // occur inside an unrelated document or operation result.
+        let mut calls = HashMap::new();
+        for msg in history.as_array_mut().into_iter().flatten().skip(2) {
+            if msg["role"] == "assistant" {
+                for call in items(&msg["toolCalls"]) {
+                    if matches!(s(&call["name"]), "memory_search" | "memory_remember") {
+                        calls.insert(s(&call["id"]).to_owned(), call["name"].clone());
+                    }
+                }
+            } else if msg["role"] == "tool"
+                && let Some(name) = calls.remove(s(&msg["toolCallId"]))
+                && let Ok(mut result) = parse(s(&msg["content"]))
+                && result["ok"] == true
+            {
+                if name == "memory_search" && result["data"]["memories"].is_array() {
+                    project(&mut result["data"]["memories"]);
+                    msg["content"] = json!(result.to_string());
+                } else if name == "memory_remember" && result["data"]["saved"] == false {
+                    result["data"]["category"] = json!("knowledge");
+                    msg["content"] = json!(result.to_string());
+                }
+            }
+        }
+        Ok(true)
+    }
+
     // The JSON alone must never select the target of an update or deletion.
     pub(super) fn legacy_memory_rows(&self, table: &str, filter: &str) -> Result<Vec<V>> {
         let mut stmt = self.db.prepare(&format!(

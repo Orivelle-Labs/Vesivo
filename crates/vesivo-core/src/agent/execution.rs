@@ -579,7 +579,9 @@ impl Service {
                 Ok(json!({"ok":true,"data":{"status":t["status"],"dueAtMs":t["dueAtMs"]}}))
             }
             "memory_search" => {
-                Ok(json!({"ok":true,"data":{"memories":self.task_memories(t,s(&args["query"]))?}}))
+                let notes = self.task_memories(t, s(&args["query"]))?;
+                let memories: Vec<_> = notes.iter().map(task_memory).collect();
+                Ok(json!({"ok":true,"data":{"memories":memories}}))
             }
             "memory_remember" => {
                 let known = self.list_messages(chat, None)?;
@@ -600,11 +602,13 @@ impl Service {
                 }
                 if removed {
                     return Ok(
-                        json!({"ok":true,"data":{"saved":false,"reason":"deleted_by_owner"}}),
+                        json!({"ok":true,"data":{"category":"knowledge","saved":false,"reason":"deleted_by_owner"}}),
                     );
                 }
                 let pending=self.learning_propose(&json!({"accountKey":account,"chatId":chat,"text":args["text"],"category":"knowledge","source":{"type":"message","messageIds":sources,"taskId":t["taskId"]},"expiresAtMs":args["expiresAtMs"]}))?;
-                Ok(json!({"ok":true,"data":{"saved":false,"pending":pending}}))
+                Ok(
+                    json!({"ok":true,"data":{"category":"knowledge","saved":false,"pending":pending}}),
+                )
             }
             _ => fail("unsupported", "未支持的本机工具。"),
         }

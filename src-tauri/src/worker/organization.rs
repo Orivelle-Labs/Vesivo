@@ -126,7 +126,8 @@ impl Run {
                 .is_none_or(|slot| self.scope.weekly_slot(s) == Some(slot))
     }
 
-    // Verify the user input independently. The first 100 notes are already
+    // Reconstruct the batch category and text from the approved rows, never
+    // from fields claimed by the worker. The first 100 notes are already
     // in the private snapshot. Only missing members of this batch may be
     // added from the tail; an extra row cannot override a visible original.
     fn matches(&self, s: &Value, r: &ModelRequest) -> bool {
@@ -374,7 +375,7 @@ mod tests {
             "batchCount":2,"batchIndex":0,"sessionId":session,"generation":"generation",
             "modelFingerprint":fp,"accountKey":account,"memoryVersion":"v1","memoryIds":["a","b"],"extra":[]
         });
-        let user = json!({"memories":[{"index":0,"text":"记忆 a"},{"index":1,"text":"记忆 b"}]});
+        let user = json!({"category":"knowledge","memories":[{"index":0,"text":"记忆 a"},{"index":1,"text":"记忆 b"}]});
         let request = serde_json::from_value(json!({
             "callId":call_id,"chatId":"memory","taskId":run_id,"policyId":"memory.organize",
             "policyVersion":1,"accountKey":account,"modelFingerprint":fp,
@@ -484,6 +485,30 @@ mod tests {
         assert!(gate.claim(&next, &request));
         gate.finish(&request.call_id, true);
         assert!(!gate.claim(&s, &r));
+    }
+
+    #[test]
+    fn native_gate_reconstructs_the_batch_category_and_denies_relabelled_or_mixed_rows() {
+        let (_, _, _, mut s, r) = fixture(true);
+        let mut gate = Gate::default();
+        let mut altered = r.clone();
+        let mut body: Value =
+            serde_json::from_str(r.messages[1].content.as_deref().unwrap()).unwrap();
+        altered.messages[1].content = Some(json!({"memories":body["memories"]}).to_string());
+        assert!(!gate.claim(&s, &altered));
+        body["category"] = json!("preference");
+        altered.messages[1].content = Some(body.to_string());
+        assert!(!gate.claim(&s, &altered));
+        s["agent"]["memories"][0]["category"] = json!("preference");
+        s["agent"]["memories"][0]["kind"] = json!("owner_preference");
+        assert!(!gate.claim(&s, &r));
+        assert!(!gate.claim(&s, &altered));
+        s["agent"]["memories"][1]["category"] = json!("preference");
+        s["agent"]["memories"][1]["kind"] = json!("owner_preference");
+        assert!(!gate.claim(&s, &r));
+        assert!(gate.claim(&s, &altered));
+        assert!(gate.allowed(&s, &altered));
+        assert!(!gate.allowed(&s, &r));
     }
 
     #[test]

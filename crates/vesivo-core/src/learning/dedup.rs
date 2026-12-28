@@ -2,17 +2,19 @@
 //! paraphrases. Pending suggestions and out-of-scope text stay on device.
 use super::*;
 
-pub fn learning_hints(memories: &[V], chat: &str, now: i64) -> Vec<String> {
+pub fn learning_hints(memories: &[V], chat: &str, now: i64) -> Vec<V> {
     // Use only the owner-approved portion of the same snapshot the native
     // supervisor can independently check. Never include source metadata.
     let mut hints = vec![];
-    let mut budget = 2400;
+    let mut budget = HINT_BYTES;
     for note in applicable(memories.iter().take(100).cloned().collect(), chat, now) {
         let text = s(&note["text"]).trim();
-        let size = json!(json!(text).to_string()).to_string().len() + 1;
-        if !text.is_empty() && size <= budget && !hints.iter().any(|v| v == text) {
+        let hint = model_note(&note, text);
+        // The JSON user message is itself escaped in the request frame.
+        let size = json!(hint.to_string()).to_string().len() + 1;
+        if !text.is_empty() && size <= budget && !hints.contains(&hint) {
             budget -= size;
-            hints.push(text.to_owned());
+            hints.push(hint);
         }
     }
     hints
@@ -70,13 +72,15 @@ fn same(left: &V, right: &V) -> bool {
 
 pub(super) fn saved_duplicate(memories: Vec<V>, candidate: &V, now: i64) -> bool {
     let chat = s(&candidate["chatId"]);
-    // A disabled local memory must not come back as a fresh suggestion.
-    memories
-        .iter()
-        .any(|m| m["chatId"] == chat && same(m, candidate))
-        || applicable(memories, chat, now)
-            .iter()
-            .any(|m| m["chatId"] != chat && same(m, candidate))
+    // Identical wording can express a rule and a personal preference.
+    // Continue suppressing disabled local content even if reclassified.
+    memories.iter().any(|m| {
+        m["chatId"] == chat
+            && (yes(&m["disabled"]) || m["category"] == candidate["category"])
+            && same(m, candidate)
+    }) || applicable(memories, chat, now).iter().any(|m| {
+        m["chatId"] != chat && m["category"] == candidate["category"] && same(m, candidate)
+    })
 }
 
 pub(super) fn pending_duplicate(note: &V, candidate: &V) -> bool {

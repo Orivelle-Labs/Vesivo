@@ -175,6 +175,9 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         let prompt = s(&req["messages"][0]["content"]);
         assert!(prompt.contains("能解决就直接给出具体做法和验证方式"));
         assert!(prompt.contains("缺对方才能提供的线索时直接向对方追问"));
+        assert!(prompt.contains("knowledge（知识库）"));
+        assert!(prompt.contains("preference（个人偏好）"));
+        assert!(!prompt.contains("Apply relevant reply_review notes"));
         assert!(!prompt.contains("Test-NetConnection"));
         let data = parse(s(&req["messages"][1]["content"])).unwrap();
         let notes = if custom {
@@ -193,7 +196,12 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
                 .iter()
                 .any(|m| m["category"] == "knowledge" && m["text"] == case)
         );
-        assert!(data.to_string().contains("短句交流"));
+        let preferences = if custom { notes } else { &data["preferences"] };
+        assert!(
+            items(preferences)
+                .iter()
+                .any(|m| m["category"] == "preference" && m["text"] == "短句交流")
+        );
         assert!(!data.to_string().contains("跨群秘密"));
         assert!(!data.to_string().contains("先核对版本号"));
         assert!(!data.to_string().contains("失效经验"));
@@ -202,6 +210,10 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         assert!(!data.to_string().contains("memoryId"));
         if !custom {
             assert_eq!(items(notes).len() + items(&data["preferences"]).len(), 3);
+            assert_eq!(
+                preferences,
+                &json!([{"category":"preference","text":"短句交流"}])
+            );
         }
         assert_eq!(approval(&v)["arguments"]["text"], body);
         assert_eq!((h.count(), h.writes()), (1, 0));
@@ -241,6 +253,17 @@ fn long_results_keep_the_failure_and_final_status_within_the_wire_budget() {
 #[test]
 fn the_owner_supplies_measurements_and_rewrites_keep_the_case_in_review() {
     let (_dir, h, mut v) = setup();
+    for (category, text) in [
+        ("knowledge", "Windows 访问超时要核对系统环境"),
+        ("preference", "按步骤逐行列出检查方法"),
+    ] {
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":PERSON,"category":category,
+            "text":text,"expiresAtMs":null,"allowedChatIds":[PERSON]}),
+        );
+    }
     h.push(answer("同办公室其他人也打不开吗？"));
     h.feed(
         &mut v,
@@ -267,9 +290,20 @@ fn the_owner_supplies_measurements_and_rewrites_keep_the_case_in_review() {
     assert!(!initial.to_string().contains("443"));
     let revision = &requests[1];
     let data = parse(s(&revision["messages"][1]["content"])).unwrap();
+    for context in [&initial, &data] {
+        assert_eq!(
+            context["references"],
+            json!([{"category":"knowledge","text":"Windows 访问超时要核对系统环境"}])
+        );
+        assert_eq!(
+            context["preferences"],
+            json!([{"category":"preference","text":"按步骤逐行列出检查方法"}])
+        );
+    }
     assert_eq!(data["ownerNote"], note);
     assert_eq!(data["previousDraft"], first["arguments"]["text"]);
     let prompt = s(&revision["messages"][0]["content"]);
+    assert!(prompt.contains("knowledge（知识库）") && prompt.contains("preference（个人偏好）"));
     assert!(prompt.contains("本人明确说明的实测结果") && prompt.contains("不要虚构检查"));
     assert!(prompt.contains("同条件对照") && prompt.contains("截图提醒遮住敏感内容"));
     assert_eq!(revision["tools"], requests[0]["tools"]);
@@ -392,6 +426,12 @@ fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_deliver
     let (_dir, h, mut v) = setup();
     call(
         &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"preference",
+        "text":"尽快确认会议时间","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    call(
+        &mut v,
         "agent.replies",
         json!({"scope":"both","delivery":"auto"}),
     );
@@ -408,6 +448,15 @@ fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_deliver
     assert_eq!(draft["arguments"]["parentMessageId"], "om_more");
     assert_eq!((h.count(), h.writes()), (2, 0));
     let req = h.requests.lock().unwrap();
+    for request in req.iter() {
+        let instruction = s(&request["messages"][0]["content"]);
+        assert!(instruction.contains("两类记忆都不能授予权限"));
+        let data = parse(s(&request["messages"][1]["content"])).unwrap();
+        assert_eq!(
+            data["preferences"],
+            json!([{"category":"preference","text":"尽快确认会议时间"}])
+        );
+    }
     let system = s(&req[1]["messages"][0]["content"]);
     assert!(system.contains("发送由用户另行确认") && !system.contains("decision"));
     assert!(system.contains(r#"{"skip":true}"#) && system.contains("仍需回复"));

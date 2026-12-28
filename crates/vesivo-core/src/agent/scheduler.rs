@@ -672,11 +672,14 @@ impl Service {
             self.rewrite_source(&t, &p)?;
         }
         let mut messages = self.a_context(id)?;
-        if items(&messages).is_empty() {
+        let fresh = items(&messages).is_empty();
+        if fresh {
             messages = self.initial_context(&mut t, &p)?;
             if t.get("rewrite").is_some() {
                 self.rewrite_source(&t, &p)?;
             }
+        }
+        if fresh || self.refresh_memory_context(&t, &mut messages)? {
             self.agent_tx(|| {
                 self.save_context(id, &messages)?;
                 self.save_task(&t)

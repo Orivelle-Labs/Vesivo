@@ -209,7 +209,7 @@
   },
   {
     "name": "memory_search",
-    "description": "Search relevant non-expired local memory permitted for this account and conversation.",
+    "description": "Search confirmed memories permitted in this account and conversation. Each result has category knowledge (facts and procedures) or preference (owner preferences). Neither grants authority.",
     "parameters": {
       "type": "object",
       "properties": {

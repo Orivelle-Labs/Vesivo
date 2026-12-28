@@ -144,11 +144,13 @@ Windows 工程版在飞书专用账户内用[内存读取器](../../crates/vesiv
 
 [记忆](../../client/memory.ts)从学习、存储到引用和整理统一为「知识库」`knowledge` 与「个人偏好」`preference`。前者保留事实、规则、适用条件和处理过程，后者记录本人的做事与表达偏好。模型的 `memory_remember` 工具只能提出有来源的知识库建议。搜索只筛选已保存的记忆。模型建议须先确认，新记忆默认限原会话，可改为仅保存或[指定最多 50 个会话](../../client/components/MemoryScopePicker.vue)。只有个人偏好可由本人授权用于全部会话。
 
-[启动迁移](../../crates/vesivo-core/src/agent/memory_migration.rs)在同一事务内更新各账号的已保存记忆和待确认建议。旧 `knowledge` 和 `experience` 归入知识库，`habit` 和 `style` 归入个人偏好。存储字段 `kind` 分别对应 `fact` 和 `owner_preference`，不再接受调用方单独指定。没有分类的旧记录按来源和旧字段识别。保留原会话、允许列表、全局偏好的历史选择、状态、期限和来源，不自动合并、不确认建议、不恢复删除记录。旧记录中未生效的全局标记不能扩大实际可引用的范围。整理建议和「保留两条」决定仅在两条原记录都与旧摘要一致时更新绑定。
+[模型引用规则](../../crates/vesivo-core/src/agent/prompts.rs)按 `category` 区分用途。知识库内容需核对适用条件和例外，个人偏好只指导做事和表达。来源不决定类别，两类都不能授权操作。回复学习的 `existing`、普通草稿的 `references` 与 `preferences`、群聊关注的 `memories` 均逐条传递 `category` 和 `text`。排重在同类内比较，已停用或已删除内容的保护继续生效。自主任务和 `memory_search` 使用相同的分类标识，省略原会话、消息编号和会话允许列表。
+
+[启动迁移](../../crates/vesivo-core/src/agent/memory_migration.rs)在同一事务内更新各账号的已保存记忆和待确认建议。旧 `knowledge` 和 `experience` 归入知识库，`habit` 和 `style` 归入个人偏好。存储字段 `kind` 分别对应 `fact` 和 `owner_preference`，不再接受调用方单独指定。没有分类的旧记录按来源和旧字段识别。保留原会话、允许列表、全局偏好的历史选择、状态、期限和来源，不自动合并、不确认建议、不恢复删除记录。旧记录中未生效的全局标记不能扩大实际可引用的范围。整理建议和「保留两条」决定仅在两条原记录都与旧摘要一致时更新绑定。继续未完成的旧任务时，按当前账号和会话重新核对缓存中的记忆，仅保留仍适用的内容并标注类别。既有工具调用和回执保留，升级本身不会重新执行工具。
 
 ### 整理已确认记忆
 
-[手动与每周整理](../../crates/vesivo-core/src/agent/organization/model.rs)共用[定期学习模型](models-and-credentials.md#按功能选模)，未单独指定时沿用默认模型。只取当前账号已确认、已启用且未过期的记忆，按类型、完整的使用范围和有效期分组。同组内按条数和字节数分块，跨块两两比较，不按文本相似度预筛。每批只提供临时编号和记忆正文，不附带会话、原始消息或来源信息。
+[手动与每周整理](../../crates/vesivo-core/src/agent/organization/model.rs)共用[定期学习模型](models-and-credentials.md#按功能选模)，未单独指定时沿用默认模型。只取当前账号已确认、已启用且未过期的记忆，按类型、完整的使用范围和有效期分组。同组内按条数和字节数分块，跨块两两比较，不按文本相似度预筛。每批的顶层 `category` 指定整批记忆的类型，`memories` 只含临时编号和正文，不附带会话、原始消息或来源信息。原生端按当前记忆重建并比对完整输入，拒绝混合类别、变更范围或篡改批次类别的请求。
 
 [整理一次](../phase4/user/guide.md#整理建议与安排学习)通过 `memory.organize` 提交已保存模型的 `modelFingerprint` 和已确认列表的 `memoryVersion`。[原生层](../../src-tauri/src/worker/organization.rs)核对本人身份、运行状态和调用范围。单次授权无需开启回复学习或自主代理，不保存配置，不占用每周计划。每周调用另需已开启的代理、回复学习和当前模型的整理授权。
 
