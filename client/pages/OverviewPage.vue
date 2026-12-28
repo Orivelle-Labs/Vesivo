@@ -92,6 +92,7 @@ function reviewAction(row:ConversationItem) {
   if (row.heldDraft) return '核对草稿';
   if (row.approval) return reply(row) ? '审阅回复' : '审阅操作';
   if (row.review?.kind === 'progress') return '查看进度';
+  if (row.review?.kind === 'question' && row.task?.questionKind === 'fact') return '补充信息';
   if (row.review?.kind === 'question' || row.review?.kind === 'check-reply') return '处理来信';
   return '查看详情';
 }

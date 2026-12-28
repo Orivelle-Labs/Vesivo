@@ -382,7 +382,9 @@ fn followups_share_one_draft_and_one_decision_across_polls() {
         h.feed(&mut v, peer("om_issue", "授权之后还是这样"));
         let question = first(&v);
         h.advance(5 * 60_000);
-        h.decide(answer(r#"{"resolvedBy":"om_version"}"#));
+        h.decide(answer(
+            r#"{"basis":"resolved","followUpId":"om_version","facts":[]}"#,
+        ));
         h.push(answer("我来核对这个版本。"));
         h.feed(&mut v, peer("om_version", "补充一下，是桌面版。"));
         let draft = approval(&v);
@@ -450,19 +452,21 @@ fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_deliver
     );
     let first_task = first(&v);
     // A bare pass after the peer's nudge cannot displace the question.
-    h.decide(answer(r#"{"independent":true}"#));
+    h.decide(answer(r#"{"basis":"independent","facts":[]}"#));
     h.feed(&mut v, incoming(PERSON, "om_more", "两个时间都可以。"));
     let second = first(&v);
     assert_eq!(second["question"], first_task["question"]);
     assert_eq!(second["status"], "waiting_owner");
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
     assert_eq!((h.checks(), h.count(), h.writes()), (2, 1, 0));
-    h.decide(answer(r#"{"resolvedBy":"om_time"}"#));
+    h.decide(answer(
+        r#"{"basis":"resolved","followUpId":"om_time","facts":[]}"#,
+    ));
     h.feed(&mut v, incoming(PERSON, "om_again", "看你怎么定。"));
     let waiting = first(&v);
     assert_eq!(waiting["question"], first_task["question"]);
     assert_eq!((h.checks(), h.count(), h.writes()), (3, 1, 0));
-    h.decide(answer(r#"{"answered":true}"#));
+    h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
     call(&mut v, "tasks.inbox", action(&waiting, "answer", "后天"));
     h.push(answer("后天吧。"));
     v.agent_tick().unwrap();

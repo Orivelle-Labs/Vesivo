@@ -138,6 +138,7 @@ impl Service {
                     "autoRuleId",
                     "ownerReview",
                     "question",
+                    "questionKind",
                     "suggestions",
                     "reactionResolved",
                     "ownerReactions",

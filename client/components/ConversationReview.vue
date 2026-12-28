@@ -27,7 +27,14 @@ const scope = computed(() => count.value>1 ? '这 '+count.value+' 条消息' : '
 const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === props.item.chatId && !p.revoked));
 const review = computed(() => props.item.review);
 const question = computed(() => review.value?.kind === 'question');
+const fact = computed(() => question.value && task.value?.questionKind === 'fact');
 const choices = computed(() => question.value ? replyDirections(task.value) : []);
+const choiceLabel = computed(() => fact.value ? '实际情况' : '建议方向');
+const notePlaceholder = computed(() => {
+  if (!question.value) return '写下希望回复的要点（选填）';
+  if (fact.value) return choices.value.length ? '选择上面的回答，或填写实际情况' : '填写实际情况';
+  return choices.value.length ? '选择上面的方向，或写下你的决定' : '写下你的决定或补充信息';
+});
 const running = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
 const reactionAccess = computed(() => {
   const scopes = client.snapshot?.connection.scopeGranted;
@@ -229,12 +236,12 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       </div>
     </template>
     <template v-else>
-      <div v-if="canDraft && choices.length" class="directions" role="group" aria-label="建议方向">
-        <span v-if="!inCard">建议方向</span>
+      <div v-if="canDraft && choices.length" class="directions" role="group" :aria-label="choiceLabel">
+        <span v-if="!inCard">{{choiceLabel}}</span>
         <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" :disabled="busy" @click="chooseDirection(choice)">{{ choice }}</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
-        :placeholder="question ? (choices.length ? '选择上面的方向，或写下你的决定' : '写下你的决定或补充信息') : '写下希望回复的要点（选填）'"
+        :placeholder="notePlaceholder"
         :required="question" rows="2" maxlength="320"/>
       <div class="draft-actions">
         <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="busy" @click="act('replied')"><Icon name="check"/>我已回复</button>

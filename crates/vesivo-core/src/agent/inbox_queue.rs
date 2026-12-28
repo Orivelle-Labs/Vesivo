@@ -7,6 +7,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
         t,
         &[
             "question",
+            "questionKind",
             "openQuestion",
             "suggestions",
             "autoRuleId",
@@ -516,6 +517,7 @@ impl Service {
                 "ownerReactions",
                 "imageSources",
                 "question",
+                "questionKind",
                 "suggestions",
                 "ownerReview",
                 "rewrite",
@@ -620,6 +622,7 @@ impl Service {
                 "ownerReactions",
                 "rewrite",
                 "question",
+                "questionKind",
                 "suggestions",
                 "autoRuleId",
                 "renewedAtMs",
@@ -754,6 +757,7 @@ impl Service {
                         &[
                             "autoRuleId",
                             "question",
+                            "questionKind",
                             "suggestions",
                             "imageSources",
                             "ownerReactions",

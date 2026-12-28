@@ -188,7 +188,10 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
   if (t.status === 'waiting_owner' && t.ownerReview === 'broadcast') {
     return {kind:'broadcast',label:'待处理',prompt:'群里 @了所有人，需要回复吗？'};
   }
-  if (t.question?.trim()) return {kind:'question',label:canRequestDraft(t,policy)?'待你决定':'待补充',prompt:t.question.trim()};
+  if (t.question?.trim()) {
+    const label = t.questionKind === 'fact' ? '待你补充' : canRequestDraft(t,policy) ? '待你决定' : '待补充';
+    return {kind:'question',label,prompt:t.question.trim()};
+  }
   if (t.ownerReview === 'declined' || t.pauseSource === 'reply_declined') {
     return {kind:'redraft',label:'已放弃草稿',prompt:'已放弃这份草稿，来信仍待处理。'};
   }

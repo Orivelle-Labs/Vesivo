@@ -33,7 +33,9 @@ const paused = computed(()=>t.value.status==='paused');
 const attention = computed(()=>needsAttention(t.value.status));
 const waiting = computed(()=>!approvals.value.length && ['waiting_information','waiting_owner'].includes(t.value.status));
 const canResume = computed(()=>(!t.value.bodyDeleted || t.value.status==='unknown') && client.canResumeTask(t.value.taskId));
-const badge = computed(()=>done.value ? '已完成' : question.value ? '待你决定' : reply.value ? '待你确认发送' : approvals.value.length ? '待你确认'
+const fact = computed(()=>t.value.questionKind==='fact');
+const questionLabel = computed(()=>fact.value ? '待你补充' : '待你决定');
+const badge = computed(()=>done.value ? '已完成' : question.value ? questionLabel.value : reply.value ? '待你确认发送' : approvals.value.length ? '待你确认'
   : attention.value || paused.value ? taskActivity(t.value) : t.value.localOnly ? '我来跟进' : '青雀跟进');
 const statusIcon = computed(()=>done.value ? 'check' : attention.value ? 'decision' : paused.value ? 'pause' : t.value.localOnly ? 'hand' : 'spark');
 const pending = computed(()=>!isTerminal(t.value.status) && !t.value.bodyDeleted);
@@ -112,17 +114,17 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
         <template v-if="!selected.localOnly">
           <p v-if="selected.status==='unknown'" class="vs-inline-notice">请先核对已有结果。系统不会重复发消息或创建会议。</p>
           <p v-if="reply && card && !card.enabled" class="vs-inline-notice">请先检查飞书和模型连接，并恢复自主代理后再确认发送。</p>
-          <div v-if="!reply" class="quote-head note-head"><h3>{{question ? '待你决定' : '执行进度'}}</h3>
+          <div v-if="!reply" class="quote-head note-head"><h3>{{question ? questionLabel : '执行进度'}}</h3>
             <button v-if="canEdit" type="button" class="textbtn" :disabled="locked" @click="emit('edit')"><Icon name="edit"/>编辑任务</button>
           </div>
           <p v-if="!reply" class="copy">{{ question || selected.reason || taskActivity(selected) }}</p>
           <form v-if="question" id="task-answer" class="task-answer" @submit.prevent="answer">
-            <div v-if="choices.length" role="group" aria-label="建议方向">
+            <div v-if="choices.length" role="group" :aria-label="fact ? '实际情况' : '建议方向'">
               <button v-for="choice in choices" :key="choice" type="button" class="btn" :aria-pressed="note===choice"
                 :disabled="locked || submitting" @click="note=choice">{{choice}}</button>
             </div>
-            <textarea v-model="note" class="vs-input" aria-label="你的决定" :disabled="locked || submitting" maxlength="320"
-              rows="2" required placeholder="写下你的决定或补充信息"></textarea>
+            <textarea v-model="note" class="vs-input" :aria-label="fact ? '实际情况' : '你的决定'" :disabled="locked || submitting" maxlength="320"
+              rows="2" required :placeholder="fact ? '填写实际情况' : '写下你的决定或补充信息'"></textarea>
           </form>
           <button v-else-if="waiting" class="textbtn" type="button" :disabled="locked || !canResume" @click="emit('action','resume')">
             <Icon name="play"/>{{selected.status==='waiting_owner' ? '重新核验' : '继续跟进'}}

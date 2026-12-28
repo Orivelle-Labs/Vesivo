@@ -119,7 +119,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
     assert.equal(p.action,'answer');
     assert.equal(p.version,t.informationVersion);
     assert.ok(t.question && p.note.trim());
-    Object.assign(t,{status:'queued',question:undefined,suggestions:undefined});
+    Object.assign(t,{status:'queued',question:undefined,questionKind:undefined,suggestions:undefined});
   } else if (method==='approvals.decide') {
     state.agent.approvals=[];
     work.find(t=>t.taskId==='notice').status=p.decision==='approve'?'queued':'paused';
@@ -421,6 +421,21 @@ try {
   await click('提交并继续跟进');
   await decision.waitFor({state:'hidden'});
   assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:8,note:'等我看完需求再定'});
+  Object.assign(delegated,{status:'waiting_owner',questionKind:'fact',question:'你见到小林了吗？',
+    informationVersion:9,suggestions:['见到了','没见到']});
+  state.agent.workVersion++;
+  await push();
+  await tab('confirm');
+  const factInput=page.getByRole('textbox',{name:'实际情况'});
+  await factInput.waitFor();
+  assert.equal(await factInput.inputValue(),'');
+  assert.equal(await page.getByRole('group',{name:'实际情况'}).locator('[aria-pressed=true]').count(),0);
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  await click('没见到');
+  assert.equal(await factInput.inputValue(),'没见到');
+  await click('提交并继续跟进');
+  await factInput.waitFor({state:'hidden'});
+  assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:9,note:'没见到'});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));

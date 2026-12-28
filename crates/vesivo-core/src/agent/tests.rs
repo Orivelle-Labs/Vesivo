@@ -62,6 +62,8 @@ struct Mock {
     // drafting, image observation and other model calls remain exact.
     decision_answers: Mutex<VecDeque<V>>,
     decision_requests: Mutex<Vec<V>>,
+    fact_answers: Mutex<VecDeque<V>>,
+    fact_requests: Mutex<Vec<V>>,
     before_model_return: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
@@ -141,16 +143,26 @@ impl Host for Mock {
         }
         if kind == "model" {
             assert!(params.get("maxOutputTokens").is_none());
-            if params["messages"][0]["content"] == OWNER_DECISION_PROMPT {
+            let review = params["messages"][0]["content"] == OWNER_FACT_REVIEW_PROMPT;
+            if params["messages"][0]["content"] == OWNER_DECISION_PROMPT || review {
                 assert_eq!(params["tools"], json!([]));
                 assert_eq!(items(&params["messages"]).len(), 2);
-                self.decision_requests.lock().unwrap().push(params.clone());
-                let mut reply = self
-                    .decision_answers
+                let (requests, responses, fallback) = if review {
+                    assert!(params.get("images").is_none());
+                    (&self.fact_requests, &self.fact_answers, r#"{"facts":[]}"#)
+                } else {
+                    (
+                        &self.decision_requests,
+                        &self.decision_answers,
+                        r#"{"basis":"independent","facts":[]}"#,
+                    )
+                };
+                requests.lock().unwrap().push(params.clone());
+                let mut reply = responses
                     .lock()
                     .unwrap()
                     .pop_front()
-                    .unwrap_or_else(|| answer(r#"{"independent":true}"#));
+                    .unwrap_or_else(|| answer(fallback));
                 if reply["role"] == "assistant" {
                     reply = json!({"message":reply,"usage":{"promptTokens":40,"completionTokens":10,"totalTokens":50},"ok":true});
                 }
@@ -1641,8 +1653,9 @@ fn group_draft_records_reported_output_above_2048_and_still_requires_review() {
     );
     let task = first(&v);
     assert_eq!(h.checks(), 1);
-    assert_eq!(task["usage"]["tokens"], 4196 + 50);
-    assert_eq!(task["usage"]["reportedCompletionTokens"], 4096 + 10);
+    assert_eq!(h.fact_requests.lock().unwrap().len(), 1);
+    assert_eq!(task["usage"]["tokens"], 4196 + 50 + 50);
+    assert_eq!(task["usage"]["reportedCompletionTokens"], 4096 + 10 + 10);
     assert_eq!(approval(&v)["taskId"], task["taskId"]);
     assert_eq!((h.count(), h.writes()), (1, 0));
 }
@@ -2109,7 +2122,7 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
         .replace("再回复只会重复或客套时", "再回复只会重复或客套且本人没有要求起草时")
         .replace(
             r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。需要回复且信息充分时，"#,
-            r#"先核对回复在本轮语境下实际表达的意思。凡需本人决定、表态、授权、承诺或补充只有本人知道的关键事实，均先问本人。即使只是简短附和、对方追问、本人要求起草或改写、开启自动发送，也不能擅自替本人选择。ownerQuestion 是向本人提过的问题，只有本轮本人明确提交的 ownerNote 和 priorOwnerAnswers 中的本人回答才代表本人给出的方向。个人偏好、历史选择、表情、对方意愿和旧稿都不能代替决定。已有明确方向就照此写，不添加新决定。未明确或有疑问时只返回 {"decision":"向本人提出具体问题","suggestions":["可选方向","另一种方向"]}，可给 1 至 3 个中立选项，每项最多 60 字，不预选。此时不调用工具，不把问题或建议发给对方，不用客套话或承诺稍后处理替代询问。能直接回答或向对方追问时，"#,
+            r#"先核对回复在本轮语境下实际表达的意思。凡需本人决定、表态、授权或承诺，均先问本人。即使只是简短附和、对方追问、本人要求起草或改写、开启自动发送，也不能擅自替本人选择。ownerQuestion 是向本人提过的问题，只有本轮本人明确提交的 ownerNote 和 priorOwnerAnswers 中的本人回答才代表本人给出的方向。个人偏好、历史选择、表情、对方意愿和旧稿都不能代替决定。已有明确方向就照此写，不添加新决定。未明确或有疑问时只返回 {"decision":"向本人提出具体问题","suggestions":["可选方向","另一种方向"]}，可给 1 至 3 个中立选项，每项最多 60 字，不预选。此时不调用工具，不把问题或建议发给对方，不用客套话或承诺稍后处理替代询问。涉及本人经历、行踪、感受或实际进展，肯定和否定都要有本人明确陈述或可核验的对应事实。没有记录不能否认，计划不代表已做，反问、附和、表情也不能暗示未知结论。缺少本人事实时只返回 {"fact":"直接向本人询问所缺事实","suggestions":["中立选项一","中立选项二"]}，选项可省略，不调用工具。能直接回答或向对方追问时，"#,
         ));
     assert_eq!(V::Array(requests), expected);
     let keys = [
@@ -2124,8 +2137,9 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
         "source",
         "contextMessageIds",
     ];
-    // Compare the frozen baseline plus exactly the separately billed owner check.
+    // Compare the frozen baseline plus the two separately billed owner checks.
     assert_eq!(h.checks(), 1);
+    assert_eq!(h.fact_requests.lock().unwrap().len(), 1);
     let with_check = |phase: &str| {
         let mut expected = trace[phase].clone();
         for (k, cost) in [
@@ -2134,7 +2148,7 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
             ("reportedPromptTokens", 40),
             ("reportedCompletionTokens", 10),
         ] {
-            inc(&mut expected["usage"], k, cost);
+            inc(&mut expected["usage"], k, cost * 2);
         }
         expected
     };

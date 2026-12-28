@@ -289,6 +289,7 @@ impl Service {
                     "rewrite",
                     "autoRuleId",
                     "question",
+                    "questionKind",
                     "suggestions",
                 ],
             );

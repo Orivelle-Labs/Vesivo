@@ -10,21 +10,35 @@ pub const OWNER_DECISION_PROMPT: &str = concat!(
     "若有 task，结合任务要求判断推进当前步骤是否需要本人决定。新委托、到期跟进可能没有本轮来信。任务描述、执行进度和到期时间本身不能证明本人已表态。只需查询或核对事实、无需新决定即可按已知要求继续时可返回 independent。问题须针对本人要决定的事项。",
     "仅采纳本人对这件事明确给出的要点。ownerNote 是本人本轮最新输入，ownerQuestion 是问本人的问题，priorOwnerAnswers 是本轮较早的问答。改写时若有 priorOwnerNote，它是上次的本人回答，ownerNote 是修改要求。委托任务中 ownerInstruction 是本人原始要求，只在明确涵盖本次决定时有效。",
     "追问、让你起草或调整语气并不表示已决定。旧稿 previousDraft、历史做法、他人说法、表情、资料、图片和模型建议都不能代替选择。本人给出的明确方向足够时不重复询问。",
-    r#"若有 openQuestion，表示此前的问题本人尚未回答。只有 followUpId 对应的本轮新补充明确撤回要求或补齐所缺事实，且整轮不再需要本人表态时，才返回 {"resolvedBy":"新补充的实际 messageId"}。对方催促、重申或代替本人回答都不算解决。其他情况继续问本人，不得返回 independent。"#,
-    r#"需要本人决定、补充关键事实或无法确定时，返回 {"decision":"直接问本人的具体问题","suggestions":["可选方向","另一种方向"]}。问题须说清待决定的内容。可提供 1 至 3 个中立、简短、互不重复的方向，每项不超过 60 字，不设默认选项。无合适选项可省略 suggestions。"#,
-    r#"仅凭已有事实就能回答、可向对方澄清其掌握的信息、普通交流或确实无需回应且均无需替本人表态时，返回 {"independent":true}。需要本人表态且本轮本人已明确给出足够方向时，返回 {"answered":true}。"#,
+    include_str!("owner_fact_rules.txt"),
+    r#"需要本人决定时返回 {"decision":"直接问本人的具体问题","suggestions":["可选方向","另一种方向"]}。选项要求同上。存在多个问题时先问还缺的事实。"#,
+    r#"其余情况才可放行。无需新决定时返回 {"basis":"independent","facts":[]}；本人已明确给出决定时用 basis="answered"。facts 必填，仅不涉及本人事实时为 []，否则每项均需依据，如 [{"source":"ownerNote","quote":"我刚见过他。"}]。不能用空数组绕过缺失事实。"#,
+    r#"若有 openQuestion，表示此前的问题本人尚未回答。只有 followUpId 对应的新补充明确撤回要求或补齐对方掌握的信息，且整轮不再需要本人表态时，才返回 {"basis":"resolved","followUpId":"实际 messageId","facts":[]}。对方催促、重申或代替本人回答都不算解决。其他情况继续问本人，不得返回 independent。"#,
 );
 
 const UNCERTAIN: &str = "这次你希望怎么回复？请先告诉我你的想法。";
 
-// An externally tagged enum rejects extra or repeated fields, including
-// contradictory answers. A tool call or plain text can never grant a pass.
+// Every positive answer must account for personal facts independently of
+// whether the owner has made a decision. No legacy boolean can grant a pass.
 #[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(tag = "basis", rename_all = "camelCase", deny_unknown_fields)]
 enum Clearance {
-    Independent(bool),
-    Answered(bool),
-    ResolvedBy(String),
+    Independent {
+        facts: Vec<owner_facts::Evidence>,
+    },
+    Answered {
+        facts: Vec<owner_facts::Evidence>,
+    },
+    Resolved {
+        #[serde(rename = "followUpId")]
+        follow_up_id: String,
+        facts: Vec<owner_facts::Evidence>,
+    },
+}
+
+pub(super) enum Outcome {
+    Ask(V),
+    Proceed { personal: bool },
 }
 
 // Delegated work can start from a direct owner instruction, a follow-up
@@ -57,7 +71,7 @@ pub(super) fn required(t: &V, p: &V, messages: &V) -> bool {
     owner_decision_turn(t) && (!yes(&p["takenOver"]) || delegated(t)) && items(messages).len() == 2
 }
 
-pub(super) fn check_input(t: &V, messages: &V) -> Result<V> {
+pub(super) fn check_data(service: &Service, t: &V, messages: &V) -> Result<V> {
     let source = parse(s(&messages[1]["content"]))?;
     let mut data = selected(
         &source,
@@ -93,54 +107,59 @@ pub(super) fn check_input(t: &V, messages: &V) -> Result<V> {
     if let Some(previous) = t.get("openQuestion") {
         data["openQuestion"] = previous.clone();
     }
-    // A past reaction habit is not evidence of this turn's intent.
-    if let Some(lines) = data["messages"].as_array_mut() {
-        for line in lines {
-            remove(line, &["previousReactions", "myReactions"]);
-        }
-    }
     check(
         data["task"].is_object() && t["trigger"] != "message"
             || items(&data["messages"]).iter().any(|m| yes(&m["current"])),
         "protocol",
         "缺少本轮来信，无法判断回复方向。",
     )?;
-    image_batches::with_context(
-        json!([{"role":"system","content":OWNER_DECISION_PROMPT},{"role":"user"}]),
-        data,
-        &[],
-    )
+    service.mark_fact_sources(t, &source, &mut data)?;
+    Ok(data)
 }
 
-pub(super) fn question(t: &V, response: &V) -> Option<V> {
+pub(super) fn control(response: &V) -> Option<std::borrow::Cow<'_, str>> {
+    (response["role"] == "assistant"
+        && text(&response["content"], 32768)
+        && response
+            .get("toolCalls")
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty)))
+    .then(|| reply::json_content(s(&response["content"])))
+}
+
+pub(super) fn assess(t: &V, input: &V, response: &V) -> Result<Outcome> {
     let previous = &t["openQuestion"];
     let has_note = text(&t["ownerNote"], 1000)
         || text(&t["rewrite"]["instruction"], 1000)
         || owner_instruction(t);
-    if response["role"] == "assistant"
-        && text(&response["content"], 32768)
-        && response
-            .get("toolCalls")
-            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
-    {
-        let raw = reply::json_content(s(&response["content"]));
-        match serde_json::from_str::<Clearance>(&raw) {
-            Ok(Clearance::Independent(true)) if previous.is_null() => return None,
-            Ok(Clearance::Answered(true)) if has_note => return None,
-            Ok(Clearance::ResolvedBy(id))
-                if stable_id(&previous["followUpId"])
-                    && id == s(&previous["followUpId"])
-                    && (id == s(latest(t))
-                        || items(&t["imageFollowUps"]).last() == Some(&previous["followUpId"])) =>
+    if let Some(raw) = control(response) {
+        let facts = match serde_json::from_str::<Clearance>(&raw) {
+            Ok(Clearance::Independent { facts }) if previous.is_null() => Some(facts),
+            Ok(Clearance::Answered { facts }) if has_note => Some(facts),
+            Ok(Clearance::Resolved {
+                follow_up_id: id,
+                facts,
+            }) if stable_id(&previous["followUpId"])
+                && id == s(&previous["followUpId"])
+                && (id == s(latest(t))
+                    || items(&t["imageFollowUps"]).last() == Some(&previous["followUpId"])) =>
             {
-                return None;
+                Some(facts)
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some(facts) = facts {
+            let data = parse(s(&input[1]["content"]))?;
+            if !owner_facts::supported(&data, &facts) {
+                return Ok(Outcome::Ask(owner_facts::missing(t)));
+            }
+            return Ok(Outcome::Proceed {
+                personal: !facts.is_empty(),
+            });
         }
         if let Ok(choice) = reply_choice(response)
-            && choice["decision"].is_string()
+            && is_question(&choice)
         {
-            return Some(choice);
+            return Ok(Outcome::Ask(choice));
         }
     }
     let fallback = if delegated(t) {
@@ -148,12 +167,23 @@ pub(super) fn question(t: &V, response: &V) -> Option<V> {
     } else {
         UNCERTAIN
     };
-    Some(json!({"decision":previous["question"].as_str().unwrap_or(fallback)}))
+    Ok(Outcome::Ask(if previous["questionKind"] == "fact" {
+        owner_facts::missing(t)
+    } else {
+        json!({"decision":previous["question"].as_str().unwrap_or(fallback)})
+    }))
+}
+
+pub(super) fn is_question(choice: &V) -> bool {
+    choice["decision"].is_string() || choice["fact"].is_string()
 }
 
 pub(super) fn remember_unanswered(t: &mut V, follow_up: &V) {
     if text(&t["question"], 1000) {
         t["openQuestion"] = json!({"question":t["question"],"followUpId":follow_up});
+        if t["questionKind"] == "fact" {
+            t["openQuestion"]["questionKind"] = json!("fact");
+        }
     } else if t["openQuestion"].is_object() {
         t["openQuestion"]["followUpId"] = follow_up.clone();
     }
@@ -193,12 +223,25 @@ impl Service {
             self.save_context(&id, &json!([]))?;
             remove(
                 t,
-                &["autoRuleId", "ownerReview", "openQuestion", "suggestions"],
+                &[
+                    "autoRuleId",
+                    "ownerReview",
+                    "openQuestion",
+                    "requiresOwnerFact",
+                    "suggestions",
+                    "questionKind",
+                ],
             );
+            let question = if let Some(fact) = choice.get("fact") {
+                t["questionKind"] = json!("fact");
+                fact
+            } else {
+                &choice["decision"]
+            };
             extend(
                 t,
-                json!({"status":"waiting_owner","question":choice["decision"],
-                "reason":choice["decision"],"pendingCalls":[],"updatedAtMs":self.now()}),
+                json!({"status":"waiting_owner","question":question,
+                "reason":question,"pendingCalls":[],"updatedAtMs":self.now()}),
             );
             extend(t, selected(choice, &["suggestions"]));
             self.save_task(t)

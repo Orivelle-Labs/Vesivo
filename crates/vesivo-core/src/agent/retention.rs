@@ -256,7 +256,7 @@ impl Service {
             self.db.execute(
                 "UPDATE agent_tasks SET task_json=CASE WHEN json_extract(task_json,'$.localOnly')=1
                     THEN json_set(json_remove(task_json,'$.lastProgress','$.incoming'),'$.instruction','')
-                    ELSE json_remove(task_json,'$.incoming','$.question','$.suggestions','$.ownerQuestion',
+                    ELSE json_remove(task_json,'$.incoming','$.question','$.questionKind','$.suggestions','$.ownerQuestion',
                         '$.ownerNote','$.priorOwnerAnswers') END
                  WHERE account_key=? AND task_id IN (SELECT value FROM json_each(?))",
                 params![account,json!(quotes).to_string()],
