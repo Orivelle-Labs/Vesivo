@@ -19,13 +19,24 @@
 
 ### 浏览器检查
 
-完成构建后，用隔离的 Chrome 配置测试。可通过 `VESIVO_UI_CHROME` 指定已有浏览器。以下命令都未包含在 `npm run test:all` 中。
+完成构建后，用隔离的 Chrome 配置测试。可通过 `VESIVO_UI_CHROME` 指定已有浏览器。以下命令都未包含在 `npm run test:all` 中。[macOS 回归](../../.github/actions/prepare-native/action.yml)和 [Windows 桌面作业](../../.github/workflows/windows.yml)额外运行 `browser-updates.mjs`。改动飞书或记忆交互时，单独运行 `feishu-browser-flow.mjs`。
 
 - `node test/phase4/ui/feishu-browser-flow.mjs` 以合成账号和模拟回执核对连接、回复、会话与记忆。
+  - [断连提示与表情审批](../../test/phase4/ui/feishu-browser-flow.mjs)区分主动断开和登录中断，检查明暗主题提示、保留草稿、补授权入口和过期建议。模拟重新核对后，仍需单独点击「确认添加」。[会话测试](../../test/phase4/ui/conversation-sync.test.mjs)还覆盖暂停和缺权时禁止确认。
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
   - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
   - 浏览器用例不连接真实模型。[分批测试](../../crates/vesivo-core/src/agent/organization/model.rs)核对跨批覆盖和请求大小。[整理回归](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)与[学习回归](../../crates/vesivo-core/src/agent/learning_tests.rs)核对输入、失败保留旧建议、逐组确认和每周计划。[原生授权测试](../../src-tauri/src/worker/model_tests.rs)验证手动和每周整理共用学习模型。[本机回环测试](../../src-tauri/src/agent_model.rs)核对实际请求中的指定模型和默认模型。
-- `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
+- `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、云文档开关、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
+
+### 回复和待办的业务回归
+
+浏览器中的表情审批使用合成回执，发送与核验逻辑在 Rust 核心中测试。可在 `cargo test --locked --offline -p vesivo-core` 后附下表中的单个过滤条件，确认实际运行的用例和结果。
+
+| 过滤条件 | 重点 |
+| --- | --- |
+| `agent::tests::reaction_tests` | [已有回应](../../crates/vesivo-core/src/agent/reaction_tests.rs)只影响对应的来信。缺权、分页不完整、起草期间回应变化时停止自动发送。 |
+| `agent::tests::reaction_draft_tests` | [新增回应](../../crates/vesivo-core/src/agent/reaction_draft_tests.rs)需明确确认。核对历史表情来源、原消息变更和审批到期。结果未知时只能回读原操作。 |
+| `agent::tests::extraction_tests::resolution` | [完成依据](../../crates/vesivo-core/src/agent/extraction_tests/resolution.rs)须能唯一对应原待办。核对延迟收信、部分完成、手动重开和升级只补核对一次。界面显示见[任务列表测试](../../test/phase4/ui/task-workspace.test.mjs)。 |
 
 ## 正式版的离线升级演练
 
@@ -45,7 +56,7 @@ VESIVO_TEST_UPGRADE_PAIR=1 cargo test --locked --offline --manifest-path src-tau
 
 ## 阶段记录与原始回执
 
-各阶段的报告绑定当时的版本和验收范围。保留报告直接引用的路径、二期的三处条件标记和[旧版诊断计划](../operations/diagnostics.md#旧版诊断工具)的原始字节。Rust 过渡版和精简版见[工程验收](rust-acceptance.md)。
+各阶段的报告绑定当时的版本和验收范围。保留验收项直接引用的证据、二期的三处条件标记和[旧版诊断计划](../operations/diagnostics.md#旧版诊断工具)的原始字节。Rust 过渡版和精简版见[工程验收](rust-acceptance.md)。
 
 | 阶段与报告 | 当时的结果 | 按主题追溯 |
 | --- | --- | --- |
@@ -73,4 +84,4 @@ node tools/phase3/acceptance.mjs --gate
 
 遇到 `Invalid phase-four evidence header` 时，先比较这两组版本与构建号，再核对阶段、架构、最低系统和报告结构。若版本不同，检查不能通过。保留旧报告的原始版本和结果，新版本需要自己的产物与验收记录。
 
-四期 `--gate` 还要访问对应的封存产物并核验真实签名。仅有源码和公开记录无法代替原始 DMG，重新构建的文件也不能用来核对旧摘要。
+报告中旧方案的路径和摘要记录了当时的输入，部分方案已清理。校验器检查的是各验收项的 `evidence` 文件，无法据此确认所有旧方案仍可读取。四期 `--gate` 还要访问对应的封存产物并核验真实签名。仅有源码和公开记录无法代替原始 DMG，重新构建的文件也不能用来核对旧摘要。
