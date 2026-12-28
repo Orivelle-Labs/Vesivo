@@ -109,6 +109,27 @@ fn backup(data: &Path, tx: Uuid) -> PathBuf {
     target
 }
 #[test]
+fn upgrade_recovers_an_interrupted_focus_batch_without_changing_the_trial_seal() {
+    let dir = scratch();
+    let data = &dir.0;
+    complete(data, "1.2.10");
+    rw(data, "client")
+        .execute_batch(
+            r#"INSERT INTO focus_rules VALUES ('owner','oc_chat','{"ruleId":"watch"}');
+               INSERT INTO focus_pending VALUES ('owner','oc_chat','om_msg',100,90,'running');"#,
+        )
+        .unwrap();
+    complete(data, "1.2.11");
+    let state: String = rw(data, "client")
+        .query_row(
+            "SELECT state FROM focus_pending WHERE account='owner' AND chat='oc_chat' AND mid='om_msg'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "failed");
+}
+#[test]
 fn development_cannot_claim_release_data_or_authorize_v5() {
     let dev = scratch();
     let registration = complete(&dev.0, "0.0.7");

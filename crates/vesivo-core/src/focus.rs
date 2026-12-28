@@ -132,19 +132,41 @@ impl Service {
         CREATE TABLE IF NOT EXISTS focus_items(account TEXT,chat TEXT,item TEXT,at INTEGER,data TEXT NOT NULL,PRIMARY KEY(account,item));
         CREATE INDEX IF NOT EXISTS focus_recent ON focus_items(account,chat,at);
         CREATE TABLE IF NOT EXISTS focus_daily(account TEXT,chat TEXT,day TEXT,item TEXT,data TEXT NOT NULL,PRIMARY KEY(account,day,item));")?;
-        // Recovery belongs to the original owner, even before a new login.
-        // Only work already in flight is interrupted. Queued retries survive.
-        let interrupted = self.db.prepare(
-            "SELECT DISTINCT account,chat,state FROM focus_pending WHERE state IN ('running','retrying')"
-        )?.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (account, chat, state) in interrupted {
-            let trace = Trace::focus(state == "retrying", Stage::FocusRecovery, self.now());
-            self.focus_failed(&account, &chat, trace, Code::Process)?;
-        }
-        self.db.execute_batch("UPDATE focus_pending SET state='failed' WHERE state IN ('running','retrying');
+        // Both migration opens must agree, including the failure details. Leave
+        // a durable marker until startup can issue a timestamped diagnostic.
+        self.db.execute_batch("UPDATE focus_rules AS r SET data=json_set(r.data,'$.failure',
+            json_object('code','process','interrupted',batch.state))
+        FROM (SELECT account,chat,CASE WHEN max(state='retrying') THEN 'retrying' ELSE 'running' END AS state
+            FROM focus_pending
+            WHERE state IN ('running','retrying') GROUP BY account,chat) AS batch
+        WHERE r.account=batch.account AND r.chat=batch.chat AND json_valid(r.data);
+        UPDATE focus_pending SET state='failed' WHERE state IN ('running','retrying');
         DELETE FROM agent_contexts WHERE task_id IN (SELECT task_id FROM agent_tasks WHERE business_key LIKE 'focus-analysis:%');
         DELETE FROM agent_tasks WHERE business_key LIKE 'focus-analysis:%';")?;
+        Ok(())
+    }
+    pub(crate) fn finish_focus_recovery(&self) -> Result<()> {
+        // Use the original owner, even if no one has signed in again. Replacing
+        // the marker and saving the report share the startup transaction.
+        let interrupted = self
+            .db
+            .prepare(
+                "SELECT account,chat,json_extract(data,'$.failure.interrupted')='retrying'
+             FROM focus_rules WHERE json_valid(data)
+             AND json_extract(data,'$.failure.interrupted') IN ('running','retrying')",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (account, chat, retry) in interrupted {
+            let trace = Trace::focus(retry, Stage::FocusRecovery, self.now());
+            self.focus_failed(&account, &chat, trace, Code::Process)?;
+        }
         Ok(())
     }
     pub(crate) fn focus_failed(&self, a: &str, c: &str, trace: Trace, code: Code) -> Result<()> {

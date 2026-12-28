@@ -1034,7 +1034,13 @@ fn pause_and_restart_keep_pending_work_and_crashes_do_not_restart_running_batche
     let mut v = restore(&dir, &h);
     v.agent_tick().unwrap();
     assert_eq!(stats(&v)["rules"][0]["failed"], 1);
-    diagnostic_tests::linked_failure(&mut v, "关注分析", "process");
+    let failure = diagnostic_tests::linked_failure(&mut v, "关注分析", "process");
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(
+        stats(&v)["rules"][0]["failure"]["diagnosticId"],
+        failure["id"]
+    );
     assert!(v.agent_task(s(&t["taskId"])).unwrap().is_null());
     assert_eq!(h.count(), 0);
     call(
