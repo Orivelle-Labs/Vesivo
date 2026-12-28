@@ -2,6 +2,7 @@ use super::*;
 include!("http.rs");
 
 /// Only the ordinary request and the final synthesis may propose tools.
+#[derive(Clone, Copy)]
 pub(super) enum ImageInput<'a> {
     Complete(&'a [V]),
     Cloud(&'a [V]),
@@ -275,9 +276,34 @@ impl Service {
         only: Option<&str>,
         input: ImageInput,
     ) -> Result<V> {
+        // Inspect exactly the data available for the first reply, after any
+        // attachment batches. Never re-fetch an image or a cloud document.
+        if matches!(
+            input,
+            ImageInput::Complete(_) | ImageInput::Synthesize { .. }
+        ) && owner_decision::required(t, expected, messages)
+        {
+            let check = owner_decision::check_input(t, messages)?;
+            let response = self.infer_once(t, expected, &check, only, input)?;
+            self.agent_base(t, Some(expected), false)?;
+            if let Some(question) = owner_decision::question(t, &response) {
+                return Ok(json!({"role":"assistant","content":question.to_string()}));
+            }
+        }
+        self.infer_once(t, expected, messages, only, input)
+    }
+    fn infer_once(
+        &self,
+        t: &V,
+        expected: &V,
+        messages: &V,
+        only: Option<&str>,
+        input: ImageInput,
+    ) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
         let sources = items(&t["imageSources"]);
         let cloud = matches!(&input, ImageInput::Cloud(_));
+        let decision = messages[0]["content"] == OWNER_DECISION_PROMPT;
         let (start, images, mut tools, staged) = match input {
             ImageInput::Cloud(parts) => {
                 self.check_cloud_grant(t)?;
@@ -311,6 +337,13 @@ impl Service {
                 (covered, &[][..], tools(only), true)
             }
         };
+        if decision {
+            allow(
+                owner_decision::required(t, &p, messages),
+                "本人决定的判断范围已变化。",
+            )?;
+            tools.clear();
+        }
         if !t["extraction"].is_null() {
             allow(
                 images.is_empty()
@@ -376,7 +409,10 @@ impl Service {
         })?;
         // The native model router independently checks this snapshot before
         // retrieving any credentials or starting a provider invocation.
-        if cloud {
+        if decision {
+            self.agent.image_request.replace(json!({"decision":true,"taskId":task_id,"callId":id,
+                "start":start,"count":images.len(),"inputHash":sha256(s(&messages[1]["content"]))}));
+        } else if cloud {
             self.agent.image_request.replace(json!({"cloud":true,"taskId":task_id,"callId":id,
                 "inputHash":sha256(s(&messages[1]["content"])),"imageHash":digest(&json!(images))}));
         } else if staged {

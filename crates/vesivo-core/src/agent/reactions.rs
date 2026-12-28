@@ -14,6 +14,7 @@ fn eligible(t: &V, now: i64) -> bool {
     t["trigger"] == "message"
         && inbox_queue::reply_only(t)
         && t["renewedAtMs"].is_null()
+        && t["question"].is_null()
         && t["draftCheck"].is_null()
         && t["handledClosed"].is_null()
         && t["rewrite"].is_null()

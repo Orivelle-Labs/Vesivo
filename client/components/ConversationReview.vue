@@ -91,7 +91,7 @@ const tracking = ref(false), title = ref('');
 const noteEditor = ref<HTMLTextAreaElement>();
 const draftCard = ref<InstanceType<typeof ApprovalCard>>();
 const addingNote = ref(!!client.decisionNotes[props.item.key]);
-const editing = computed(() => canDraft.value && addingNote.value);
+const editing = computed(() => canDraft.value && (question.value || addingNote.value));
 const editorHint = computed(() => tracking.value ? '编辑任务名' : noteEditor.value ? '补充要点'
   : draftCard.value?.simple ? '编辑草稿' : '');
 defineExpose({editorHint});
@@ -106,7 +106,7 @@ function toggleNote() {
 }
 function chooseDirection(choice:string) {
   client.decisionNotes[props.item.key] = choice;
-  if (!editing.value) toggleNote();
+  nextTick(() => noteEditor.value?.focus());
 }
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function beginTracking() {
@@ -136,7 +136,7 @@ async function resume() {
 }
 async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'track') {
   const t = task.value, key = props.item.key;
-  if (!t || busy.value) return;
+  if (!t || busy.value || question.value && action === 'redraft') return;
   const note = action === 'answer' ? client.decisionNotes[key]?.trim() : action === 'track' ? title.value.trim() : '';
   if (action === 'answer' && !note || action === 'track' && (!note || titleTooLong.value || !client.feishuReady)) return;
   submitting.value = action === 'answer' || action === 'redraft';
@@ -229,12 +229,13 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       </div>
     </template>
     <template v-else>
-      <div v-if="canDraft && (inCard || editing) && choices.length" class="directions" role="group" aria-label="建议方向">
+      <div v-if="canDraft && choices.length" class="directions" role="group" aria-label="建议方向">
         <span v-if="!inCard">建议方向</span>
         <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" :disabled="busy" @click="chooseDirection(choice)">{{ choice }}</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
-        placeholder="写下希望回复的要点（选填）" rows="2" maxlength="320"/>
+        :placeholder="question ? (choices.length ? '选择上面的方向，或写下你的决定' : '写下你的决定或补充信息') : '写下希望回复的要点（选填）'"
+        :required="question" rows="2" maxlength="320"/>
       <div class="draft-actions">
         <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="busy" @click="act('replied')"><Icon name="check"/>我已回复</button>
         <button v-else class="plain" :title="scope+'由你自行回复，不影响后续来信'" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
@@ -250,8 +251,8 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
           <button class="primary" type="button" title="核对当前来信和权限，不发送消息" :disabled="busy || !running" @click="recheck">重新核对</button>
         </template>
         <template v-else-if="canDraft">
-          <button v-if="!checkReply" class="plain" :disabled="busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
-          <button class="primary" :disabled="busy || !running" @click="act(hasNote?'answer':'redraft')">
+          <button v-if="!checkReply && !question" class="plain" :disabled="busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
+          <button class="primary" :disabled="busy || !running || question && !hasNote" @click="act(hasNote?'answer':'redraft')">
             <Icon :name="review.kind==='redraft'||review.kind==='retry'?'refresh':'spark'"/>{{review.kind==='redraft'?'重新起草':review.kind==='retry'?'重试起草':'起草回复'}}
           </button>
         </template>

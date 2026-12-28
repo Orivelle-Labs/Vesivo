@@ -125,6 +125,10 @@
 #vesivo-ui :is(.vt,.vt-source) .origin {color:var(--dim);margin-left:auto}
 #vesivo-ui .vt .note-head {margin:24px 0 10px}
 #vesivo-ui .vt .copy {font-size:14px;line-height:1.75;color:var(--body);overflow-wrap:anywhere;white-space:pre-wrap}
+#vesivo-ui .vt .task-answer {display:grid;gap:12px;margin-top:12px}
+#vesivo-ui .vt .task-answer [role=group] {display:flex;flex-wrap:wrap;gap:8px}
+#vesivo-ui .vt .task-answer [aria-pressed] {max-width:100%;white-space:normal;text-align:left;padding:6px 11px}
+#vesivo-ui .vt .task-answer [aria-pressed=true] {color:var(--accent);border-color:var(--accent);background:var(--select)}
 #vesivo-ui .vt :is(.manual-created,.progress,.other-approvals,.result,.vs-inline-notice) {margin-top:20px}
 #vesivo-ui .vt .progress {font-size:13px;color:var(--sub);padding-top:15px;border-top:1px solid var(--faint)}
 #vesivo-ui .vt .progress .copy {margin-top:13px;font-size:13px}

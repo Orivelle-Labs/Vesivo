@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useTurnClickGuard } from '../../../client/composables/useTurnClickGuard.ts';
-import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, nextIssueKey, noReplyDecision, progressLabel, reactionFor, reactionLabel, replyDirections, reviewIdentity, reviewLabel, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
+import { activityGroups, canRequestDraft, conversationQueue, inboxSections, nextIssueKey, noReplyDecision, progressLabel, reactionFor, reactionLabel, replyDirections, reviewIdentity, reviewLabel, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -277,13 +277,14 @@ test('activity mixes groups and contacts in last speech order, without showing m
   assert.equal(activityGroups([],recent,true)[0].rows.length,0);
 });
 
-test('quick choices are present in the incoming message and never invented for open questions', () => {
-  assert.deepEqual(decisionChoices('周二上午和周三下午，你哪个时间方便？'),['周二上午','周三下午']);
-  assert.deepEqual(decisionChoices('方案 A 还是方案 B？'),['方案 A','方案 B']);
-  assert.deepEqual(decisionChoices('下周什么时候方便？'),[]);
-  assert.deepEqual(decisionChoices('明天还是明天？'),[]);
-  assert.deepEqual(decisionChoices('授权之后还是这样'),[]);
-  assert.deepEqual(decisionChoices('授权之后还是这样。'),[]);
+test('a question without model choices never infers consent or options from peer wording', () => {
+  for (const incoming of ['周二上午和周三下午，你哪个时间方便？','方案 A 还是方案 B？',
+    '下周什么时候方便？','明天还是明天？','授权之后还是这样','授权之后还是这样。',
+    '开会吗？','你负责交付和验收？','@所有人 大家有无问题']) {
+    const t=job('choice','waiting_owner',{incoming,question:'你怎么决定？'});
+    assert.deepEqual(replyDirections(t),[]);
+    assert.deepEqual(replyDirections({...t,suggestions:['自定义方向']}),['自定义方向']);
+  }
 });
 
 test('the current handoff controls a held message, even with a reason saved by an older version', () => {
@@ -398,28 +399,33 @@ test('a real question, a first draft, a discarded draft and an unknown result ar
   assert.equal(review({ownerReview:'skip'}).kind,'pending');
   assert.equal(review({ownerReview:'aged'}).kind,'pending');
   assert.equal(review({ownerReview:'declined'}).kind,'redraft');
-  assert.equal(review({ownerReview:'draft_failed',question:'旧问题'}).kind,'retry');
+  assert.equal(review({ownerReview:'draft_failed'}).kind,'retry');
+  assert.equal(review({ownerReview:'draft_failed',question:'尚未回答的问题'}).kind,'question');
   assert.equal(review({pauseSource:'reply_declined'},'paused').kind,'redraft');
   assert.equal(review({hasPendingCalls:true}).kind,'redraft');
   assert.equal(review({question:'旧问题'},'unknown').kind,'unknown');
 });
 
-test('contextual directions stay editable and old questions have a fallback', () => {
+test('only current model options are offered and stale approvals cannot replace a question', () => {
   const question = job('release','waiting_owner',{question:'什么时候可以上线？', incoming:'有两项还没测完，怎么安排？'});
   const status=(t,draftOnly)=>conversationQueue([t],[],[],[{chatId:t.chatId,draftOnly}]).decisions[0].review.label;
-  assert.equal(status(question,true),'待起草');
+  assert.equal(status(question,true),'待你决定');
   assert.equal(status(question,false),'待补充');
-  assert.equal(status({...question,status:'waiting_information'},true),'待起草');
-  assert.equal(conversationQueue([question],[],[],[{chatId:question.chatId,actions:['reply']}]).decisions[0].review.label,'待起草');
+  assert.equal(status({...question,status:'waiting_information'},true),'待你决定');
+  assert.equal(conversationQueue([question],[],[],[{chatId:question.chatId,actions:['reply']}]).decisions[0].review.label,'待你决定');
   const suggestions = ['核实剩余两项测试再定日期', '先安排不受影响的部分'];
   assert.deepEqual(replyDirections({...question,suggestions}),suggestions);
-  assert.deepEqual(replyDirections({...question,incoming:'周一还是周二？'}),['周一','周二']);
-  assert.match(replyDirections(question)[0],/剩余工作/);
+  assert.deepEqual(replyDirections({...question,incoming:'周一还是周二？'}),[]);
+  assert.deepEqual(replyDirections(question),[]);
   assert.deepEqual(replyDirections({...question,status:'unknown',suggestions}),[]);
   assert.deepEqual(replyDirections({...question,status:'running',suggestions}),[]);
   const expired = replyDirections({...question,question:undefined,suggestions});
-  assert.ok(expired.length && !expired.some(choice => suggestions.includes(choice)));
-  assert.match(replyDirections({...question,question:undefined,incoming:'开会吗？'})[0],/日程/);
+  assert.deepEqual(expired,[]);
+  assert.deepEqual(replyDirections({...question,suggestions:[' A ','A',' B ','C','D']}),['A','B','C']);
+  const current=conversationQueue([question],[approval('release')]);
+  assert.equal(current.replies.length,0);
+  assert.equal(current.decisions[0].review.kind,'question');
+  assert.deepEqual(replyDirections({...question,question:undefined,incoming:'开会吗？'}),[]);
   assert.deepEqual(replyDirections({...question,bodyDeleted:true}),[]);
   assert.deepEqual(replyDirections({...question,status:'cancelled'}),[]);
 });

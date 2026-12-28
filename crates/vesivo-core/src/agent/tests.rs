@@ -58,6 +58,10 @@ struct Mock {
     seq: AtomicU64,
     queue: Mutex<VecDeque<V>>,
     requests: Mutex<Vec<V>>,
+    // Track the read-only check independently so assertions about actual
+    // drafting, image observation and other model calls remain exact.
+    decision_answers: Mutex<VecDeque<V>>,
+    decision_requests: Mutex<Vec<V>>,
     before_model_return: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
@@ -137,6 +141,23 @@ impl Host for Mock {
         }
         if kind == "model" {
             assert!(params.get("maxOutputTokens").is_none());
+            if params["messages"][0]["content"] == OWNER_DECISION_PROMPT {
+                assert_eq!(params["tools"], json!([]));
+                assert_eq!(items(&params["messages"]).len(), 2);
+                self.decision_requests.lock().unwrap().push(params.clone());
+                let mut reply = self
+                    .decision_answers
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| answer(r#"{"independent":true}"#));
+                if reply["role"] == "assistant" {
+                    reply = json!({"message":reply,"usage":{"promptTokens":40,"completionTokens":10,"totalTokens":50},"ok":true});
+                }
+                reply["callId"] = params["callId"].clone();
+                reply["modelFingerprint"] = params["modelFingerprint"].clone();
+                return Ok(reply);
+            }
             self.requests.lock().unwrap().push(params.clone());
             let mut reply = self
                 .queue
@@ -355,6 +376,9 @@ impl Host for Mock {
     }
 }
 impl Mock {
+    fn decide(&self, response: V) {
+        self.decision_answers.lock().unwrap().push_back(response);
+    }
     fn push(&self, v: V) {
         self.queue.lock().unwrap().push_back(v)
     }
@@ -366,6 +390,9 @@ impl Mock {
     }
     fn count(&self) -> usize {
         self.requests.lock().unwrap().len()
+    }
+    fn checks(&self) -> usize {
+        self.decision_requests.lock().unwrap().len()
     }
     fn writes(&self) -> usize {
         self.sent.lock().unwrap().len()
@@ -790,7 +817,7 @@ fn rechecking_a_saved_reply_never_sends_or_redrafts_and_needs_a_new_confirmation
 }
 
 #[test]
-fn fresh_followups_after_owner_speech_get_a_draft_without_sending_or_asking_again() {
+fn fresh_followups_after_owner_speech_check_decisions_and_never_send_automatically() {
     for (chat, custom) in [(PERSON, false), (GROUP, false), (PERSON, true)] {
         let (_root, h, mut v) = setup();
         if custom {
@@ -820,7 +847,7 @@ fn fresh_followups_after_owner_speech_get_a_draft_without_sending_or_asking_agai
         assert!(t["ownerReview"].is_null() && t["question"].is_null() && t["autoRuleId"].is_null());
         let requests = h.requests.lock().unwrap();
         let prompt = s(&requests[0]["messages"][0]["content"]);
-        assert!(prompt.contains("发送由用户另行确认") && !prompt.contains("decision"));
+        assert!(prompt.contains("发送由用户另行确认") && prompt.contains("decision"));
         assert!(prompt.contains(r#"{"skip":true}"#) && prompt.contains("仍需回复"));
         assert_eq!(items(&requests[0]["tools"]).len(), 1);
     }
@@ -1613,8 +1640,9 @@ fn group_draft_records_reported_output_above_2048_and_still_requires_review() {
         ),
     );
     let task = first(&v);
-    assert_eq!(task["usage"]["tokens"], 4196);
-    assert_eq!(task["usage"]["reportedCompletionTokens"], 4096);
+    assert_eq!(h.checks(), 1);
+    assert_eq!(task["usage"]["tokens"], 4196 + 50);
+    assert_eq!(task["usage"]["reportedCompletionTokens"], 4096 + 10);
     assert_eq!(approval(&v)["taskId"], task["taskId"]);
     assert_eq!((h.count(), h.writes()), (1, 0));
 }
@@ -1626,8 +1654,8 @@ fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() 
     let task = first(&v);
     assert_eq!(task["status"], "waiting_owner");
     assert_eq!(task["usage"]["unreportedModelCalls"], 1);
-    assert_eq!(task["usage"]["reportedPromptTokens"], 7);
-    assert_eq!(task["usage"]["tokens"], 0);
+    assert_eq!(task["usage"]["reportedPromptTokens"], 7 + 40);
+    assert_eq!(task["usage"]["tokens"], 50);
     assert_eq!(task["pendingCalls"], json!([]));
     drop(v);
     let mut v = restore(&dir, &h);
@@ -1941,7 +1969,10 @@ fn owner_task_self_update_needs_real_peer_evidence_and_persists_through_restart(
     assert_eq!(t["taskId"], job["taskId"]);
     assert_eq!(t["status"], "completed", "{t}");
     assert_eq!(t["steps"][3]["status"], "completed");
-    assert_eq!(t["usage"]["tokens"], 300);
+    assert_eq!(t["steps"][4]["status"], "completed");
+    assert_eq!(t["steps"][5]["status"], "completed");
+    assert_eq!(h.checks(), 2);
+    assert_eq!(t["usage"]["tokens"], 400);
     drop(v);
     let v = restore(&dir, &h);
     assert_eq!(
@@ -2078,7 +2109,7 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
         .replace("再回复只会重复或客套时", "再回复只会重复或客套且本人没有要求起草时")
         .replace(
             r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。需要回复且信息充分时，"#,
-            r#"只有必须由本人决定或补充关键事实才能继续时，才返回 {"decision":"向本人提出一个具体问题","suggestions":["首选的回复要点","另一种可行方向"]}。结合本轮具体事项给出 1 至 3 个可直接采用的不同方案，首选在前，每项不超过 60 字。不要复述问题、猜测日程或替本人承诺。只有 ownerNote 才是本人采纳或修改过的要点，已有要点时据此起草。判断结果只单独返回 JSON，不调用工具，不把问题和备选建议写进回复正文。能直接回答或向对方追问时，"#,
+            r#"先核对回复在本轮语境下实际表达的意思。凡需本人决定、表态、授权、承诺或补充只有本人知道的关键事实，均先问本人。即使只是简短附和、对方追问、本人要求起草或改写、开启自动发送，也不能擅自替本人选择。ownerQuestion 是向本人提过的问题，只有本轮本人明确提交的 ownerNote 和 priorOwnerAnswers 中的本人回答才代表本人给出的方向。个人偏好、历史选择、表情、对方意愿和旧稿都不能代替决定。已有明确方向就照此写，不添加新决定。未明确或有疑问时只返回 {"decision":"向本人提出具体问题","suggestions":["可选方向","另一种方向"]}，可给 1 至 3 个中立选项，每项最多 60 字，不预选。此时不调用工具，不把问题或建议发给对方，不用客套话或承诺稍后处理替代询问。能直接回答或向对方追问时，"#,
         ));
     assert_eq!(V::Array(requests), expected);
     let keys = [
@@ -2093,7 +2124,21 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
         "source",
         "contextMessageIds",
     ];
-    assert_eq!(selected(&first(&v), &keys), trace["before"]);
+    // Compare the frozen baseline plus exactly the separately billed owner check.
+    assert_eq!(h.checks(), 1);
+    let with_check = |phase: &str| {
+        let mut expected = trace[phase].clone();
+        for (k, cost) in [
+            ("modelCalls", 1),
+            ("tokens", 50),
+            ("reportedPromptTokens", 40),
+            ("reportedCompletionTokens", 10),
+        ] {
+            inc(&mut expected["usage"], k, cost);
+        }
+        expected
+    };
+    assert_eq!(selected(&first(&v), &keys), with_check("before"));
     let a = approval(&v);
     assert_eq!(
         selected(
@@ -2118,7 +2163,7 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
         json!({"approvalId":a["approvalId"],"decision":"approve","replyText":"正在评审，下午同步。","review":false}),
     );
     v.agent_tick().unwrap();
-    assert_eq!(selected(&first(&v), &keys), trace["after"]);
+    assert_eq!(selected(&first(&v), &keys), with_check("after"));
     let ops = v.known_ops(s(&a["taskId"])).unwrap();
     assert_eq!(
         V::Array(ops.iter().map(|o| o["arguments"].clone()).collect()),
@@ -2394,6 +2439,8 @@ mod cloud_tests;
 mod focus_tests;
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+#[path = "owner_decision_tests.rs"]
+mod owner_decision_tests;
 #[path = "reaction_draft_tests.rs"]
 mod reaction_draft_tests;
 #[path = "reaction_tests.rs"]
@@ -2551,7 +2598,8 @@ fn cancelled_model_accepts_one_closed_local_diagnostic_and_never_resumes_executi
         h.cancelled.store(false, SeqCst);
         let before = first(&v);
         assert_eq!(before["status"], "paused");
-        assert_eq!(before["steps"][0]["status"], "cancelled");
+        assert_eq!(before["steps"][0]["status"], "completed");
+        assert_eq!(before["steps"][1]["status"], "cancelled");
         let id = h.requests.lock().unwrap()[0]["callId"].clone();
         let local = json!({"stage":"http_wait_entered","termination":"stopped"});
         let reply = json!({"callId":id,"apiLocalDiagnostic":local});
@@ -2630,7 +2678,8 @@ fn protocol_failure_codes_are_private_and_follow_diagnostic_settings() {
         let t = first(&v);
         assert_eq!(t["status"], "waiting_owner");
         assert_eq!(t["reason"], safe_reason("protocol"));
-        assert_eq!(t["steps"][0]["status"], "failed");
+        assert_eq!(t["steps"][0]["status"], "completed");
+        assert_eq!(t["steps"][1]["status"], "failed");
         assert_eq!(t["pendingCalls"], json!([]));
         assert_eq!(t["usage"]["unreportedModelCalls"], 1);
         assert_eq!(
@@ -2703,9 +2752,10 @@ fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provide
         h.feed(&mut v, incoming(PERSON, "om_failure", "请求异常"));
         let t = first(&v);
         assert_eq!(t["status"], "waiting_owner");
-        assert_eq!(t["steps"][0]["status"], "failed");
+        assert_eq!(t["steps"][0]["status"], "completed");
+        assert_eq!(t["steps"][1]["status"], "failed");
         assert_eq!(t["usage"]["unreportedModelCalls"], 1);
-        assert_eq!(t["usage"]["tokens"], 0);
+        assert_eq!(t["usage"]["tokens"], 50);
         assert_eq!(t["pendingCalls"], json!([]));
         let row = model_call_row(&v);
         assert_eq!(row["status"], "failed");
@@ -2717,8 +2767,8 @@ fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provide
                 row["usage"],
                 json!({"promptTokens":9,"completionTokens":4,"known":false,"diagnosticCode":"model_usage_inconsistent"})
             );
-            assert_eq!(t["usage"]["reportedPromptTokens"], 9);
-            assert_eq!(t["usage"]["reportedCompletionTokens"], 4);
+            assert_eq!(t["usage"]["reportedPromptTokens"], 9 + 40);
+            assert_eq!(t["usage"]["reportedCompletionTokens"], 4 + 10);
         }
         assert_eq!((h.count(), h.writes()), (1, 0));
     }

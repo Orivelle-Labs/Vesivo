@@ -27,7 +27,7 @@ const description = computed(() => {
   const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
   if (!bind) return collect;
   return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
-    ' 起草。' + (settings.delivery === 'auto'
+    ' 判断是否需要你决定，再起草回复。' + (settings.delivery === 'auto'
       ? (needsReactionGrant.value ? reactionHint : '文字回复将按范围自动发送。') + reactionConsent
       : '文字回复和表情回应都需逐条确认。') +
     '任务模型会从你的新发言中识别本机待办。';
@@ -77,6 +77,7 @@ async function start() {
         <template v-if="needsReactionGrant">{{reactionHint}}{{reactionConsent}}</template>
         <template v-else-if="askOnBroadcast">{{reactionConsent}}</template>
         <template v-else>自动回复范围内的新消息，包括图片。已有草稿和表情回应仍需确认。</template>
+        需要你表态时会先询问，等你决定后再起草并交给你确认。
       </p>
       <div class="vo-cloud-option vx">
         <label for="cloud-documents">自动阅读云文档</label>

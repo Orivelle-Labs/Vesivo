@@ -115,6 +115,11 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
     Object.assign(t,p);
   } else if (method==='tasks.control') {
     t.status=p.action==='pause'?'paused':'running';
+  } else if (method==='tasks.inbox') {
+    assert.equal(p.action,'answer');
+    assert.equal(p.version,t.informationVersion);
+    assert.ok(t.question && p.note.trim());
+    Object.assign(t,{status:'queued',question:undefined,suggestions:undefined});
   } else if (method==='approvals.decide') {
     state.agent.approvals=[];
     work.find(t=>t.taskId==='notice').status=p.decision==='approve'?'queued':'paused';
@@ -392,6 +397,30 @@ try {
   await click('确认发送',dialog);
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(mutations.at(-1),{method:'approvals.decide',approvalId:'draft-id',decision:'approve',replyText:changedDraft,review:true});
+  const delegated=work.at(-1);
+  Object.assign(delegated,{status:'waiting_owner',question:'这次要调整交付范围吗？',informationVersion:7,suggestions:['保持原范围','先了解新增需求']});
+  state.agent.workVersion++;
+  await push();
+  await tab('confirm');
+  const decision=page.getByLabel('你的决定');
+  await decision.waitFor();
+  assert.equal(await decision.inputValue(),'');
+  assert.equal(await button('重新核验').count(),0);
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  await click('保持原范围');
+  assert.equal(await decision.inputValue(),'保持原范围');
+  assert.ok(await button('提交并继续跟进',el('.foot')).isEnabled());
+  await shot('task-decision');
+  delegated.informationVersion++;
+  state.agent.workVersion++;
+  await push();
+  await page.waitForFunction(()=>document.querySelector('.task-answer textarea')?.value==='');
+  await decision.fill('   ');
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  await decision.fill('  等我看完需求再定  ');
+  await click('提交并继续跟进');
+  await decision.waitFor({state:'hidden'});
+  assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:8,note:'等我看完需求再定'});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));

@@ -681,13 +681,20 @@ impl Service {
         if p["action"] == "resume" && self.uncertain(id)? {
             return self.reconcile_task(t);
         }
+        allow(
+            p["action"] != "resume" || !t["question"].is_string() || t["status"] == "paused",
+            "请先回答本轮问题。",
+        )?;
         self.agent_tx(|| {
             if p["action"] == "resume" {
                 allow(
                     !yes(&t["bodyDeleted"]) && !one_of(&t["status"], &["cancelled", "completed"]),
                     "此任务不能继续执行。",
                 )?;
-                if yes(&t["localOnly"]) {
+                if t["question"].is_string() {
+                    t["status"] = json!("waiting_owner");
+                    t["reason"] = t["question"].clone();
+                } else if yes(&t["localOnly"]) {
                     extend(
                         &mut t,
                         json!({"status":"waiting_information","reason":"待跟进"}),
@@ -712,6 +719,9 @@ impl Service {
                 if state != "paused" && t["rewrite"].is_object() {
                     remove(&mut t, &["rewrite"]);
                     self.save_context(id, &json!([]))?;
+                }
+                if state != "paused" {
+                    remove(&mut t, &["question", "openQuestion", "suggestions"]);
                 }
                 self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
             }
@@ -743,8 +753,11 @@ impl Service {
         )?;
         self.local_owner()?;
         let mut t = self.current_task(id)?;
+        let answering = action == "answer" && text(&t["question"], 1000);
+        let delegated =
+            owner_decision::delegated(&t) && answering && t["status"] == "waiting_owner";
         check(
-            (is_inbox(&t) || !t["focusDraft"].is_null())
+            (is_inbox(&t) || !t["focusDraft"].is_null() || delegated)
                 && !yes(&t["bodyDeleted"])
                 && p["version"] == t["informationVersion"]
                 && t["status"] != "unknown"
@@ -765,10 +778,17 @@ impl Service {
             "这条消息已处理。",
         )?;
         if action == "answer" || action == "redraft" {
+            allow(
+                action != "redraft" || !t["question"].is_string(),
+                "请先选择或填写你的决定。",
+            )?;
             let pol = self.agent_base(&t, None, true)?;
-            allow(contains(&pol["actions"], "reply"), "当前会话未开启回复。")?;
+            allow(
+                delegated || contains(&pol["actions"], "reply"),
+                "当前会话未开启回复。",
+            )?;
             check(
-                t["source"]["type"] == "message"
+                (t["source"]["type"] == "message" || delegated)
                     && items(&t["pendingCalls"])
                         .iter()
                         .all(|call| reply_action(s(&call["name"])))
@@ -779,13 +799,21 @@ impl Service {
                 "conflict",
                 "没有可更新的草稿。",
             )?;
-            self.renew_unsent_reply(&mut t)?;
+            if !delegated {
+                self.renew_unsent_reply(&mut t)?;
+                t["renewedAtMs"] = json!(self.now());
+            }
+            if answering {
+                owner_decision::record_question(&mut t);
+                if t["rewrite"].is_object() {
+                    inc(&mut t["rewrite"], "answerCount", 1);
+                }
+            }
             if action == "answer" {
                 t["ownerNote"] = json!(s(&p["note"]).trim())
             }
             extend(&mut t, json!({"status":"queued","reason":null}));
             remove(&mut t, &["pauseSource", "ownerReview"]);
-            t["renewedAtMs"] = json!(self.now());
         } else {
             let reason = match action {
                 "track" => {
@@ -811,10 +839,10 @@ impl Service {
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
-        remove(
-            &mut t,
-            &["question", "suggestions", "autoRuleId", "rewrite"],
-        );
+        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+        if !answering {
+            remove(&mut t, &["rewrite"]);
+        }
         // Dismissing a turn may confirm that the owner's *actual* reaction
         // was sufficient. A suggested symbol exists only in the retired call.
         if action != "dismiss" {
