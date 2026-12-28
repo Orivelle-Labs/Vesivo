@@ -266,6 +266,148 @@ function timedReplyFixture(t) {
   return {client,initial,expiresAtMs,a};
 }
 
+function holdRequests() {
+  const requests=[];
+  mockIPC((_,{request})=>new Promise(resolve=>{
+    requests.push({
+      method:request.method,
+      finish:data=>resolve({requestId:request.requestId,ok:true,revision:data.revision,data}),
+    });
+  }));
+  return requests;
+}
+
+test('independent inbox decisions release their own buttons even when the newer reply arrives first',async t=>{
+  const {client,initial,chatId,draft}=replyFixture(t);
+  const other={...draft,taskId:'another'};
+  initial.agent.tasks.push({...initial.agent.tasks[0],taskId:other.taskId});
+  client.snapshot=initial;
+  const requests=holdRequests();
+  const dismiss=row=>client.call('tasks.inbox',{...row,action:'dismiss',note:''});
+  const first=dismiss(draft);
+  assert.equal(client.busyFor('chat',{chatId,...draft}),true);
+  assert.equal(client.busyFor('chat',{chatId,...other}),false);
+  assert.equal(client.busyFor('controls'),false);
+  assert.equal(client.busyFor('model'),false);
+  assert.equal(client.busyFor('task',{taskId:'report'}),false);
+  const second=dismiss(other);
+  await dismiss(draft);
+  await client.call('data.deleteBodies',{});
+  assert.deepEqual(requests.map(r=>r.method),['tasks.inbox','tasks.inbox']);
+  requests[1].finish({...initial,revision:3});
+  await second;
+  assert.equal(client.busyFor('chat',{chatId,...other}),false);
+  assert.equal(client.busyFor('chat',{chatId,...draft}),true);
+  assert.equal(client.isPending('tasks.inbox'),true);
+  requests[0].finish({...initial,revision:2});
+  await first;
+  assert.equal(client.snapshot.revision,3);
+  assert.equal(client.busy,false);
+});
+
+test('a local task keeps a single reservation across refresh and pre-claim retry while another task finishes',async t=>{
+  const {client,initial}=timedReplyFixture(t);
+  const first=Promise.withResolvers(),retry=Promise.withResolvers(),retryStarted=Promise.withResolvers();
+  const writes=[];
+  mockIPC(async(_,{request})=>{
+    const {requestId,method,expectedRevision,params}=request;
+    const ok=revision=>({requestId,ok:true,revision,data:{...initial,revision}});
+    if(method==='snapshot')return ok(2);
+    writes.push([params.taskId,expectedRevision]);
+    if(params.taskId==='first'){await first.promise;return ok(2);}
+    if(expectedRevision===1)return {requestId,ok:false,revision:2,error:{kind:'conflict',code:'stale_revision'}};
+    retryStarted.resolve();
+    await retry.promise;
+    return ok(3);
+  });
+  const complete=taskId=>client.call('tasks.local',{action:'complete',taskId,version:'a'.repeat(64)});
+  const one=complete('first'),two=complete('second');
+  await retryStarted.promise;
+  assert.deepEqual(client.pending,['tasks.local','tasks.local']);
+  first.resolve();
+  await one;
+  assert.equal(client.busyFor('task',{taskId:'first'}),false);
+  assert.equal(client.busyFor('task',{taskId:'second'}),true);
+  assert.equal(client.busyFor('taskList'),true);
+  assert.equal(client.busyFor('controls'),false);
+  retry.resolve();
+  await two;
+  assert.deepEqual(writes,[['first',1],['second',1],['second',2]]);
+  assert.equal(client.busy,false);
+});
+
+test('an approval and a redraft share their chat lock across views without disabling other chats or controls',async t=>{
+  const {client,initial,a}=timedReplyFixture(t);
+  const requests=holdRequests();
+  const review=client.queue.replies[0];
+  const send=client.call('approvals.decide',{approvalId:a.approvalId,decision:'approve'});
+  assert.equal(client.reviewBusy(review),true);
+  assert.equal(client.busyFor('chat',{chatId:a.chatId}),true);
+  assert.equal(client.busyFor('chat',{chatId:'oc_other'}),false);
+  assert.equal(client.busyFor('task',{chatId:a.chatId,taskId:'unrelated'}),false);
+  assert.equal(client.busyFor('controls'),false);
+  assert.equal(client.busyFor('model'),true);
+  const params={action:'redraft',taskId:a.taskId,version:3,note:''};
+  await client.call('tasks.inbox',params);
+  assert.deepEqual(requests.map(r=>r.method),['approvals.decide']);
+  requests[0].finish(initial);
+  await send;
+  const rewrite=client.call('tasks.inbox',params);
+  assert.equal(client.busyFor('chat',{chatId:a.chatId}),true);
+  assert.equal(client.busyFor('controls'),false);
+  assert.equal(client.reviewBusy(review),true);
+  requests[1].finish(initial);
+  await rewrite;
+  assert.equal(client.reviewBusy(review),false);
+  const focus=client.call('agent.focusAction',{itemId:'f',version:1,action:'draft'},{focusChatId:a.chatId});
+  assert.equal(client.reviewBusy(review),true);
+  assert.equal(client.busyFor('chat',{chatId:'oc_other'}),false);
+  requests[2].finish(initial);
+  await focus;
+  assert.equal(client.busy,false);
+});
+
+test('testing a model is local to settings, changing it also protects dependent actions',async t=>{
+  const {client,initial}=timedReplyFixture(t);
+  const requests=holdRequests();
+  const probe=client.call('model.test',{confirmCost:true});
+  assert.equal(client.busyFor('model'),true);
+  assert.equal(client.busyFor('controls'),false);
+  assert.equal(client.reviewBusy(client.queue.replies[0]),false);
+  requests[0].finish(initial);
+  await probe;
+  const save=client.call('model.save',{protocol:'openai-responses',endpoint:'https://example.invalid',model:'test'});
+  assert.equal(client.busyFor('model'),true);
+  assert.equal(client.busyFor('controls'),true);
+  assert.equal(client.reviewBusy(client.queue.replies[0]),true);
+  assert.equal(client.busyFor('task',{taskId:'report'}),false);
+  assert.equal(client.busyFor('preferences'),false);
+  requests[1].finish(initial);
+  await save;
+  assert.equal(client.busy,false);
+});
+
+test('collection and agent controls stay coupled, while maintenance excludes every foreground change',async t=>{
+  const {client,initial}=timedReplyFixture(t);
+  const requests=holdRequests();
+  const pause=client.call('reading.pause',{grantId:'read',paused:true});
+  assert.equal(client.busyFor('controls'),true);
+  assert.equal(client.busyFor('preferences'),false);
+  await client.call('agent.configure',{enabled:true});
+  assert.equal(requests.length,1);
+  requests[0].finish(initial);
+  await pause;
+  const clear=client.call('data.deleteBodies',{});
+  for(const area of ['controls','preferences','model','memory','task','chat','create']) {
+    assert.equal(client.busyFor(area),true,area);
+  }
+  await client.call('tasks.local',{action:'complete',taskId:'t',version:'v'});
+  assert.deepEqual(requests.map(r=>r.method),['reading.pause','data.deleteBodies']);
+  requests[1].finish(initial);
+  await clear;
+  assert.equal(client.busy,false);
+});
+
 test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
   const {client,initial,expiresAtMs,a}=timedReplyFixture(t);
   await Vue.nextTick();

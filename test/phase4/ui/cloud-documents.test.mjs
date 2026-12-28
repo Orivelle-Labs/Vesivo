@@ -7,6 +7,7 @@ import { renderToString } from '@vue/server-renderer';
 import { componentScript } from './component-script-fixture.mjs';
 
 function mount(t, name, props = {}, client = {}) {
+  client.busyFor = () => client.busy;
   const source = readFileSync(new URL('../../../client/components/' + name + '.vue', import.meta.url), 'utf8');
   const { descriptor, errors } = parse(source);
   assert.deepEqual(errors, []);

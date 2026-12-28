@@ -16,6 +16,7 @@ import Modal from './Modal.vue';
 const props = defineProps<{chat: Chat; anchorId?: string; at?: number}>();
 const emit = defineEmits<{close:[]}>();
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const chatId = props.chat.chatId;
 const model = computed(() => client.snapshot?.model);
 const modelName = computed(() => savedModelName(model.value,model.value?.models?.learning));
@@ -108,7 +109,7 @@ onMounted(currentConversation);
 
 async function generate(){
   const p=preview.value;
-  if(!p || !canSelect.value || !selected.value.length || large.value || !available.value || phase.value!=='select' || client.busy || learning.value?.running) return;
+  if(!p || !canSelect.value || !selected.value.length || large.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
   const id=crypto.randomUUID();
   const selection:SummarySelection={id,chatId,category:'auto',scope:p.scope,grantId:p.grantId,
     samples:selected.value.map(m=>({id:m.messageId,hash:m.hash}))};
@@ -138,7 +139,7 @@ watch([requestId,()=>learning.value?.running],async ([id,running])=>{
 
 async function decide(action:'confirm'|'dismiss'){
   const memoryId=note.value?.memoryId;
-  if(!memoryId || client.busy || !available.value || phase.value!=='review' || (action==='confirm'&&!editable.value))return;
+  if(!memoryId || busy.value || !available.value || phase.value!=='review' || (action==='confirm'&&!editable.value))return;
   const changes=()=>({text:draft.value.trim(),category:category.value,...scopeParams(scope.value)});
   const seen=JSON.stringify(changes());
   const same=()=>!closed && !!available.value && memoryId===note.value?.memoryId && seen===JSON.stringify(changes());
@@ -201,10 +202,10 @@ async function decide(action:'confirm'|'dismiss'){
       <template v-if="phase==='review'">
         <div class="summary-caption">
           <label for="summary-kind">记忆类型</label>
-          <ChoiceMenu id="summary-kind" v-model="category" label="记忆类型" :options="categories" :disabled="client.busy"/>
+          <ChoiceMenu id="summary-kind" v-model="category" label="记忆类型" :options="categories" :disabled="busy"/>
           <small>{{category==='experience'?'这次如何处理、结果如何':'哪些规则适用、有哪些例外'}}</small>
         </div>
-        <textarea class="vs-input" v-model="draft" rows="8" aria-label="记忆内容" :disabled="client.busy"></textarea>
+        <textarea class="vs-input" v-model="draft" rows="8" aria-label="记忆内容" :disabled="busy"></textarea>
         <p v-if="!editable" class="warning">请输入有效内容，最多 2,000 字节。</p>
         <details><summary>查看选中的 {{selected.length}} 条原文</summary>
           <div class="summary-rows"><div v-for="m of selected" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span></div></div>
@@ -214,13 +215,13 @@ async function decide(action:'confirm'|'dismiss'){
       <p v-if="error" class="warning" role="alert">{{error}}</p>
       <footer v-if="phase==='review'">
         <MemoryScopePicker v-model="scope" :chat-id="chatId" :category="category"/>
-        <button class="vs-button push" :disabled="client.busy" @click="decide('dismiss')">忽略</button>
-        <button class="vs-button vs-primary" :disabled="client.busy || !editable || !available" @click="decide('confirm')">确认写入</button>
+        <button class="vs-button push" :disabled="busy" @click="decide('dismiss')">忽略</button>
+        <button class="vs-button vs-primary" :disabled="busy || !editable || !available" @click="decide('confirm')">确认写入</button>
       </footer>
       <footer v-else-if="phase==='stopped' || phase==='select' && (canSelect || !finding)">
         <span v-if="phase==='select'">已选 {{selected.length}} 条</span>
         <button class="vs-button push" @click="emit('close')">{{phase==='stopped'?'关闭':'取消'}}</button>
-        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || loading || client.busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
+        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || loading || busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
       </footer>
     </section>
   </Modal>

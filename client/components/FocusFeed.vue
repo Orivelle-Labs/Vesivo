@@ -11,6 +11,7 @@ import Icon from './Icon.vue';
 const props=defineProps<{chatId:string}>();
 const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string]}>();
 const client=useClientStore();
+const busy = computed(() => client.busyFor('focus', {chatId:props.chatId}));
 const focus=computed(()=>client.snapshot?.agent.focus);
 const names=computed(()=>new Map(client.selectedChats.map(c=>[c.chatId,c.name])));
 const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p=>p.takenOver && !p.autoUntil).map(p=>p.chatId)));
@@ -66,8 +67,8 @@ async function original(itemId:string,at=day.value){
   if(token===sourceGeneration&&result?.messages)source.value=result;
 }
 async function act(x:FocusItem,action:FocusAction){
-  if(client.busy||day.value||action==='draft'&&ownerReplies.value.has(x.chatId))return;
-  const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action});
+  if(busy.value||day.value||action==='draft'&&(ownerReplies.value.has(x.chatId)||client.busyFor('chat',x)))return;
+  const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action},{focusChatId:x.chatId});
   if(!result)return;
   if(action==='draft'){client.notify('正在起草，发送前需逐条确认。');emit('pending',x.chatId,pendingReply(x));}
   else if(action==='useful'||action==='irrelevant')client.notify('反馈将用于该群后续分析。');
@@ -97,7 +98,7 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
           <p v-if="rule.failure?.reason"><span v-if="rule.failed>1">最近一次 · </span>{{rule.failure.reason}}</p>
         </div>
         <div class="failure-actions">
-          <button class="btn" :disabled="!!status||client.busy" title="重试可能消耗模型额度"
+          <button class="btn" :disabled="!!status||busy" title="重试可能消耗模型额度"
             @click="client.call('agent.focusManage',{chatId,action:'retry'})">重试分析</button>
           <button v-if="rule.failure?.diagnosticId" class="plain" aria-haspopup="dialog"
             @click="client.diagnostics={id:rule.failure.diagnosticId}">查看诊断</button>
@@ -135,19 +136,19 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
         <div class="focus-actions">
           <button class="plain" @click="original(x.itemId)">查看原文 · {{x.sources.length}}</button>
           <template v-if="!day&&!x.ignored">
-            <button v-if="!x.seen" class="plain" :disabled="client.busy" @click="act(x,'seen')">已知悉</button>
+            <button v-if="!x.seen" class="plain" :disabled="busy" @click="act(x,'seen')">已知悉</button>
             <span v-if="ownerReplies.has(x.chatId)">由你回复</span>
             <button v-else-if="pendingReply(x)" class="plain" @click="emit('pending',x.chatId,pendingReply(x))">查看待处理</button>
-            <button v-else class="plain" :disabled="client.busy||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
+            <button v-else class="plain" :disabled="busy||client.busyFor('chat',x)||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
             <button class="plain more-actions" :aria-expanded="expanded===x.itemId" @click="expanded=expanded===x.itemId?'':x.itemId">更多<Icon name="down"/></button>
           </template>
-          <button v-else-if="!day" class="plain" :disabled="client.busy" @click="act(x,'restore')">恢复关注</button>
+          <button v-else-if="!day" class="plain" :disabled="busy" @click="act(x,'restore')">恢复关注</button>
         </div>
         <div v-if="!day&&!x.ignored&&expanded===x.itemId" class="focus-actions feedback">
-          <button :disabled="client.busy" @click="act(x,'track')">{{x.tracking?'停止跟踪':'继续关注'}}</button>
-          <button :disabled="client.busy" @click="capture(x)">加入任务</button>
-          <button v-for="k in (['useful','irrelevant'] as const)" :key="k" :aria-pressed="x.feedback===k" :disabled="client.busy" @click="act(x,k)">{{k==='useful'?'有用':'不相关'}}</button>
-          <button :disabled="client.busy" @click="act(x,'ignore')">忽略此类动态</button>
+          <button :disabled="busy" @click="act(x,'track')">{{x.tracking?'停止跟踪':'继续关注'}}</button>
+          <button :disabled="busy || client.busyFor('chat', x)" @click="capture(x)">加入任务</button>
+          <button v-for="k in (['useful','irrelevant'] as const)" :key="k" :aria-pressed="x.feedback===k" :disabled="busy" @click="act(x,k)">{{k==='useful'?'有用':'不相关'}}</button>
+          <button :disabled="busy" @click="act(x,'ignore')">忽略此类动态</button>
         </div>
       </article>
       <button v-if="more" class="plain" :disabled="loading" @click="load(true)">显示更多</button>

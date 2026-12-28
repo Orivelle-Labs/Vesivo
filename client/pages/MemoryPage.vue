@@ -13,6 +13,7 @@ import { useClientStore } from '../stores/client';
 import { localDateInput, withinTextLimit } from '../agent';
 import { useLocalPage } from '../composables/useLocalPage';
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const query = ref(''), editorOpen = ref(false), editingId = ref(''), text = ref(''), chatId = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const expires = ref(''), scope = ref(chatScope('')), detailId = ref('');
 const MemoryDetail = defineAsyncComponent({
@@ -101,7 +102,7 @@ watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connect
 });
 watch(() => client.snapshot?.data.bodyCount, (count, previous) => { if (typeof count === 'number' && typeof previous === 'number' && count < previous) clearEditor(); });
 async function save() {
-  if (!chatId.value || !text.value.trim() || client.busy || (editing.value && (!ready.value || editChanged.value))) return;
+  if (!chatId.value || !text.value.trim() || busy.value || (editing.value && (!ready.value || editChanged.value))) return;
   if (!withinTextLimit(text.value.trim(), 2000)) { client.error = '内容过长，请精简后保存。'; return; }
   const expiresAtMs = expires.value ? new Date(expires.value).getTime() : null;
   if (expiresAtMs !== null && (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now())) { client.error = '请选择未来的时间，或留空。'; return; }
@@ -112,7 +113,7 @@ async function save() {
   if (result && editorOpen.value && draft()===submitted) { clearEditor(); client.notify('记忆已保存。'); }
 }
 function confirmRemoval() {
-  if (!detail.value || client.busy || !ready.value) return;
+  if (!detail.value || busy.value || !ready.value) return;
   // Keep the exact record shown for confirmation. A later edit may reuse
   // the same ID, timestamp and text while changing its scope or sources.
   deleting.value = detail.value;
@@ -121,7 +122,7 @@ function confirmRemoval() {
 }
 async function remove() {
   const shown = deleting.value;
-  if (!shown || client.busy || !loaded.value || loading.value || deleteChanged.value) return;
+  if (!shown || busy.value || !loaded.value || loading.value || deleteChanged.value) return;
   deleteError.value = '';
   const canRetryDelete = async () => {
     const rows = await latestItems();
@@ -207,7 +208,7 @@ async function remove() {
       <p v-if="editChanged" class="vs-inline-notice" role="alert">这条记忆已更新或删除，请重新打开核对。当前草稿已保留。</p>
       <p v-else-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
       <div class="vs-form-actions">
-        <button class="vs-button vs-primary" type="submit" :disabled="client.busy || !chatId || !text.trim() || !!editing && (!ready || editChanged)">保存记忆</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="busy || !chatId || !text.trim() || !!editing && (!ready || editChanged)">保存记忆</button>
         <button class="vs-button" type="button" @click="clearEditor">取消</button>
       </div>
     </form>
@@ -219,7 +220,7 @@ async function remove() {
     <p v-else-if="!removing && deleteError" class="vs-inline-notice" role="alert">{{ deleteError }}</p>
     <p v-else-if="!removing && !loaded && !loading" class="vs-inline-notice" role="alert">未能核对记忆，请刷新后再试。</p>
     <div class="vs-form-actions">
-      <button v-if="!deleteChanged || removing" class="vs-button vs-danger" type="button" :disabled="client.busy || !loaded || loading" @click="remove">{{ removing ? '正在删除…' : '删除记忆' }}</button>
+      <button v-if="!deleteChanged || removing" class="vs-button vs-danger" type="button" :disabled="busy || !loaded || loading" @click="remove">{{ removing ? '正在删除…' : '删除记忆' }}</button>
       <button v-else-if="currentRecord" class="vs-button vs-primary" type="button" @click="detailId=currentRecord.memoryId; deleting=undefined">查看最新记忆</button>
       <button class="vs-button" type="button" :disabled="removing" @click="deleting=undefined">取消</button>
     </div>

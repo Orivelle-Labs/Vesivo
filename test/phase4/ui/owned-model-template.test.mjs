@@ -17,7 +17,7 @@ assert.deepEqual(errors, []);
 // template in Node. No native API, browser, SDK or global profile is loaded.
 function fixture(t, saved = null) {
   const calls = [], disposers = [], scope = Vue.effectScope();
-  const client = Vue.reactive({ snapshot: { model: saved, connection: { accountAlias: 'fixture-account' } }, now, nativeAvailable: true, externalProfileReady: true, busy: false, error: null,
+  const client = Vue.reactive({ snapshot: { model: saved, connection: { accountAlias: 'fixture-account' } }, now, nativeAvailable: true, externalProfileReady: true, busy: false, busyFor() { return this.busy; }, error: null,
     get modelReady() { return model.modelReady(this.snapshot.model); }, modelLabel: '合成模型', isPending: () => false,
     call: async (method, params) => {
       calls.push({method,params});

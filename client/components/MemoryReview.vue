@@ -14,6 +14,7 @@ import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const props=defineProps<{
   items: AgentMemory[];
   ready: boolean;
@@ -27,7 +28,7 @@ onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const original = ref('');
 const editChanged = computed(() => !!editId.value && original.value !== JSON.stringify(current.value));
-const canDecide = computed(() => props.ready && !client.busy && !editChanged.value);
+const canDecide = computed(() => props.ready && !busy.value && !editChanged.value);
 const scope = ref(chatScope('')), editScope = ref(chatScope(''));
 const { chat, title, messages, time, missing, sourceOpen } = useMemorySource(current);
 function edit(m?:AgentMemory) {
@@ -79,9 +80,9 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       </button>
       <strong v-if="current.conflict">有冲突</strong>
       <div v-if="items.length>1" class="pages">
-        <button aria-label="上一条" :disabled="index===0||client.busy" @click="index--"><Icon name="back"/></button>
+        <button aria-label="上一条" :disabled="index===0||busy" @click="index--"><Icon name="back"/></button>
         {{index+1}} / {{items.length}}
-        <button aria-label="下一条" :disabled="index+1===items.length||client.busy" @click="index++"><Icon name="right"/></button>
+        <button aria-label="下一条" :disabled="index+1===items.length||busy" @click="index++"><Icon name="right"/></button>
       </div>
     </div>
     <div :key="current.memoryId" class="content" aria-live="polite">

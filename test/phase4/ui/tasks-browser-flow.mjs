@@ -56,7 +56,7 @@ function snapshot() {
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
   return structuredClone(state);
 }
-let undo, held, changed, next=0;
+let undo, held, changed, completing, next=0;
 const mutations=[], reads=[], faults=[];
 async function invoke({method,requestId,params:p,expectedRevision}) {
   const revision=state.revision;
@@ -81,6 +81,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   }
   assert.equal(expectedRevision,state.revision);
   mutations.push({method,...p});
+  if (method==='tasks.local' && p.action==='complete' && completing) await completing.promise;
   const receipt={};
   if (method==='tasks.local') {
     if (p.action==='undo') {
@@ -290,8 +291,18 @@ try {
   assert.deepEqual(mutations.at(-1).entries.map(e=>e.choice),['edit','remove','remove']);
   await undoLast();
   await el('.review-open').waitFor();
-  await click('标记完成 整理并发送项目周报');
+  completing=Promise.withResolvers();
+  const finishReport=button('标记完成 整理并发送项目周报');
+  await finishReport.click();
+  try {
+    assert.ok(await finishReport.isDisabled());
+    assert.ok(await button('标记完成 核对会议室预订信息').isEnabled());
+    await click('新建任务',el('.head'));
+    await dialog.getByLabel('任务标题').fill('尚未提交的新任务');
+  } finally { completing.resolve(); completing=undefined; }
   await el('.snack').getByText(/已标记完成/).waitFor();
+  assert.equal(await dialog.getByLabel('任务标题').inputValue(),'尚未提交的新任务');
+  await click('取消',dialog);
   assert.equal(await el('.vt .task').count(),3);
   await undoLast();
   await heading('整理并发送项目周报');

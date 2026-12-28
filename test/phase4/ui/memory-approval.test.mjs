@@ -35,6 +35,7 @@ test('memory columns preserve category, source order and legacy rows while searc
 });
 
 function setup(t, name, props, client, emit) {
+  client.busyFor = () => client.busy;
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
   const { descriptor } = parse(readFileSync(new URL('../../../client/components/'+name+'.vue', import.meta.url), 'utf8'));

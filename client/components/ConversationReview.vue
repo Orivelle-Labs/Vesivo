@@ -10,6 +10,7 @@ import Icon from './Icon.vue';
 
 const props = defineProps<{item: ConversationItem; recipient: string; inCard?:boolean}>();
 const client = useClientStore();
+const busy = computed(() => client.reviewBusy(props.item));
 const approval = computed(() => props.item.approval);
 const held = computed(() => props.item.heldDraft);
 const reaction = computed(() => reactionFor(props.item));
@@ -66,7 +67,7 @@ const replyScope = computed(() => {
 const draftingAllowed = computed(() => replyScope.value && !policy.value?.takenOver && !chat.value?.takenOver);
 const draftable = computed(() => replyScope.value && canRequestDraft(task.value,policy.value));
 const canDraft = computed(() => draftingAllowed.value && draftable.value);
-const reactionBlocked = computed(() => client.busy || reactionSubmitted.value || !running.value || !canDraft.value || !reactionAccess.value);
+const reactionBlocked = computed(() => busy.value || reactionSubmitted.value || !running.value || !canDraft.value || !reactionAccess.value);
 // A replacement approval, including a renewed one, needs a separate click.
 async function confirmReaction(event: MouseEvent) {
   const a = reaction.value;
@@ -109,14 +110,14 @@ function chooseDirection(choice:string) {
 }
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function beginTracking() {
-  if (!canClose.value || !task.value || client.busy || !client.feishuReady) return;
+  if (!canClose.value || !task.value || busy.value || !client.feishuReady) return;
   const incoming = task.value.incoming || approval.value?.incoming || held.value?.incoming || '';
   title.value = Array.from(plainMessageText(incoming,true).replace(/\s+/g,' ').trim()).slice(0,56).join('');
   tracking.value = true;
 }
 async function recheck() {
   const draft = held.value, connection = client.snapshot?.connection;
-  if (!draft || !running.value || client.busy || !client.feishuReady) return;
+  if (!draft || !running.value || busy.value || !client.feishuReady) return;
   if (reaction.value && (reactionBlocked.value || !client.queue.decisions.some(row => row.heldDraft === draft))) return;
   const edit = client.replyEdits[props.item.key];
   const result = await client.call('approvals.decide',{approvalId:draft.approvalId,decision:'recheck'});
@@ -126,7 +127,7 @@ async function recheck() {
 }
 async function resume() {
   const t = task.value, key = props.item.key;
-  if (!t || client.busy || !resumeDraft.value || !running.value) return;
+  if (!t || busy.value || !resumeDraft.value || !running.value) return;
   const draft = {taskId:t.taskId, version:t.informationVersion!};
   submitting.value = true;
   const result = await client.call('agent.takeover',{chatId:t.chatId,takenOver:false,draft});
@@ -135,7 +136,7 @@ async function resume() {
 }
 async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'track') {
   const t = task.value, key = props.item.key;
-  if (!t || client.busy) return;
+  if (!t || busy.value) return;
   const note = action === 'answer' ? client.decisionNotes[key]?.trim() : action === 'track' ? title.value.trim() : '';
   if (action === 'answer' && !note || action === 'track' && (!note || titleTooLong.value || !client.feishuReady)) return;
   submitting.value = action === 'answer' || action === 'redraft';
@@ -161,9 +162,9 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
     <input v-model="title" class="vs-input task-title" aria-label="任务名称" placeholder="任务名称" maxlength="120" autocomplete="off" />
     <p v-if="titleTooLong" class="vs-field-help">任务名称最多 240 字节。</p>
     <div class="draft-actions">
-      <button class="plain" type="button" :disabled="client.busy" @click="tracking=false">取消</button>
+      <button class="plain" type="button" :disabled="busy" @click="tracking=false">取消</button>
       <span class="spacer"></span>
-      <button class="primary" type="submit" :disabled="client.busy || !client.feishuReady || !title.trim() || titleTooLong">确认转为任务</button>
+      <button class="primary" type="submit" :disabled="busy || !client.feishuReady || !title.trim() || titleTooLong">确认转为任务</button>
     </div>
   </form>
   <div v-else-if="submitting || review?.kind==='progress'" class="done drafting" role="status">
@@ -173,7 +174,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
     <div class="editor-title">
       <strong><Icon name="spark"/>建议表情回应</strong>
       <span class="spacer"></span>
-      <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
+      <button v-if="canClose" type="button" class="plain" :disabled="busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
     </div>
     <div class="reaction-preview">
       <strong :title="emojiType">{{reactionLabel(emojiType)}}</strong>
@@ -181,10 +182,10 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
     </div>
     <p v-if="held" class="vs-field-help">{{review?.prompt}}</p>
     <div class="draft-actions">
-      <button type="button" class="plain" :disabled="client.busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
-      <button type="button" class="plain" :disabled="client.busy" @click="act('dismiss')">无需回复</button>
+      <button type="button" class="plain" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
+      <button type="button" class="plain" :disabled="busy" @click="act('dismiss')">无需回复</button>
       <span class="spacer"></span>
-      <button type="button" class="plain rewrite-action" :disabled="client.busy || !running || !canDraft" @click="act('redraft')"><Icon name="edit"/>改用文字</button>
+      <button type="button" class="plain rewrite-action" :disabled="busy || !running || !canDraft" @click="act('redraft')"><Icon name="edit"/>改用文字</button>
       <button v-if="held" type="button" class="primary" :disabled="reactionBlocked" title="仅核对消息和权限，不添加表情" @click="recheck">重新核对</button>
       <button v-else type="button" class="primary" :disabled="reactionBlocked" @keydown.enter.ctrl.prevent @keydown.enter.meta.prevent @click="confirmReaction"><Icon name="check"/>确认添加</button>
     </div>
@@ -198,16 +199,16 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       <div class="skip-actions">
         <button type="button" class="plain" :aria-expanded="details" @click="details=!details">{{details?'收起详情':'查看详情'}}</button>
         <button type="button" class="primary" title="结束本轮处理，不发送消息"
-          :disabled="client.busy" @click="client.confirmNoReply(item)"><Icon name="check"/>确认无需回复</button>
+          :disabled="busy" @click="client.confirmNoReply(item)"><Icon name="check"/>确认无需回复</button>
       </div>
     </div>
     <template v-if="details">
       <p class="vs-field-help">确认后，{{scope}}会标记为已处理，不会发送回复。</p>
       <div class="draft-actions">
-        <button type="button" class="plain" :disabled="client.busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
-        <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
+        <button type="button" class="plain" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
+        <button v-if="canClose" type="button" class="plain" :disabled="busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
         <span class="spacer"></span>
-        <button v-if="canDraft" type="button" class="plain" :disabled="client.busy || !running" @click="act('redraft')"><Icon name="spark"/>起草回复</button>
+        <button v-if="canDraft" type="button" class="plain" :disabled="busy || !running" @click="act('redraft')"><Icon name="spark"/>起草回复</button>
       </div>
     </template>
   </article>
@@ -215,42 +216,42 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
     <div class="editor-title">
       <strong><Icon :name="question || checkReply?'decision':review.kind==='owner'?'hand':'info'"/>{{review.prompt}}</strong>
       <span class="spacer"></span>
-      <button v-if="canClose && review.kind!=='unknown' && review.kind!=='broadcast'" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
+      <button v-if="canClose && review.kind!=='unknown' && review.kind!=='broadcast'" class="plain" :disabled="busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
     </div>
     <p v-if="held" class="vs-preserve-text vc-review">{{retainedText}}</p>
-    <button v-if="review.kind==='unknown'" class="btn" :disabled="client.busy || !client.feishuReady" @click="client.call('tasks.control',{taskId:task.taskId,action:'resume'})">核对已有结果</button>
+    <button v-if="review.kind==='unknown'" class="btn" :disabled="busy || !client.feishuReady" @click="client.call('tasks.control',{taskId:task.taskId,action:'resume'})">核对已有结果</button>
     <template v-else-if="review.kind==='broadcast'">
       <p class="vs-field-help">{{canDraft ? '青雀会先起草，等你确认后再发送。' : '当前会话未开启代理回复。'}}</p>
       <div class="draft-actions">
-        <button class="plain" :disabled="client.busy" @click="act('dismiss')"><Icon name="check"/>无需理会</button>
+        <button class="plain" :disabled="busy" @click="act('dismiss')"><Icon name="check"/>无需理会</button>
         <span class="spacer"></span>
-        <button class="primary" :disabled="client.busy || !running || !canDraft" @click="act('redraft')"><Icon name="spark"/>交给青雀</button>
+        <button class="primary" :disabled="busy || !running || !canDraft" @click="act('redraft')"><Icon name="spark"/>交给青雀</button>
       </div>
     </template>
     <template v-else>
       <div v-if="canDraft && (inCard || editing) && choices.length" class="directions" role="group" aria-label="建议方向">
         <span v-if="!inCard">建议方向</span>
-        <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" :disabled="client.busy" @click="chooseDirection(choice)">{{ choice }}</button>
+        <button v-for="choice in choices" :key="choice" type="button" class="choice" :aria-pressed="client.decisionNotes[item.key]===choice" :disabled="busy" @click="chooseDirection(choice)">{{ choice }}</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
         placeholder="写下希望回复的要点（选填）" rows="2" maxlength="320"/>
       <div class="draft-actions">
-        <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="client.busy" @click="act('replied')"><Icon name="check"/>我已回复</button>
-        <button v-else class="plain" :title="scope+'由你自行回复，不影响后续来信'" :disabled="client.busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
-        <button class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="client.busy" @click="act('dismiss')">无需回复</button>
+        <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="busy" @click="act('replied')"><Icon name="check"/>我已回复</button>
+        <button v-else class="plain" :title="scope+'由你自行回复，不影响后续来信'" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
+        <button class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="busy" @click="act('dismiss')">无需回复</button>
         <span class="spacer"></span>
         <button v-if="resumeDraft" class="primary"
           :title="(policy?.autoUntil?'':'恢复此会话的代理回复，')+'为'+scope+'起草，确认后才发送'"
-          :disabled="client.busy || !running" @click="resume">
+          :disabled="busy || !running" @click="resume">
           <Icon name="spark"/>{{policy?.autoUntil?'起草回复':'恢复代理并起草'}}
         </button>
         <template v-else-if="held">
-          <button v-if="canDraft" class="plain" :disabled="client.busy || !running" @click="act('redraft')"><Icon name="refresh"/>重新起草</button>
-          <button class="primary" type="button" title="核对当前来信和权限，不发送消息" :disabled="client.busy || !running" @click="recheck">重新核对</button>
+          <button v-if="canDraft" class="plain" :disabled="busy || !running" @click="act('redraft')"><Icon name="refresh"/>重新起草</button>
+          <button class="primary" type="button" title="核对当前来信和权限，不发送消息" :disabled="busy || !running" @click="recheck">重新核对</button>
         </template>
         <template v-else-if="canDraft">
-          <button v-if="!checkReply" class="plain" :disabled="client.busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
-          <button class="primary" :disabled="client.busy || !running" @click="act(hasNote?'answer':'redraft')">
+          <button v-if="!checkReply" class="plain" :disabled="busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
+          <button class="primary" :disabled="busy || !running" @click="act(hasNote?'answer':'redraft')">
             <Icon :name="review.kind==='redraft'||review.kind==='retry'?'refresh':'spark'"/>{{review.kind==='redraft'?'重新起草':review.kind==='retry'?'重试起草':'起草回复'}}
           </button>
         </template>

@@ -9,6 +9,7 @@ import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const props = defineProps<{
   modelValue: MemoryScope;
   chatId: string;
@@ -64,7 +65,7 @@ function apply() {
 </script>
 
 <template>
-  <button type="button" class="memory-scope" :class="{mini:compact}" :disabled="client.busy"
+  <button type="button" class="memory-scope" :class="{mini:compact}" :disabled="busy"
     aria-haspopup="dialog" :aria-label="'应用范围，'+label" @click="pick">
     <Icon :name="modelValue.scope==='global'?'globe':modelValue.allowedChatIds.length?'messages':'book'"/>
     <span>{{label}}</span><Icon name="down"/>

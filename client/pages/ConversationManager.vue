@@ -15,6 +15,7 @@ const client = useClientStore();
 const query = ref('');
 const focusOpen = ref(false);
 const activeId = ref(client.conversationPanel?.chatId ?? '');
+const busy = computed(() => client.busyFor('policies', {chatId:activeId.value}));
 function close() { client.conversationPanel = null; }
 const selectedChat = computed(() => client.snapshot?.chats.find(chat => chat.chatId === activeId.value) ?? null);
 const globalPolicy = computed(() => client.snapshot?.agent.defaultPolicy);
@@ -120,7 +121,7 @@ watch([activeId, () => selectedChat.value?.permissionRevision, () => chatPolicy.
 
 async function saveRules() {
   const chat = selectedChat.value;
-  if (!chat || client.busy || expiredUnselected.value) return;
+  if (!chat || busy.value || expiredUnselected.value) return;
   if (blocked.value !== !chat.selected) {
     if (await updateChat({selected:!blocked.value,decision:blocked.value?'denied':'allowed',actions:{}}, chat)) close();
     return;
@@ -186,7 +187,7 @@ function openGrant(chat: Chat) {
 }
 watch([earliest, expires, maxWindows, maxMessages, maxRequests, intervalSeconds], () => { grantReviewed.value = false; });
 async function grant() {
-  if (!grantReviewed.value || !grantOpen.value || client.busy) return;
+  if (!grantReviewed.value || !grantOpen.value || busy.value) return;
   const target = grantTarget.value;
   if (!target || !selectedChat.value?.selected || target.chatId !== selectedChat.value.chatId) return;
   const start = Math.floor(new Date(earliest.value).getTime() / 1000);
@@ -232,10 +233,10 @@ async function readWindow(grant: ReadGrant, chatId: string) {
               <small v-if="chat.paused || custom(chat)">{{ chat.paused ? '已暂停' : '单独设置' }}</small>
             </button>
             <button v-if="matching.length>limit" class="plain" @click="limit+=30">显示更多</button>
-            <button v-if="client.hasOlderChats && category!=='excluded'" class="plain" :disabled="client.busy || client.syncingChats" @click="client.syncChats(true)">从飞书加载更多</button>
+            <button v-if="client.hasOlderChats && category!=='excluded'" class="plain" :disabled="busy || client.syncingChats" @click="client.syncChats(true)">从飞书加载更多</button>
             <p v-if="!matching.length" class="empty">{{ query?'未找到会话':'暂无会话' }}</p>
           </div>
-          <button class="plain" :disabled="!client.canSyncChats || client.busy || client.syncingChats" @click="client.syncChats()"><Icon name="refresh"/>{{client.syncingChats?'同步中…':'刷新会话'}}</button>
+          <button class="plain" :disabled="!client.canSyncChats || busy || client.syncingChats" @click="client.syncChats()"><Icon name="refresh"/>{{client.syncingChats?'同步中…':'刷新会话'}}</button>
         </div>
         <div v-if="selectedChat" class="dir-detail">
           <div class="conf-body" :key="activeId">
@@ -252,7 +253,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
               </div>
               <div class="line"><span>收集新消息</span>
                 <b v-if="useGlobal">{{ !globalRead ? '未开启' : client.snapshot?.runtime.paused || globalRead.collectionPaused ? '已暂停' : globalRead.automatic ? '已开启' : '按需读取' }}</b>
-                <Toggle v-else v-model="collect" label="收集此会话" :disabled="client.busy"/>
+                <Toggle v-else v-model="collect" label="收集此会话" :disabled="busy"/>
               </div>
               <template v-if="useGlobal || collect">
                 <div class="line"><span>处理</span>
@@ -270,7 +271,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
               <button type="button" class="plain" @click="focusOpen=true">{{client.snapshot?.agent.focus?.rules.some(r=>r.chatId===activeId)?'关注设置':'关注群'}}</button>
             </div>
             <div class="line"><span>排除此会话<small>{{blocked?'解除后跟随全局设置':'停止收集和处理'}}</small></span>
-              <Toggle v-model="blocked" label="排除此会话" :disabled="client.busy || expiredUnselected"/>
+              <Toggle v-model="blocked" label="排除此会话" :disabled="busy || expiredUnselected"/>
             </div>
             <details v-if="selectedChat.selected || expiredUnselected" :open="expiredUnselected || selectedChat.decision==='expired'" class="vc-advanced">
               <summary>更多设置</summary>
@@ -278,21 +279,21 @@ async function readWindow(grant: ReadGrant, chatId: string) {
 <div class="vs-detail-block">
           <div v-if="selectedChat.selected" class="vs-row-title vs-gap-top">
             <div><strong>暂停这个会话</strong><p>停止收集和处理。</p></div>
-            <Toggle :model-value="selectedChat.paused" label="暂停这个会话" :disabled="client.isPending('chats.update')" @update:model-value="updateChat({ paused: $event })" />
+            <Toggle :model-value="selectedChat.paused" label="暂停这个会话" :disabled="busy" @update:model-value="updateChat({ paused: $event })" />
           </div>
           <details v-if="(selectedChat.selected && legacyPermission) || expiredUnselected" :open="expiredUnselected || selectedChat.decision === 'expired'" class="vs-gap-top">
             <summary class="vs-field-help">{{ expiredUnselected ? '更新原许可' : '原会话许可与期限' }}</summary>
             <p v-if="expiredUnselected" class="vs-field-help">原许可已到期。请设置新期限，解除排除后仍暂停。</p>
-            <div class="vs-permission-grid"><label v-for="action in actions" :key="action.key" class="vs-permission"><input v-model="draftActions[action.key]" type="checkbox" :disabled="client.busy"><span>{{ action.label }}</span></label></div>
+            <div class="vs-permission-grid"><label v-for="action in actions" :key="action.key" class="vs-permission"><input v-model="draftActions[action.key]" type="checkbox" :disabled="busy"><span>{{ action.label }}</span></label></div>
             <div class="vs-field">
               <label class="vs-label" for="action-expiry">{{ expiredUnselected ? '新到期时间（必填）' : '许可到期时间（选填）' }}</label>
               <input id="action-expiry" ref="expiryInput" v-model="draftExpiry" @input="editExpiry" @change="editExpiry" class="vs-input" type="datetime-local" :disabled="!client.nativeAvailable || !client.ownedFeishuProfile">
             </div>
-            <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="client.busy" @click="saveActions">{{ expiredUnselected ? '保存并解除排除' : '保存读取设置与期限' }}</button></div>
+            <div class="vs-form-actions"><button class="vs-button" type="button" :disabled="busy" @click="saveActions">{{ expiredUnselected ? '保存并解除排除' : '保存读取设置与期限' }}</button></div>
           </details>
         </div>
         <template v-if="selectedChat.selected">
-        <div class="vs-detail-block"><div class="vs-row-title"><div><strong>显示代回复标识</strong><p>在回复末尾添加「由 Vesivo 代为回复」。</p></div><Toggle :model-value="selectedChat.marker" label="显示代回复标识" :disabled="client.busy" @update:model-value="updateChat({ marker: $event })" /></div></div>
+        <div class="vs-detail-block"><div class="vs-row-title"><div><strong>显示代回复标识</strong><p>在回复末尾添加「由 Vesivo 代为回复」。</p></div><Toggle :model-value="selectedChat.marker" label="显示代回复标识" :disabled="busy" @update:model-value="updateChat({ marker: $event })" /></div></div>
         <div class="vs-detail-block">
           <div class="vs-section-heading">
             <h2>读取权限</h2>
@@ -304,14 +305,14 @@ async function readWindow(grant: ReadGrant, chatId: string) {
             <div v-for="usage in g.usage.filter(u => u.chatId === activeId)" :key="usage.chatId" class="vs-grant-usage">
               <span>已读 {{ usage.windowsUsed }}{{ g.maxWindowsPerChat === null ? '' : '/' + g.maxWindowsPerChat }} 次 · 分页请求 {{ usage.requestsUsed }} 次</span>
               <button class="vs-button vs-button-small" type="button"
-                :disabled="!client.feishuReady || (g.maxWindowsPerChat !== null && usage.windowsUsed >= g.maxWindowsPerChat) || client.snapshot?.runtime.paused || selectedChat.paused || client.busy"
+                :disabled="!client.feishuReady || (g.maxWindowsPerChat !== null && usage.windowsUsed >= g.maxWindowsPerChat) || client.snapshot?.runtime.paused || selectedChat.paused || busy"
                 @click="readWindow(g, activeId)">读取一次</button>
             </div>
           </div>
           <div class="vs-form-actions">
-            <button class="vs-button vs-button-small" type="button" :disabled="client.busy || !client.feishuReady || selectedChat.decision === 'expired'" @click="openGrant(selectedChat)">单独设置读取</button>
-            <button v-if="selectedChat.readMode !== 'off'" class="vs-text-action" type="button" :disabled="client.busy" @click="setReadMode('off')">禁止读取</button>
-            <button v-if="localRead" class="vs-text-action" type="button" :disabled="client.busy || !client.feishuReady" @click="setReadMode('inherit')">恢复全局读取</button>
+            <button class="vs-button vs-button-small" type="button" :disabled="busy || !client.feishuReady || selectedChat.decision === 'expired'" @click="openGrant(selectedChat)">单独设置读取</button>
+            <button v-if="selectedChat.readMode !== 'off'" class="vs-text-action" type="button" :disabled="busy" @click="setReadMode('off')">禁止读取</button>
+            <button v-if="localRead" class="vs-text-action" type="button" :disabled="busy || !client.feishuReady" @click="setReadMode('inherit')">恢复全局读取</button>
           </div>
         </div>
         <div class="vs-detail-block">
@@ -330,24 +331,24 @@ async function readWindow(grant: ReadGrant, chatId: string) {
             </div>
           </template>
           <div class="vs-form-actions">
-            <button class="vs-button vs-button-small" type="button" :disabled="!activeGrants.length || selectedChat.paused || client.busy" @click="client.error = null; policyOpen = true">单独设置策略</button>
-            <button v-if="selectedPolicy" class="vs-text-action" type="button" :disabled="client.busy" @click="client.call('agent.policy.revoke', { policyId: selectedPolicy.policyId })">停用此会话策略</button>
-            <button v-if="localPolicy" class="vs-text-action" type="button" :disabled="client.busy || !client.feishuReady" @click="inheritPolicy">恢复全局策略</button>
+            <button class="vs-button vs-button-small" type="button" :disabled="!activeGrants.length || selectedChat.paused || busy" @click="client.error = null; policyOpen = true">单独设置策略</button>
+            <button v-if="selectedPolicy" class="vs-text-action" type="button" :disabled="busy" @click="client.call('agent.policy.revoke', { policyId: selectedPolicy.policyId })">停用此会话策略</button>
+            <button v-if="localPolicy" class="vs-text-action" type="button" :disabled="busy || !client.feishuReady" @click="inheritPolicy">恢复全局策略</button>
           </div>
         </div>
         </template>
       <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer">
         <span class="vs-field-help"><Icon name="hand" />接管后，代理停止起草和发送回复。{{selectedChat.chatType==='group'?'关注、':''}}总结、任务和学习按原设置继续。</span>
         <div class="vs-inline-actions">
-          <button v-if="!ownerReplies" class="vs-button" type="button" :disabled="client.isPending('agent.takeover')" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: true })"><Icon name="hand" />由我回复</button>
-          <button v-if="ownerReplies" class="vs-button" type="button" :disabled="client.isPending('agent.takeover') || !client.canRunAgent" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: false })"><Icon name="play" />恢复代理回复</button>
+          <button v-if="!ownerReplies" class="vs-button" type="button" :disabled="busy" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: true })"><Icon name="hand" />由我回复</button>
+          <button v-if="ownerReplies" class="vs-button" type="button" :disabled="busy || !client.canRunAgent" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: false })"><Icon name="play" />恢复代理回复</button>
         </div>
       </div>
             </details>
           </div>
           <footer class="actions">
             <span v-if="client.error || client.chatSyncError" class="vs-field-help" role="alert">{{client.error || client.chatSyncError}}</span>
-            <button class="btn" @click="close">取消</button><button class="primary" :disabled="client.busy || !client.feishuReady || expiredUnselected" @click="saveRules">保存</button>
+            <button class="btn" @click="close">取消</button><button class="primary" :disabled="busy || !client.feishuReady || expiredUnselected" @click="saveRules">保存</button>
           </footer>
         </div>
         <EmptyState v-else icon="messages" title="选择联系人或群聊" />
@@ -370,7 +371,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
       <p v-if="client.error" role="alert" class="vs-inline-notice">{{ client.error }}</p>
       <label class="vs-consent vs-gap-top"><input v-model="grantReviewed" type="checkbox"><span>允许此会话按上述范围读取消息。</span></label>
       <div class="vs-form-actions">
-        <button class="vs-button vs-primary" type="submit" :disabled="!grantReviewed || client.busy || !client.feishuReady">保存单独读取</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="!grantReviewed || busy || !client.feishuReady">保存单独读取</button>
         <button class="vs-button" type="button" @click="grantOpen = false">取消</button>
       </div>
     </form>

@@ -73,21 +73,21 @@ async function confirm() {
         <div class="pref">
           <span class="name"><Icon name="monitor"/>外观</span>
           <ChoiceMenu label="外观" :model-value="client.snapshot?.preferences.appearance ?? 'system'"
-            :disabled="!client.snapshot || client.busy"
+            :disabled="!client.snapshot || client.busyFor('preferences')"
             :options="[{value:'system',label:'跟随系统'},{value:'light',label:'浅色'},{value:'dark',label:'深色'}]"
             @update:model-value="saveAppearance" />
         </div>
         <div class="pref">
           <span class="name"><Icon name="mini"/>关闭窗口时</span>
           <ChoiceMenu label="关闭窗口时" :model-value="client.snapshot?.preferences.closeBehavior ?? 'keep_running'"
-            :disabled="!client.snapshot || client.busy"
+            :disabled="!client.snapshot || client.busyFor('preferences')"
             :options="[{value:'keep_running',label:client.isWindows?'收起到系统托盘':'收起到菜单栏'},{value:'quit',label:'退出 Vesivo'}]"
             @update:model-value="saveCloseBehavior" />
         </div>
         <div class="pref">
           <span class="name"><Icon name="tag"/>显示代回复标识</span>
           <Toggle :model-value="client.snapshot?.preferences.defaultMarker ?? false" label="显示代回复标识"
-            :disabled="!client.snapshot || client.busy"
+            :disabled="!client.snapshot || client.busyFor('preferences')"
             @update:model-value="client.call('preferences.save', { appearance: client.snapshot?.preferences.appearance ?? 'system', defaultMarker: $event })"/>
         </div>
       </section>

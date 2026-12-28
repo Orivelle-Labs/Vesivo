@@ -10,6 +10,7 @@ import { useClientStore } from '../stores/client';
 const props = defineProps<{ chatId?:string }>();
 const emit = defineEmits<{ close:[]; saved:[chatId:string] }>();
 const client = useClientStore();
+const busy = computed(() => client.busyFor('focus'));
 const selected = ref(props.chatId ?? '');
 const advanced = ref(false);
 const groups = computed(() => client.selectedChats.filter(c => c.chatType === 'group'));
@@ -74,13 +75,13 @@ watch([selected, () => rule.value?.ruleId], (_, [previousGroup]) => {
 },{immediate:true});
 async function save(){
   const chatId=selected.value;
-  if (client.busy||!model.value||blocked.value)return;
+  if (busy.value||!model.value||blocked.value)return;
   const result=await client.call('agent.focusSave',{chatId,until:until(),instruction:instruction.value.trim(),role:role.value.trim(),
     link:link.value,notify:notify.value,modelFingerprint:model.value.fingerprint});
   if(result){client.notify('已保存关注，从新的群消息开始。');emit('saved',chatId);emit('close');}
 }
 async function remove(){
-  if(client.busy||!removing.value||!rule.value)return;
+  if(busy.value||!removing.value||!rule.value)return;
   if(await client.call('agent.focusManage',{chatId:selected.value,action:'remove'})){
     client.notify('已取消关注。');emit('close');
   }
@@ -101,7 +102,7 @@ async function remove(){
               <label v-if="!props.chatId" for="focus-chat">关注群</label>
               <span v-else>关注群</span>
               <ChoiceMenu v-if="!props.chatId" id="focus-chat" v-model="selected" label="关注群" placeholder="选择群聊"
-                search="搜索群聊" icon="messages" :options="groupOptions" :disabled="client.busy || !groups.length"/>
+                search="搜索群聊" icon="messages" :options="groupOptions" :disabled="busy || !groups.length"/>
               <div v-else class="fixed-group">
                 <ConversationAvatar :seed="props.chatId" group :size="30"/>
                 <strong :title="group?.name">{{group?.name || '该群暂不可用'}}</strong>
@@ -146,10 +147,10 @@ async function remove(){
           <p v-if="client.error" class="focus-notice" role="alert">{{client.error}}</p>
         </div>
         <footer class="actions">
-          <button v-if="rule" type="button" class="text danger" :disabled="client.busy" @click="removing=true">取消关注</button>
+          <button v-if="rule" type="button" class="text danger" :disabled="busy" @click="removing=true">取消关注</button>
           <span class="push"/>
           <button type="button" class="btn" @click="emit('close')">取消</button>
-          <button type="submit" class="btn primary" :disabled="client.busy || !!blocked">保存关注</button>
+          <button type="submit" class="btn primary" :disabled="busy || !!blocked">保存关注</button>
         </footer>
       </template>
       <template v-else>
@@ -159,7 +160,7 @@ async function remove(){
         </div>
         <footer class="actions">
           <button type="button" class="btn" @click="removing=false">返回</button>
-          <button type="button" class="btn danger fill" :disabled="client.busy" @click="remove">确认取消关注</button>
+          <button type="button" class="btn danger fill" :disabled="busy" @click="remove">确认取消关注</button>
         </footer>
       </template>
     </form>

@@ -131,7 +131,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   }
   async function restore(m: MessageView) {
     const option = restoreOption(m), key = identity.value;
-    if (!option || option.wait || loading.value || client.busy) return;
+    if (!option || option.wait || loading.value || client.busyFor('chat', m)) return;
     const {chatId,messageId} = m;
     const result = await client.call('reading.run', {grantId:option.grant.grantId,chatId,restoreMessageId:messageId});
     if (!result || key !== identity.value) return;

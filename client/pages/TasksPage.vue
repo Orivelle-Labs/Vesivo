@@ -10,7 +10,6 @@ import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type Tas
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import TaskDetails from '../components/TaskDetails.vue';
-import TaskComposer from '../components/TaskComposer.vue';
 
 const client = useClientStore(), route = useRoute();
 const {items:tasks,loaded,loading,load,latestItems} = useLocalPage<AgentTask>('tasks.work','tasks','workCount',100);
@@ -24,7 +23,10 @@ const legacy = computed(()=>tasks.value.filter(t=>t.legacyCandidate && t.localVe
 const lists = computed(()=>taskLists(tasks.value,names.value,pending.value,search.value));
 const groups = computed(()=>taskGroups(lists.value[tab.value],tab.value,today.value));
 const selected = computed(()=>lists.value[tab.value].find(r=>r.task.taskId===activeId.value) ?? groups.value[0]?.rows[0]);
-const locked = computed(()=>client.busy || !loaded.value || loading.value);
+const locked = computed(()=>!loaded.value || loading.value || client.busyFor('taskList'));
+function taskLocked(task: {taskId:string}) {
+  return !loaded.value || loading.value || client.busyFor('task', task);
+}
 const empty = computed(()=>{
   if (!client.nativeAvailable) return '请在客户端查看任务。';
   if (!client.snapshot?.connection.accountAlias) return '请先连接飞书。';
@@ -45,6 +47,16 @@ const TaskReview = defineAsyncComponent({
   },
 });
 const form = shallowRef<{task?:AgentTask}>();
+const TaskComposer = defineAsyncComponent({
+  loader: () => import('../components/TaskComposer.vue'),
+  onError(_error, _retry, fail) {
+    if (form.value) {
+      form.value = undefined;
+      client.notify('无法加载任务编辑器，请重新打开任务页。');
+    }
+    fail();
+  },
+});
 const confirm = shallowRef<{task:AgentTask; action:'remove'|'complete'}>();
 function changed(task?:AgentTask) {
   if (!task) return false;
@@ -62,8 +74,8 @@ function notify(text:string,changeId?:string,before?:ReturnType<typeof view>) {
   timeout=setTimeout(clearNotice,changeId ? 12000 : 4000);
 }
 function closeDialogs() { form.value=undefined; confirm.value=undefined; reviewOpen.value=false; }
-let epoch = 0;
-function reset() { epoch++; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; tab.value='todo'; }
+let epoch = 0, lastChangeRevision = 0;
+function reset() { epoch++; lastChangeRevision=0; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; tab.value='todo'; }
 watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),reset);
 watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{ if (n!=null && prev!=null && n<prev) reset(); });
 onBeforeUnmount(()=>{epoch++;clearNotice();window.removeEventListener('keydown',shortcut);});
@@ -107,20 +119,30 @@ watch(()=>selected.value?.task.taskId,id=>{
 });
 
 async function saveLocal(change:LocalTaskChange, message:string) {
-  if (change.action==='create' ? client.busy : locked.value) return;
+  const blocked = change.action==='create' ? client.busyFor('create')
+    : 'taskId' in change ? taskLocked(change) : locked.value;
+  if (blocked) return;
   const snapshot=view(), version=epoch;
+  const editor=form.value, confirmation=confirm.value;
   const prior = notice.value?.before;
-  const result = await client.call('tasks.local',change) as {taskChange?:{changeId?:string;taskId?:string}}|undefined;
+  const result = await client.call('tasks.local',change) as {revision:number;taskChange?:{changeId?:string;taskId?:string}}|undefined;
   if (!result || version!==epoch) return;
-  closeDialogs();
+  // An earlier row can finish while the user is editing a different one.
+  if (form.value===editor) form.value=undefined;
+  if (confirm.value===confirmation) confirm.value=undefined;
+  if (change.action==='review') reviewOpen.value=false;
+  // The undo token belongs to the most recent successful write, even if
+  // the IPC replies arrive out of order or a later click failed.
+  if (result.revision < lastChangeRevision) return;
+  lastChangeRevision = result.revision;
   clearNotice();
   const rows = await latestItems();
-  if (version!==epoch) return;
+  if (version!==epoch || result.revision!==lastChangeRevision) return;
   if (change.action==='undo' && prior) {
     tab.value=prior.tab; search.value=prior.search; activeId.value=prior.id; mobile.value=prior.mobile;
     reveal();
   } else if (change.action==='remove' || change.action==='complete') {
-    mobile.value=false;
+    if (activeId.value===change.taskId) mobile.value=false;
   } else if (result.taskChange?.taskId && rows) {
     search.value='';
     select(result.taskChange.taskId,change.action!=='review');
@@ -145,7 +167,7 @@ function review(entries:ReviewDecision[]) {
 }
 type Action = 'pause'|'resume'|'remove'|'reopen'|'complete';
 async function action(task:AgentTask,name:Action,confirmed=false) {
-  if (locked.value || changed(task)) return;
+  if (taskLocked(task) || changed(task)) return;
   if (!confirmed && (name==='remove' || (name==='complete' && !task.localVersion))) {
     confirm.value={task,action:name};return;
   }
@@ -155,11 +177,11 @@ async function action(task:AgentTask,name:Action,confirmed=false) {
     return saveLocal({taskId:task.taskId,version:task.localVersion,action:name},message);
   }
   if (name==='reopen') return;
-  const version=epoch;
+  const version=epoch, confirmation=confirm.value;
   const result=await client.call('tasks.control',{taskId:task.taskId,action:name==='remove'?'cancel':name});
   if (!result || version!==epoch) return;
-  confirm.value=undefined;
-  if (name==='remove' || name==='complete') mobile.value=false;
+  if (confirm.value===confirmation) confirm.value=undefined;
+  if ((name==='remove' || name==='complete') && activeId.value===task.taskId) mobile.value=false;
   client.notify({pause:'任务已暂停，已发出的操作仍可能完成。',resume:task.status==='unknown'?'已申请核对结果。':'已申请恢复，待核对会话策略。',remove:'任务已取消，已发消息和日程保留。',complete:'已确认完成。'}[name]);
 }
 function caption(t:AgentTask) {
@@ -177,7 +199,7 @@ function caption(t:AgentTask) {
     <div class="head">
       <h1>任务</h1><span class="grow"></span>
       <label class="search"><Icon name="search"/><input ref="searchBox" v-model="search" type="search" aria-label="搜索任务和会话" placeholder="搜索任务或会话" autocomplete="off" @input="filter"></label>
-      <button type="button" class="btn primary" :disabled="!client.snapshot?.connection.accountAlias || client.busy" @click="form={}"><Icon name="plus"/>新建任务</button>
+      <button type="button" class="btn primary" :disabled="!client.snapshot?.connection.accountAlias || client.busyFor('create')" @click="form={}"><Icon name="plus"/>新建任务</button>
     </div>
     <section class="board" :class="{split:mobile && selected}" aria-label="任务列表及详情">
       <div class="left">
@@ -192,7 +214,7 @@ function caption(t:AgentTask) {
             <h3 class="group" :class="{overdue:group.overdue}">{{group.label}}<b>{{group.rows.length}}</b></h3>
             <div v-for="{task,room,time} in group.rows" :key="task.taskId" class="vs-task-choice task" :aria-current="task.taskId===selected?.task.taskId">
               <button type="button" class="hit" :aria-label="'查看 '+taskTitle(task)" @click="select(task.taskId)"></button>
-              <button v-if="tab==='todo' && task.localOnly" type="button" class="mark" :aria-label="'标记完成 '+taskTitle(task)" title="标记完成" :disabled="locked" @click="action(task,'complete')"><Icon name="check"/></button>
+              <button v-if="tab==='todo' && task.localOnly" type="button" class="mark" :aria-label="'标记完成 '+taskTitle(task)" title="标记完成" :disabled="taskLocked(task)" @click="action(task,'complete')"><Icon name="check"/></button>
               <span v-else class="mark" :class="tab==='todo'?'agent':tab"><Icon :name="tab==='done'?'check':tab==='confirm'?'decision':'spark'"/></span>
               <span class="task-content">
                 <strong :title="taskTitle(task)">{{taskTitle(task)}}</strong>
@@ -214,7 +236,7 @@ function caption(t:AgentTask) {
           <button class="review-open" type="button" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务<span class="grow"></span><b>{{legacy.length}} 条</b><Icon name="right"/></button>
         </div>
       </div>
-      <TaskDetails v-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="locked"
+      <TaskDetails v-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="taskLocked(selected.task)"
         @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)"/>
       <div v-else class="blank">
         <Icon name="tasks"/><strong>{{search.trim()?'试试其他关键词':'没有待查看的任务'}}</strong>
@@ -227,7 +249,7 @@ function caption(t:AgentTask) {
       <button class="sqr" type="button" aria-label="关闭提示" @click="clearNotice"><Icon name="x"/></button>
     </div>
   </div>
-  <TaskComposer v-if="form" :task="form.task" :stale="changed(form.task)" :locked="form.task ? locked : client.busy" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @created="savedDelegation" @personal="savePersonal"/>
+  <TaskComposer v-if="form" :task="form.task" :stale="changed(form.task)" :locked="form.task ? taskLocked(form.task) : client.busyFor('create')" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @created="savedDelegation" @personal="savePersonal"/>
   <TaskReview v-if="reviewOpen" :tasks="legacy" :locked="locked" @close="reviewOpen=false" @apply="review"/>
   <Modal v-if="confirm" :open="true"
     :title="confirm.action==='complete' ? '确认任务已完成' : confirm.task.localOnly ? '移出待办？' : '取消这项任务？'"
@@ -238,7 +260,7 @@ function caption(t:AgentTask) {
     <p v-if="changed(confirm.task) || client.error" role="alert">{{changed(confirm.task)?'任务已变化，请重新核对。':client.error}}</p>
     <div class="vs-form-actions">
       <button type="button" class="vs-button" @click="confirm=undefined">返回</button>
-      <button type="button" class="vs-button vs-primary" :disabled="locked || changed(confirm.task)" @click="action(confirm.task,confirm.action,true)">{{confirm.action==='complete'?'确认完成':confirm.task.localOnly?'移出待办':'确认取消任务'}}</button>
+      <button type="button" class="vs-button vs-primary" :disabled="taskLocked(confirm.task) || changed(confirm.task)" @click="action(confirm.task,confirm.action,true)">{{confirm.action==='complete'?'确认完成':confirm.task.localOnly?'移出待办':'确认取消任务'}}</button>
     </div>
   </Modal>
 </template>

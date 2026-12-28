@@ -31,7 +31,7 @@ const status = computed(() => {
 
 async function saveAutomatic(automaticUpdates: boolean) {
   const prefs = client.snapshot?.preferences;
-  if (!prefs || client.busy || updates.operation === 'install') return;
+  if (!prefs || client.busyFor('preferences') || updates.operation === 'install') return;
   await client.call('preferences.save', {
     appearance: prefs.appearance, defaultMarker: prefs.defaultMarker, automaticUpdates,
   });
@@ -48,7 +48,7 @@ async function saveAutomatic(automaticUpdates: boolean) {
       <div v-if="updates.status !== 'disabled'" class="update-auto">
         <label for="auto-updates">自动检查并下载</label>
         <Toggle id="auto-updates" label="自动检查并下载" :model-value="updates.automatic"
-          :disabled="!client.snapshot || client.busy || updates.operation === 'install'"
+          :disabled="!client.snapshot || client.busyFor('preferences') || updates.operation === 'install'"
           @update:model-value="saveAutomatic" />
       </div>
     </header>

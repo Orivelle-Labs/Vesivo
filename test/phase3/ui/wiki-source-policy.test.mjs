@@ -17,7 +17,7 @@ const code = ts.transpileModule(script.content, { compilerOptions: { module: ts.
 async function fixture(t, saved = false) {
   const pending = deferred(), calls = [];
   const client = Vue.reactive({
-    busy: false, now: 1, modelReady: true, modelLabel: 'Synthetic model', error: null,
+    busy: false, busyFor() { return this.busy; }, now: 1, modelReady: true, modelLabel: 'Synthetic model', error: null,
     snapshot: { connection: { accountAlias: 'account_fixture' }, chats: [{ chatId: 'oc_fixture', name: 'Synthetic chat', selected: true }], readGrants: [], model: { fingerprint: 'model_fixture' }, agent: { policies: saved ? [{ chatId: 'oc_fixture', revoked: false, actions: ['search_documents'], documentSources: { doc_actual_token: WIKI }, disclosureDocumentIds: ['doc_actual_token'], attendeeIds: [] }] : [] } },
     isPending: () => false, notify: () => {}, refresh: async () => {},
     call: async (method, params, options) => { assert.equal(method, 'documents.resolveWiki'); calls.push({ method, params, options }); return pending.promise; },
