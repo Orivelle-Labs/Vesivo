@@ -121,7 +121,10 @@ test('merge unread and pending by chat without merging individual drafts or losi
   assert.equal(q.conversations[0].issues.length,4);
   assert.equal(q.count,1);
   const [work,others]=inboxSections(q,chats,[],false);
+  assert.equal(work.title,'','the pending tab already labels these conversations');
+  assert.equal(work.icon,undefined);
   assert.deepEqual(work.rows.map(r=>[r.chatId,r.unread]),[['oc_shared',2]]);
+  assert.equal(others.title,'其他未读与新会话');
   assert.equal(others.collapsible,true);
   assert.deepEqual(others.rows.map(r=>r.chatId),['other','discover']);
   chats[0].activity.unreadCount=0;
@@ -129,7 +132,11 @@ test('merge unread and pending by chat without merging individual drafts or losi
   assert.equal(read.count,1);
   assert.equal(read.conversations[0].unread,0);
   assert.equal(read.conversations[0].issues.length,4);
-  assert.equal(inboxSections(read,chats,[],true).flatMap(s=>s.rows).filter(r=>r.chatId==='oc_shared').length,1);
+  const results=inboxSections(read,chats,[],true);
+  assert.equal(results.flatMap(s=>s.rows).filter(r=>r.chatId==='oc_shared').length,1);
+  assert.equal(results[0].title,'');
+  assert.equal(results[1].title,'其他会话');
+  assert.equal(results[1].collapsible,false);
 });
 
 test('one handled row per chat retains all turns, even alongside a pending reply',()=>{

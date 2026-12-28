@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { createPinia, setActivePinia } from 'pinia';
 import * as Vue from 'vue';
+import { parse } from 'vue/compiler-sfc';
+import { renderToString } from 'vue/server-renderer';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { componentScript } from './component-script-fixture.mjs';
+import * as conversations from '../../../client/conversations.ts';
+import * as messageText from '../../../client/message-text.ts';
+import * as revision from '../../../client/revision.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -243,7 +250,7 @@ function replyFixture(t){
   return {client,initial,chatId,draft};
 }
 
-test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
+function timedReplyFixture(t) {
   const {client,initial,chatId,draft}=replyFixture(t);
   const policy=initial.agent.policies[0];
   policy.takenOver=initial.chats[0].takenOver=false;
@@ -256,6 +263,11 @@ test('the review timer keeps a local edit on this turn only and never approves i
     digest:'d',expiresAtMs,arguments:args};
   initial.agent.approvals=[a];
   client.snapshot=initial;
+  return {client,initial,expiresAtMs,a};
+}
+
+test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
+  const {client,initial,expiresAtMs,a}=timedReplyFixture(t);
   await Vue.nextTick();
   const key=client.queue.replies[0].key;
   const edit={body:'我改过的草稿',learn:false};
@@ -285,6 +297,53 @@ test('the review timer keeps a local edit on this turn only and never approves i
   assert.equal(client.queue.count,1);
   assert.equal(client.queue.all[0].heldDraft,undefined);
   assert.deepEqual(client.replyEdits,{});
+});
+
+test('a held draft names the actual blocker and keeps its send and review guards', async t => {
+  const {client,initial,expiresAtMs}=timedReplyFixture(t);
+  client.now=expiresAtMs;
+  const {descriptor}=parse(readFileSync(new URL('../../../client/components/ConversationReview.vue',import.meta.url),'utf8'));
+  const stub={default:()=>null};
+  const component=componentScript(descriptor,{
+    vue:Vue,'../stores/client':{useClientStore:()=>client},'../message-text':messageText,'../revision':revision,
+    '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,
+  });
+  const render=Vue.compile(descriptor.template.content);
+  async function show({connection,runtime,agent,model=initial.model}={}) {
+    client.snapshot={...initial,connection:{...initial.connection,assetState:'verified',configState:'ready',oauthState:'complete',...connection},
+      runtime:{...initial.runtime,...runtime},agent:{...initial.agent,...agent},model};
+    const props={item:client.queue.decisions[0],recipient:'测试会话',inCard:false};
+    return renderToString(Vue.createSSRApp({
+      components:{CloudSources:stub.default,ApprovalCard:stub.default,Icon:stub.default},
+      setup:()=>({...props,...component.setup(props,{expose(){}})}), render,
+    }));
+  }
+  for (const oauthState of ['complete','partial']) {
+    const html=await show({connection:{identityState:'unverified',readReady:false,oauthState}});
+    assert.equal(client.connectionLabel,'待重新连接');
+    assert.match(html,/飞书账号待核验.*aria-haspopup="dialog".*重新连接飞书/s);
+    assert.match(html,/已保留草稿，发送前请重新核对。/);
+    assert.doesNotMatch(html,/模型|确认发送/);
+    assert.match(html,/<button[^>]*disabled[^>]*>[^<]*<!---->重新起草/);
+    assert.match(html,/<button[^>]*disabled[^>]*>重新核对/);
+  }
+  for (const [patch,reason] of [
+    [{runtime:{paused:true}},'全部活动已暂停'],[{runtime:{sleeping:true}},'设备休眠中'],
+    [{agent:{enabled:false}},'自主代理已暂停'],[{model:null},'请在「设置」中连接模型'],
+    [{connection:{identityState:'restoring',readReady:false}},'正在连接飞书'],
+    [{connection:{identityState:'awaiting_confirmation',readReady:false}},'请确认本人账号'],
+    [{connection:{identityState:'unverified',readReady:false,oauthState:'network_error'}},'网络不可用'],
+    [{connection:{readReady:false,oauthState:'partial'}},'缺少飞书读取权限'],
+  ]) {
+    const html=await show(patch);
+    assert.ok(html.includes(reason),reason);
+    assert.doesNotMatch(html,/请核对模型与授权|重新连接飞书|确认发送/);
+    assert.match(html,/<button[^>]*disabled[^>]*>重新核对/);
+  }
+  const ready=await show({connection:{oauthState:'partial',scopeMissing:['im:message.reactions:read']}});
+  assert.doesNotMatch(ready,/idle-note|确认发送|<button[^>]*disabled[^>]*>重新核对/);
+  assert.match(ready,/>重新核对<\/button>/);
+  assert.equal(client.connectionOpen,false);
 });
 
 test('saved memory changes compare the visible record, login and permissions, even with a newer list',async t=>{

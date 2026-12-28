@@ -25,6 +25,25 @@ const review = computed(() => props.item.review);
 const question = computed(() => review.value?.kind === 'question');
 const choices = computed(() => question.value ? replyDirections(task.value) : []);
 const running = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
+const idle = computed(() => {
+  const state = client.snapshot;
+  if (!state) return { text:'正在读取本机状态…' };
+  if (state.runtime.paused) return { text:'全部活动已暂停' };
+  if (state.runtime.sleeping) return { text:'设备休眠中，处理已暂停' };
+  if (!state.agent.enabled) return { text:'自主代理已暂停' };
+  if (!client.feishuReady) {
+    const c = state.connection;
+    if (c.identityState === 'restoring') return { text:'正在连接飞书…' };
+    if (client.ownedFeishuProfile && c.assetState === 'verified' && c.configState === 'ready') {
+      if (c.identityState === 'unverified' && ['complete','partial'].includes(c.oauthState))
+        return { text:'飞书账号待核验', action:'重新连接飞书' };
+      if (c.identityState === 'verified' && c.oauthState === 'partial' && !c.readReady)
+        return { text:'缺少飞书读取权限', action:'补充授权' };
+    }
+    return { text:client.connectionLabel, action:'查看飞书账号' };
+  }
+  return { text:'请在「设置」中连接模型' };
+});
 const submitting = ref(false);
 const chat = computed(() => client.snapshot?.chats.find(c => c.chatId === props.item.chatId));
 const replyScope = computed(() => {
@@ -106,7 +125,10 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
 </script>
 <template>
   <CloudSources :documents="task?.cloudDocuments"/>
-  <p v-if="!running" class="idle-note">{{client.snapshot?.runtime.paused?'全部活动已暂停':!client.snapshot?.agent.enabled?'处理已暂停':'请核对模型与授权'}}</p>
+  <p v-if="!running" class="idle-note" role="status">
+    {{idle.text}}
+    <button v-if="idle.action" type="button" class="plain" aria-haspopup="dialog" @click="client.connectionOpen=true">{{idle.action}}</button>
+  </p>
   <form v-if="tracking" class="draft" aria-label="转为任务" @submit.prevent="act('track')">
     <div class="editor-title"><strong><Icon name="addTask"/>转为任务</strong></div>
     <p class="vs-field-help">将{{scope}}转为一个本机任务，不发送回复。如果已有待办，将保留原任务。</p>
