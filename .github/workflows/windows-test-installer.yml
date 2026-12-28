@@ -1,0 +1,67 @@
+name: Windows test installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: RSA-3072 public key from share.mjs request (base64 SPKI)
+        required: true
+        type: string
+  push:
+    branches: [feature/windows-test-installer]
+
+permissions:
+  contents: read
+
+jobs:
+  test-installer:
+    name: Check and encrypt the x64 test installer
+    if: >-
+      github.repository == 'Orivelle-Labs/Vesivo' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/feature/windows-test-installer' &&
+        contains(github.event.head_commit.message, 'Vesivo-Test-Recipient: ')))
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+      CARGO_INCREMENTAL: "0"
+      RECIPIENT: ${{ inputs.recipient }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check the recipient and pinned dependencies
+        run: |
+          node test/windows/packaging/share.mjs check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test "test/windows/packaging/*.test.mjs" "test/windows/notices/*.test.mjs" "test/windows/release/*.test.mjs"
+      - name: Build, install, launch, remove and verify the exact engineering package
+        run: |
+          $candidate = & ./tools/windows/package.ps1 -UnsignedEngineering
+          & ./test/windows/packaging/install.ps1 -Engineering -Candidate $candidate
+          node test/windows/packaging/share.mjs pack $candidate.Installer
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: vesivo-windows-x64-private-test
+          path: |
+            private-test/Vesivo-Windows-x64.zip
+            private-test/password.enc
+            private-test/candidate.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

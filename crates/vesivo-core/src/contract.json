@@ -153,6 +153,17 @@
       "weekly",
       "weeklyHour"
     ],
+    "memory.organize": [
+      "modelFingerprint",
+      "memoryVersion"
+    ],
+    "memory.resolve": [
+      "action",
+      "groupId",
+      "text",
+      "memoryId",
+      "changeId"
+    ],
     "memory.manage": [
       "memoryId",
       "action",

@@ -65,7 +65,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
       </section>
     </main>
-    <div v-else class="vs-window" :class="{ 'vs-windows': client.isWindows }" :inert="launching">
+    <div v-else class="vs-window" :class="{ 'vs-windows': client.isWindows, 'vs-connection-warning': client.connectionInterrupted }" :inert="launching">
       <aside ref="sidebar" class="vs-sidebar">
         <div v-if="!client.isWindows" class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region>

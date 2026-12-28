@@ -61,6 +61,29 @@ function fixture(t) {
   return { client, ui, calls, port, html };
 }
 
+test('reaction access stays out of optional tools and a refused grant leaves other scope details intact', async t => {
+  const f = fixture(t);
+  f.client.snapshot = { ...f.client.snapshot, connection: { ...f.client.snapshot.connection,
+    configState:'ready', identityState:'verified', oauthState:'partial', readReady:true,
+    scopeMissing:['im:message.reactions:read','calendar:calendar:read'], scopeGranted:['im:chat:read'],
+  } };
+  f.ui.panel.value = 'tools';
+  const tools = await f.html();
+  assert.match(tools, /会同时申请读取表情回应/);
+  assert.doesNotMatch(tools, /value="reactions"|im:message\.reactions/);
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  f.ui.back();
+  f.port.respond = async () => ({ kind:'permission', message:privateMessage });
+  await f.ui.authorizeReactions();
+  const account = await f.html();
+  assert.ok(account.includes(permissionMessage));
+  assert.match(account, /calendar:calendar:read/);
+  assert.match(account, /前往飞书授权/);
+  assert.doesNotMatch(account, /im:message\.reactions|synthetic-secret/);
+  assert.equal(f.client.feishuReady, true);
+  assert.equal(f.calls.length, 1);
+});
+
 test('a mismatched receipt offers a fresh explicit login even with a saved account alias', async t => {
   const f = fixture(t);
   const connection = { ...f.client.snapshot.connection, accountAlias:'account-123456789012',
@@ -122,27 +145,29 @@ test('DPoP recovery distinguishes an old login, issuance and readback without re
   assert.doesNotMatch(await f.html(),/重新申请授权/);
 });
 
-test('a previous failed first grant reuses its app, and only the strict option tightens the next login', async t => {
+test('an unbound grant offers only authorization or dismissal, including after a legacy strict attempt', async t => {
   const f=fixture(t);
   const base={...f.client.snapshot.connection,configState:'ready',oauthState:'needs_authorization',
-    dpopFailure:'issuance',diagnosticId:anotherId,accountAlias:null};
-  for (const bearerRecovery of ['single','multiple']) {
-    f.client.snapshot={...f.client.snapshot,connection:{...base,bearerRecovery}};
+    dpopFailure:'issuance',accountAlias:null,reason:'飞书仅返回 Bearer，缺少设备绑定（DPoP）。'};
+  for (const bearerRecovery of ['single','multiple','same','failed']) {
+    const legacy = bearerRecovery==='same' || bearerRecovery==='failed';
+    f.client.snapshot={...f.client.snapshot,connection:{...base,bearerRecovery,
+      dpopMode:legacy?'required':undefined,diagnosticId:bearerRecovery==='single'?null:anotherId}};
     const html=await f.html();
-    assert.match(html,/优先申请设备绑定.*class="btn primary broad"[^>]*>使用原应用重试/s);
-    assert.match(html,/查看诊断.*登录保护 · 优先设备绑定/s);
-    assert.equal(html.includes('重新选择飞书应用'),bearerRecovery==='single');
-    assert.doesNotMatch(html,/建议为青雀创建|已保留原有配置和本机数据/);
+    assert.match(html,/<h2>飞书授权未完成<\/h2><p role="alert">请重新授权以连接飞书。<\/p>/);
+    assert.match(html,/class="btn primary broad">前往飞书授权.*class="text">稍后再说<\/button>/s);
+    assert.equal(html.match(/<button\b/g)?.length,3, 'close, authorize and later');
+    assert.doesNotMatch(html,/应用|凭据|登录保护|设备绑定|诊断|更多选项|Bearer|DPoP|<input|<details/);
+    await f.ui.start('replaceApp');
   }
+  await f.ui.close(false);
+  assert.equal(f.client.connectionOpen,false);
+  await f.ui.start('reauthorize');
   assert.deepEqual(f.calls,[]);
-  await f.ui.start('reauthorize');
-  assert.deepEqual(f.calls.at(-1).params,{mode:'reauthorize'});
-  f.ui.requireDpop.value=true;
-  assert.match(await f.html(),/登录保护 · 仅设备绑定/);
-  await f.ui.start('reauthorize');
-  assert.deepEqual(f.calls.at(-1).params,{mode:'reauthorize',requireDpop:true});
-  f.client.connectionOpen=false;
-  assert.equal(f.ui.requireDpop.value,false);
+  f.client.connectionOpen=true;
+  await f.ui.start(f.ui.startMode.value);
+  assert.deepEqual(f.calls.map(({method,params,expectedRevision})=>[method,params,expectedRevision]),
+    [['connection.start',{mode:'reauthorize'},7]]);
 });
 
 test('only an explicit bearer result offers app selection for a pinned login, without a hint on first connection', async t => {
@@ -151,7 +176,7 @@ test('only an explicit bearer result offers app selection for a pinned login, wi
     independentStorageAccepted:false, configState:'missing', oauthState:'disconnected' };
   f.client.snapshot = { ...f.client.snapshot, connection:base };
   assert.match(await f.html(), /使用本人的飞书账号登录，连接后再开启收信。/);
-  assert.doesNotMatch(await f.html(), /专用应用|重新选择飞书应用|使用原应用重试/);
+  assert.doesNotMatch(await f.html(), /专用应用|重新选择飞书应用|使用原应用重试|登录保护|仅接受设备绑定|<input/);
   await f.ui.start('replaceApp');
   assert.equal(f.calls.length, 0);
   const failed = { ...f.client.snapshot.connection, independentStorageAccepted:true, configState:'ready',
@@ -160,9 +185,9 @@ test('only an explicit bearer result offers app selection for a pinned login, wi
   f.client.snapshot = { ...f.client.snapshot, connection:failed };
   const html = await f.html();
   assert.match(html, /当前飞书应用未能完成安全登录/);
-  assert.doesNotMatch(html,/登录保护 · 优先设备绑定|本次仅接受设备绑定/);
+  assert.doesNotMatch(html,/登录保护|本次仅接受设备绑定|诊断|前往飞书授权/);
   assert.match(html, /飞书本次返回的登录凭据未绑定这台设备。\s*你可以重新选择飞书应用，建议为青雀创建一个专用应用。/);
-  assert.match(html, /重新选择飞书应用.*使用原应用重试.*查看诊断.*稍后处理/s);
+  assert.match(html, /重新选择飞书应用.*使用原应用重试.*稍后处理/s);
   assert.doesNotMatch(html, /已保留|配置已保留|旧版提示|知道了|重新申请授权|归档这次/);
   assert.equal(f.calls.length, 0);
   await f.ui.start('replaceApp');
@@ -198,8 +223,8 @@ test('same application, two failures and interrupted selection have distinct rec
   assert.match(await show({bearerRecovery:'same'}), /选中了原飞书应用.*重新选择飞书应用.*使用原应用重试/s);
   assert.match(await show({bearerRecovery:'failed'}), /未能切换飞书应用.*已返回原应用/s);
   const multiple = await show({bearerRecovery:'multiple'});
-  assert.match(multiple, /两个不同的应用.*联系飞书支持.*查看诊断.*使用原应用重试.*稍后处理/s);
-  assert.doesNotMatch(multiple, /重新选择飞书应用|专用应用|重新申请授权/);
+  assert.match(multiple, /两个不同的应用.*联系飞书支持.*稍后处理.*使用原应用重试/s);
+  assert.doesNotMatch(multiple, /重新选择飞书应用|专用应用|重新申请授权|诊断/);
   await f.ui.start('replaceApp');
   assert.equal(f.calls.length, 0);
   const interrupted = await show({replacingApp:true, diagnosticId:null, dpopFailure:undefined,
@@ -217,14 +242,14 @@ test('same application, two failures and interrupted selection have distinct rec
   assert.equal(f.client.connectionOpen, true, 'failed cancellation keeps the decision visible');
 });
 
-test('the default action closes a failed issuance and the secondary diagnostic stays tied to its session', async t => {
+test('an unknown issuance can be dismissed and diagnostics stay scoped to the session outside the dialog', async t => {
   const f = fixture(t);
   const connection = { ...f.client.snapshot.connection, configState:'ready', oauthState:'needs_authorization',
     dpopFailure:'issuance', diagnosticId:anotherId, reason:'旧版提示', accountAlias:null };
   f.client.snapshot = { ...f.client.snapshot, connection };
   const html = await f.html();
-  assert.match(html, /<button class="btn primary broad">知道了<\/button>.*class="connection-links".*查看本次诊断.*重新申请授权/s);
-  assert.doesNotMatch(html, /旧版提示/);
+  assert.match(html, /<button class="btn primary broad">知道了<\/button>.*class="connection-links".*重新申请授权/s);
+  assert.doesNotMatch(html, /旧版提示|诊断|前往飞书授权/);
   f.client.diagnostics = { id:anotherId };
   f.client.snapshot = { ...f.client.snapshot, revision:8 };
   assert.equal(f.client.diagnostics.id, anotherId);

@@ -25,15 +25,23 @@ mod execution;
 mod extraction;
 pub use extraction::TASK_EXTRACTION_PROMPT;
 mod inbox_queue;
+mod reaction_draft;
+mod reactions;
 use inbox_queue::hold_for_owner;
 mod cloud;
 mod image_batches;
 mod inference;
 use image_batches::{ImageJob, ImageStep};
 mod learning_jobs;
+pub use learning_jobs::REPLY_REVIEW_PROMPT;
 mod local_tasks;
+mod organization;
 use local_tasks::legacy_candidate;
 pub use local_tasks::valid_local_task_change;
+pub use organization::{
+    MEMORY_ORGANIZATION_PROMPT, memory_organization_input, memory_organization_weekly_slot,
+    valid_memory_resolution,
+};
 mod scheduler;
 
 // The first revision of the continuously displayed, identical learning plan.
@@ -48,6 +56,8 @@ pub(crate) struct Agent {
     stopped: bool,
     work_version: Cell<u64>,
     local_change: Option<local_tasks::Change>,
+    memory_change: RefCell<Option<organization::Change>>,
+    organization: organization::State,
     requested: bool,
     next: Option<i64>,
     // None means the owner/scheduler changed the queue. MAX means idle until
@@ -59,6 +69,7 @@ pub(crate) struct Agent {
     manual_run: V,
     // Pixel buffers and intermediate observations must never reach SQLite.
     images: RefCell<HashMap<String, ImageJob>>,
+    reaction_cursor: HashMap<String, String>,
     image_request: RefCell<V>,
     active: bool,
     last_read: String,
@@ -69,8 +80,20 @@ pub(crate) struct Agent {
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 const MARKER: &str = "\n\n（由 Vesivo 代回复）";
+pub const MAX_REPLY_CHARS: usize = 4000;
+// Two complete drafts, up to two incoming excerpts and the review instructions.
+pub const REPLY_REVIEW_BYTES: usize = 40 * 1024;
 fn no_marker(value: &V) -> &str {
     s(value).strip_suffix(MARKER).unwrap_or(s(value))
+}
+/// Count Unicode scalar values in the editable body. Only the fixed, read-only
+/// suffix is outside that limit. Keep the same control checks as other text.
+pub fn valid_reply_text(value: &V) -> bool {
+    let body = no_marker(value);
+    text(value, MAX_REPLY_CHARS * 4 + MARKER.len())
+        && !body.trim().is_empty()
+        && !body.contains(MARKER)
+        && body.chars().count() <= MAX_REPLY_CHARS
 }
 fn zero_usage() -> V {
     json!({"modelCalls":0,"toolCalls":0,"tokens":0,"writes":0})
@@ -120,6 +143,12 @@ fn is_inbox(t: &V) -> bool {
 }
 fn is_reply_task(t: &V) -> bool {
     is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
+}
+fn reply_action(name: &str) -> bool {
+    matches!(name, "messages_reply" | "messages_react")
+}
+fn reply_receipt(name: &str) -> bool {
+    matches!(name, "messages_reconcile" | "messages_react_reconcile")
 }
 fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now: i64) -> bool {
     m["source"] == "self_unattributed"
@@ -255,6 +284,9 @@ fn summary(name: &str, status: &str) -> &'static str {
             "已按原会话、本人身份、正文和回复关系核对消息。"
         }
         "messages_reply" => "消息结果仍待核对。",
+        "messages_react" if status == "verified" => "已确认添加表情并核验。",
+        "messages_react" if status == "rejected" => "飞书未接受这条表情回应。",
+        "messages_react" => "表情回应仍待核对。",
         "calendar_free_busy" => "已读取指定日历的空闲信息。",
         "calendar_create" if status == "verified" => {
             "已核对日历事件、时间、时区和参会人；不代表参会人已接受。"

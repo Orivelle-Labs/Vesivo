@@ -2,6 +2,9 @@
 //! fixture and a deterministic host with no CLI or provider access.
 use super::*;
 
+#[path = "focus_diagnostic_tests.rs"]
+mod diagnostic_tests;
+
 fn rule(c: &str) -> V {
     json!({"chatId":c,"until":null,"modelFingerprint":fp(),"notify":true,"link":true,"role":"发布审核","instruction":"留意延期"})
 }
@@ -916,10 +919,11 @@ fn failed_local_read_stays_parked_until_retry_and_deleted_sources_disappear() {
     db.execute("UPDATE messages SET message_json='{bad'", [])
         .unwrap();
     h.advance(300000);
-    assert!(v.focus_take().unwrap().is_null());
+    assert!(v.focus_take().unwrap().is_none());
     assert_eq!(stats(&v)["rules"][0]["failed"], 1);
     db.execute("UPDATE messages SET message_json=?", [original])
         .unwrap();
+    diagnostic_tests::linked_failure(&mut v, "关注分析", "storage");
     h.advance(7 * DAY);
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 0);
@@ -958,7 +962,7 @@ fn model_result_rechecks_originals_and_authority_and_only_consumes_its_own_batch
         );
         h.feed(&mut v, incoming(GROUP, "om_a", "更新 INC-426"));
         h.advance(300000);
-        let batch = v.focus_take().unwrap();
+        let (batch, mut trace) = v.focus_take().unwrap().unwrap();
         assert_eq!(batch["fresh"][0]["messageId"], "om_a");
         match cause {
             "edit" => {
@@ -988,6 +992,7 @@ fn model_result_rechecks_originals_and_authority_and_only_consumes_its_own_batch
         let result = v.focus_finish(
             &batch,
             &reports(&[merged(report("om_a"), &json!({"level":"urgent"}))]),
+            &mut trace,
         );
         if cause == "new" {
             assert_eq!(result.unwrap()["notify"], true);
@@ -1019,7 +1024,7 @@ fn pause_and_restart_keep_pending_work_and_crashes_do_not_restart_running_batche
     assert_eq!(stats(&v)["rules"][0]["pending"], 1);
     assert_eq!(h.count(), 0);
     call(&mut v, "agent.configure", json!({"enabled":true}));
-    let batch = v.focus_take().unwrap();
+    let (batch, _) = v.focus_take().unwrap().unwrap();
     assert_eq!(batch["fresh"][0]["messageId"], "om_pending");
     let mut t=v.new_task(&json!({"chatId":GROUP,"businessKey":"focus-analysis:interrupted","source":{"type":"message","messageIds":[]}})).unwrap();
     t["focusAnalysis"] = batch["rule"]["ruleId"].clone();
@@ -1029,6 +1034,13 @@ fn pause_and_restart_keep_pending_work_and_crashes_do_not_restart_running_batche
     let mut v = restore(&dir, &h);
     v.agent_tick().unwrap();
     assert_eq!(stats(&v)["rules"][0]["failed"], 1);
+    let failure = diagnostic_tests::linked_failure(&mut v, "关注分析", "process");
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(
+        stats(&v)["rules"][0]["failure"]["diagnosticId"],
+        failure["id"]
+    );
     assert!(v.agent_task(s(&t["taskId"])).unwrap().is_null());
     assert_eq!(h.count(), 0);
     call(

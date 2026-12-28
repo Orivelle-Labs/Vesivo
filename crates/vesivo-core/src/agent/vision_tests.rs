@@ -47,6 +47,44 @@ fn seen(h: &Mock) -> Vec<V> {
 }
 
 #[test]
+fn unquoted_answer_keeps_the_owners_caption_but_never_opens_an_old_image() {
+    for two_polls in [false, true] {
+        let (_dir, h, mut v) = setup();
+        let question = "这个按我们之前聊的，就放行了？";
+        let owner = json!({"type":"user","id":OWNER});
+        let mut turn = vec![
+            incoming(PERSON, "om_older", "另一个话题"),
+            json!({"messageId":"om_ask","chatId":PERSON,"msgType":"post",
+                "richText":format!("[图片] {question}"),"imageKeys":["img_note"],"sender":owner}),
+        ];
+        if two_polls {
+            batch(&h, &mut v, std::mem::take(&mut turn));
+        }
+        turn.push(incoming(PERSON, "om_answer", "可以呀"));
+        h.push(answer(r#"{"skip":true}"#));
+        batch(&h, &mut v, turn);
+        let data = transcript(&h);
+        let lines = items(&data["messages"]);
+        assert_eq!(lines.len(), 3, "{data}");
+        assert_eq!(lines[1]["speaker"], "me");
+        assert_eq!(lines[1]["current"], false);
+        assert!(s(&lines[1]["text"]).contains(question));
+        assert_eq!(lines[2]["current"], true);
+        assert_eq!(lines[2]["text"], "可以呀");
+        assert!(lines[2]["replyTo"].is_null());
+        let req = observed(&h);
+        let prompt = s(&req["messages"][0]["content"]);
+        assert!(prompt.contains("判断本轮是否需要") && prompt.contains("skip"));
+        assert!(prompt.contains("历史图文里的[图片]只是占位"));
+        assert!(!prompt.contains("本人已要求起草"));
+        assert_eq!(first(&v)["ownerReview"], "skip");
+        assert!(!req.to_string().contains("img_note"));
+        assert!(h.image_reads.lock().unwrap().is_empty() && seen(&h).is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+}
+
+#[test]
 fn a_group_result_keeps_the_original_problem_and_the_owners_check_across_other_discussions() {
     for quoted in [true, false] {
         let (_dir, h, mut v) = setup();
@@ -376,6 +414,55 @@ fn inline_post_uses_its_own_ordered_pictures_and_the_existing_delivery_setting()
     assert_eq!(h.writes(), 1, "{}", first(&v));
     assert_eq!(first(&v)["result"]["summary"], "已自动发送并核验。");
 }
+#[test]
+fn image_failures_keep_a_private_cause_without_creating_model_usage_or_sending() {
+    for code in [
+        "image_key",
+        "image_format",
+        "image_frames",
+        "image_dimensions",
+        "image_encode_size",
+        "image_decode",
+        "image_receipt",
+    ] {
+        let (_dir, h, mut v) = setup();
+        let mut post = merged(
+            photo(GROUP, "om_design"),
+            &json!({"msgType":"post","mentionsAll":true,"richText":"@_all 同步一个设计变更[图片]"}),
+        );
+        match code {
+            "image_key" => post["imageKeys"] = json!([]),
+            "image_receipt" => {
+                *h.image_error.lock().unwrap() =
+                    ok(json!({"messageId":"om_other","jpeg":payload()}))
+            }
+            _ => {
+                *h.image_error.lock().unwrap() = json!({"ok":false,"kind":"unsupported",
+                "subtype":if code=="image_decode" {"untrusted_detail"} else {code},"detail":"sensitive-log"})
+            }
+        }
+        h.feed(&mut v, post);
+        let task = first(&v);
+        assert_eq!(task["status"], "waiting_owner");
+        assert!(s(&task["reason"]).contains("图片"));
+        assert!(!s(&task["reason"]).contains("失效"));
+        assert_eq!((h.count(), h.writes()), (0, 0));
+        let value:String=v.db.query_row("SELECT value FROM settings WHERE key GLOB 'diagnostics.record:*' AND json_extract(value,'$.operation')='MessageImage'",[],|row|row.get(0)).unwrap();
+        assert_eq!(parse(&value).unwrap()["image_failure"], code);
+        let public = call(&mut v, "diagnostics.list", json!({})).to_string();
+        for forbidden in [
+            "sensitive-log",
+            "untrusted_detail",
+            "om_design",
+            "img_private",
+            "设计变更",
+        ] {
+            assert!(!value.contains(forbidden) && !public.contains(forbidden))
+        }
+        assert!(!public.contains(code) && !task.to_string().contains(code));
+    }
+}
+
 #[test]
 fn missing_corrupt_or_unreadable_photos_cannot_fall_back_to_uninformed_auto_replies() {
     for mode in 0..5 {
@@ -1045,6 +1132,15 @@ fn focus_observation_resumes_the_same_post_after_the_read_window() {
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 0);
     assert_eq!(h.image_reads.lock().unwrap().len(), 3);
+    let focus_logs = |v: &mut Service| {
+        let logs = call(v, "diagnostics.list", json!({}));
+        items(&logs["records"])
+            .iter()
+            .filter(|r| r["module"] == "关注")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(focus_logs(&mut v).is_empty());
     let item = json!({"topic":"上线窗口","key":"","title":"排期已调整","summary":"图片显示新排期","reason":"排期变更",
         "suggestion":"核实时间","status":"open","level":"important","sources":["om_window"]});
     h.push(answer(&json!({"items":[item]}).to_string()));
@@ -1054,6 +1150,10 @@ fn focus_observation_resumes_the_same_post_after_the_read_window() {
     assert_eq!(h.image_reads.lock().unwrap().len(), 6);
     let feed = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
     assert_eq!(feed["items"][0]["title"], "排期已调整", "{feed}");
+    let logs = focus_logs(&mut v);
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0]["task"], "关注分析");
+    assert_eq!(logs[0]["code"], "ok");
     assert_eq!(h.writes(), 0);
     assert!(v.agent.images.borrow().is_empty());
 }

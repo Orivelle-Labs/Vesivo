@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn image_limits_and_animation_checks_precede_pixel_decode() {
-    assert!(valid_size(8_000, 8_000));
-    assert!(valid_size(32_768, 1));
+    assert!(limits::dimensions(8_000, 8_000).is_ok());
+    assert!(limits::dimensions(32_768, 1).is_ok());
     for (w, h) in [
         (0, 1),
         (1, 0),
@@ -11,13 +11,19 @@ fn image_limits_and_animation_checks_precede_pixel_decode() {
         (1, 32_769),
         (u32::MAX, u32::MAX),
     ] {
-        assert!(!valid_size(w, h));
+        assert!(limits::dimensions(w.into(), h.into()).is_err());
     }
-    assert!(!static_png(b"\xff\xff\xff\xffIHDR"));
+    assert_eq!(static_png(b"\xff\xff\xff\xffIHDR"), Err(Decode));
     assert!(jpeg(b"%PDF-1.4").is_none());
     assert!(jpeg(b"BMnot-an-allowed-bitmap").is_none());
-    assert!(decoder_id(b"\x89PNG\r\n\x1a\n\0\0\0\x08acTL").is_none());
-    assert!(decoder_id(b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02").is_none());
+    assert_eq!(
+        decoder_id(b"\x89PNG\r\n\x1a\n\0\0\0\x08acTL"),
+        Err(ImageError::Frames)
+    );
+    assert_eq!(
+        decoder_id(b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02"),
+        Err(ImageError::Frames)
+    );
     let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
     let frame = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
     gif.extend_from_slice(frame);
@@ -83,7 +89,7 @@ fn transparent_png_is_scaled_and_composited_on_white() {
             .chunks_exact(4)
             .all(|p| p[..3].iter().all(|v| *v >= 250))
     );
-    assert!(image(&data, 31, &[(32, 0.7)]).is_none());
+    assert_eq!(image(&data, 31, &[(32, 0.7)]), Err(ImageError::EncodeSize));
 }
 
 #[test]

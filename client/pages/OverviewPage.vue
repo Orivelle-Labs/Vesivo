@@ -4,7 +4,7 @@ import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
-import { type ConversationItem, progressLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
+import { type ConversationItem, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus, noteLabel } from '../overview';
 import MessageText from '../components/MessageText.vue';
@@ -62,7 +62,7 @@ onMounted(refreshDay);
 watch(() => date.value.toDateString(), refreshDay);
 
 function chatName(id:string) { return id ? chats.value.get(id)?.name || '关联会话' : '手动创建'; }
-function reply(row:ConversationItem) { return !!row.heldDraft || row.approval?.toolName === 'messages_reply'; }
+function reply(row:ConversationItem) { return (row.approval ?? row.heldDraft)?.toolName === 'messages_reply'; }
 function incoming(row:ConversationItem) { return (row.approval ?? row.heldDraft)?.incoming || row.task?.incoming || row.summary; }
 function sender(row:ConversationItem) {
   const chat = chats.value.get(row.chatId);
@@ -71,6 +71,8 @@ function sender(row:ConversationItem) {
   return chat?.chatType==='group' && event?.messageId && event.messageId===source ? event.senderName : undefined;
 }
 function prompt(row:ConversationItem) {
+  const reaction = reactionFor(row);
+  if (reaction) return reactionLabel(reaction.arguments.emojiType);
   if (reply(row)) return client.replyEdits[row.key]?.body ?? String((row.approval ?? row.heldDraft)?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
   if (row.approval) return row.approval.reason;
   if (row.review?.kind === 'question') return client.decisionNotes[row.key] || row.summary;
@@ -85,6 +87,7 @@ function showReview(row:ConversationItem) {
   else selected.value=reviewIdentity(row);
 }
 function reviewAction(row:ConversationItem) {
+  if (reactionFor(row)) return row.heldDraft ? '核对回应' : '审阅回应';
   if (row.heldDraft) return '核对草稿';
   if (row.approval) return reply(row) ? '审阅回复' : '审阅操作';
   if (row.review?.kind === 'progress') return '查看进度';
@@ -112,7 +115,8 @@ async function complete() {
           <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
           <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
         </div>
-        <p class="digest">{{digest}}</p>
+        <p class="digest">{{digest}}<button v-if="client.missingFeishuPermissions.reactions" class="reaction-access" aria-haspopup="dialog"
+          @click="client.connectionOpen=true">补充表情回应权限 <Icon name="chevron"/></button></p>
         <OverviewControls/>
       </div>
     </header>
@@ -143,10 +147,10 @@ async function complete() {
                   <div class="proposal">
                     <div>
                       <div class="cap">
-                        <Icon :name="reply(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
-                        {{reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
+                        <Icon :name="reply(r) || reactionFor(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
+                        {{reactionFor(r)?'建议表情回应':reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
                       </div>
-                      <p>{{prompt(r)}}</p>
+                      <p :title="reactionFor(r) ? String(reactionFor(r)?.arguments.emojiType) : undefined">{{prompt(r)}}</p>
                     </div>
                     <div v-if="noReply" :key="r.key" class="no-reply-actions" @click.capture="guardTurnClick($event,r.key)">
                       <button class="more" @click="showReview(r)">查看详情</button>
@@ -198,10 +202,10 @@ async function complete() {
       </section>
     </div>
   </div>
-  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reply(review)?'审阅回复':reviewLabel(review))+' · '+chatName(review.chatId)"
+  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reactionFor(review)?'审阅表情回应':reply(review)?'审阅回复':reviewLabel(review))+' · '+chatName(review.chatId)"
     wide @update:open="reviewKey=''">
     <div class="vc vo-review" @click.capture="guardTurnClick($event,review.key)">
-      <p class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template><MessageText :text="incoming(review)" preview/></p>
+      <p v-if="!reactionFor(review)" class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template><MessageText :text="incoming(review)" preview/></p>
       <ConversationReview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     </div>

@@ -64,6 +64,13 @@ struct Mock {
     incoming: Mutex<Vec<V>>,
     direct_reads: Mutex<HashMap<String, V>>,
     read_status: Mutex<V>,
+    reaction_reads: Mutex<Vec<V>>,
+    reaction_pages: Mutex<VecDeque<V>>,
+    reactions: Mutex<V>,
+    reaction_failure: Mutex<V>,
+    reaction_writes: Mutex<Vec<V>>,
+    reaction_result: Mutex<V>,
+    missing_reaction_scope: AtomicBool,
     sent: Mutex<Vec<V>>,
     cloud_calls: Mutex<Vec<V>>,
     cloud_replies: Mutex<HashMap<String, V>>,
@@ -129,6 +136,7 @@ impl Host for Mock {
             );
         }
         if kind == "model" {
+            assert!(params.get("maxOutputTokens").is_none());
             self.requests.lock().unwrap().push(params.clone());
             let mut reply = self
                 .queue
@@ -167,6 +175,12 @@ impl Host for Mock {
             "authStatus" => {
                 assert_eq!(p["preferred"] == true, self.bearer);
                 let mut scopes = json!(feishu::READ_SCOPES);
+                if self.missing_reaction_scope.load(SeqCst) {
+                    scopes
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|x| x != feishu::REACTION_READ);
+                }
                 scopes.as_array_mut().unwrap().extend(
                     [
                         "im:message.send_as_user",
@@ -246,6 +260,44 @@ impl Host for Mock {
                 )
             }
             "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
+            "addMessageReaction" => {
+                assert_eq!(p["userOpenId"], OWNER);
+                assert_eq!(p["dryRun"], false);
+                let mid = s(&p["messageId"]);
+                assert!(
+                    self.incoming
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["messageId"] == mid && m["sender"]["id"] == PEER)
+                );
+                self.reaction_writes.lock().unwrap().push(p.clone());
+                let result = self.reaction_result.lock().unwrap().clone();
+                if !result.is_null() {
+                    return Ok(result);
+                }
+                let action = json!({"emojiType":p["emojiType"],"actionTimeMs":self.now()});
+                self.reactions.lock().unwrap()[mid] = json!([action]);
+                ok(merged(action, &json!({"messageId":mid})))
+            }
+            "messageReactions" => {
+                assert_eq!(p["userOpenId"], OWNER);
+                assert!((1..=20).contains(&items(&p["messageIds"]).len()));
+                self.reaction_reads.lock().unwrap().push(p.clone());
+                if let Some(page) = self.reaction_pages.lock().unwrap().pop_front() {
+                    return Ok(page);
+                }
+                let failure = self.reaction_failure.lock().unwrap();
+                if !failure.is_null() {
+                    return Ok(failure.clone());
+                }
+                let reactions = self.reactions.lock().unwrap();
+                let mut data = json!({});
+                for id in items(&p["messageIds"]) {
+                    data[s(id)] = reactions.get(s(id)).cloned().unwrap_or_else(|| json!([]));
+                }
+                ok(data)
+            }
             "listMessages" => ok(
                 json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
             ),
@@ -655,15 +707,37 @@ fn unanswered_turn_survives_expiry_restart_rejection_and_model_skip_until_dismis
     h.push(answer(r#"{"skip":true}"#));
     call(&mut v, "tasks.inbox", action(&declined, "redraft"));
     v.agent_tick().unwrap();
-    let skip = first(&v);
-    assert_eq!(skip["status"], "waiting_owner");
-    assert_eq!(skip["ownerReview"], "skip");
+    let retry = first(&v);
+    assert_eq!(retry["status"], "waiting_owner");
+    assert_eq!(retry["ownerReview"], "draft_failed");
+    assert_eq!(retry["renewedAtMs"], h.now());
+    assert!(retry["pendingCalls"].as_array().unwrap().is_empty());
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
     assert_eq!(
         request(&mut v, "tasks.inbox", action(&declined, "dismiss"))["ok"],
         false
     );
-    call(&mut v, "tasks.inbox", action(&skip, "dismiss"));
+    call(&mut v, "tasks.inbox", action(&retry, "dismiss"));
     assert_eq!(first(&v)["reason"], "本人确认无需处理");
+    // An independent, unsolicited turn can still suggest no reply. It
+    // needs its own decision and never inherits the owner's prior request.
+    h.advance(31_000);
+    h.push(answer(r#"{"skip":true}"#));
+    h.feed(&mut v, incoming(PERSON, "om_done", "已处理好了，谢谢。"));
+    let skip = first(&v);
+    assert_ne!(skip["taskId"], *id);
+    assert_eq!(skip["status"], "waiting_owner");
+    assert_eq!(skip["ownerReview"], "skip");
+    assert!(skip["renewedAtMs"].is_null());
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"taskId":skip["taskId"],"version":skip["informationVersion"],"action":"dismiss","note":""}),
+    );
+    assert_eq!(
+        v.agent_task(s(&skip["taskId"])).unwrap()["reason"],
+        "本人确认无需处理"
+    );
     assert_eq!(h.writes(), 0);
 }
 
@@ -747,6 +821,7 @@ fn fresh_followups_after_owner_speech_get_a_draft_without_sending_or_asking_agai
         let requests = h.requests.lock().unwrap();
         let prompt = s(&requests[0]["messages"][0]["content"]);
         assert!(prompt.contains("发送由用户另行确认") && !prompt.contains("decision"));
+        assert!(prompt.contains(r#"{"skip":true}"#) && prompt.contains("仍需回复"));
         assert_eq!(items(&requests[0]["tools"]).len(), 1);
     }
 }
@@ -984,6 +1059,100 @@ fn manually_taking_one_independent_turn_only_closes_that_turn() {
         "waiting_owner"
     );
     assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn reply_limit_counts_body_characters_and_rejects_invalid_or_repeated_markers() {
+    for ch in ["汉", "𠀀", "a"] {
+        let body = ch.repeat(4000);
+        for suffix in ["", MARKER] {
+            let mut args = json!({"chatId":PERSON,"parentMessageId":"om_full","sourceDocumentIds":[],"text":format!("{body}{suffix}")});
+            validate_tool("messages_reply", &args, NOW).unwrap();
+            args["text"] = json!(format!("{body}字{suffix}"));
+            assert!(validate_tool("messages_reply", &args, NOW).is_err());
+        }
+    }
+    for bad in [
+        json!(" \n"),
+        json!("有\0控制符"),
+        json!(MARKER),
+        json!(format!("正文{MARKER}{MARKER}")),
+        json!(123),
+    ] {
+        assert!(!valid_reply_text(&bad));
+    }
+}
+
+#[test]
+fn full_length_reply_survives_marker_restart_approval_and_verified_readback() {
+    let (root, h, mut v) = setup();
+    v.preferences["defaultMarker"] = json!(true);
+    let draft = "汉".repeat(4000);
+    h.push(answer(&draft));
+    h.feed(&mut v, incoming(PERSON, "om_limit", "请回复"));
+    let a = approval(&v);
+    let signed = format!("{draft}{MARKER}");
+    assert_eq!(a["arguments"]["text"], signed);
+    drop(v);
+    let mut v = restore(&root, &h);
+    assert_eq!(approval(&v)["arguments"]["text"], signed);
+    for bad in [
+        draft.clone(),
+        format!("{draft}字{MARKER}"),
+        format!("{signed}{MARKER}"),
+    ] {
+        assert_eq!(
+            request(
+                &mut v,
+                "approvals.decide",
+                json!({"approvalId":a["approvalId"],"decision":"approve","replyText":bad})
+            )["ok"],
+            false
+        );
+    }
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], signed);
+    assert_eq!(
+        v.known_ops(s(&a["taskId"])).unwrap()[0]["status"],
+        "verified"
+    );
+}
+
+#[test]
+fn full_length_tool_reply_and_single_character_edit_reach_review_intact() {
+    let (_root, h, mut v) = setup();
+    let draft = "𠀀".repeat(4000);
+    let edit = format!("{}好{}", "𠀀".repeat(2000), "𠀀".repeat(1999));
+    h.push(tool(
+        "messages_reply",
+        json!({"chatId":PERSON,"text":draft,"parentMessageId":"om_tool","sourceDocumentIds":[]}),
+    ));
+    h.feed(&mut v, incoming(PERSON, "om_tool", "请确认"));
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["text"], draft);
+    assert_eq!(h.writes(), 0);
+    h.push(answer(r#"{"style":"","experience":""}"#));
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"approve","replyText":edit,"review":true}),
+    );
+    v.agent_tick().unwrap();
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], edit);
+    assert_eq!(
+        v.known_ops(s(&a["taskId"])).unwrap()[0]["status"],
+        "verified"
+    );
+    assert_eq!(h.count(), 2);
+    let model = h.requests.lock().unwrap()[1].clone();
+    assert_eq!(
+        parse(s(&model["messages"][1]["content"])).unwrap(),
+        json!({"incoming":["请确认"],"draft":draft,"actual":edit})
+    );
 }
 
 #[test]
@@ -1430,6 +1599,24 @@ fn stale_parent_lookup_can_only_consume_a_live_approval() {
     approve(&mut v, &fresh["approvalId"]);
     assert_eq!(h.writes(), 1);
     assert_eq!(first(&v)["status"], "completed");
+}
+#[test]
+fn group_draft_records_reported_output_above_2048_and_still_requires_review() {
+    let (_root, h, mut v) = setup();
+    h.push(json!({"ok":true,"message":answer("我会核对。"),
+        "usage":{"promptTokens":100,"completionTokens":4096,"totalTokens":4196}}));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_large_usage", "何时确认？"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let task = first(&v);
+    assert_eq!(task["usage"]["tokens"], 4196);
+    assert_eq!(task["usage"]["reportedCompletionTokens"], 4096);
+    assert_eq!(approval(&v)["taskId"], task["taskId"]);
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 #[test]
 fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() {
@@ -2102,6 +2289,10 @@ mod cloud_tests;
 mod focus_tests;
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+#[path = "reaction_draft_tests.rs"]
+mod reaction_draft_tests;
+#[path = "reaction_tests.rs"]
+mod reaction_tests;
 #[path = "rewrite_tests.rs"]
 mod rewrite_tests;
 #[path = "vision_tests.rs"]
@@ -2284,11 +2475,82 @@ fn cancelled_model_accepts_one_closed_local_diagnostic_and_never_resumes_executi
 }
 
 #[test]
+fn protocol_failure_codes_are_private_and_follow_diagnostic_settings() {
+    for (index, code) in [
+        "model_response_incomplete",
+        "model_tool_call_id_missing",
+        "model_tool_arguments_invalid",
+        "model_usage_inconsistent",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_dir, h, mut v) = setup();
+        let mut failure = json!({"ok":false,"error":{"kind":"protocol","message":"private raw data","protocolDiagnostic":code}});
+        let mut accounting = json!({"known":false});
+        if index % 2 == 0 {
+            failure["apiLocalDiagnostic"] =
+                json!({"stage":"response_headers_received","termination":"returned_error"});
+        } else {
+            v.model["protocol"] = json!("chatgpt");
+            accounting["protocol"] = json!("chatgpt");
+        }
+        let mut usage = accounting.clone();
+        usage["diagnosticCode"] = json!(code);
+        if let Some(stage) = failure.get("apiLocalDiagnostic") {
+            usage["apiLocalDiagnostic"] = stage.clone();
+        }
+        h.push(failure);
+        h.feed(&mut v, incoming(PERSON, "om_protocol", "请确认"));
+        let t = first(&v);
+        assert_eq!(t["status"], "waiting_owner");
+        assert_eq!(t["reason"], safe_reason("protocol"));
+        assert_eq!(t["steps"][0]["status"], "failed");
+        assert_eq!(t["pendingCalls"], json!([]));
+        assert_eq!(t["usage"]["unreportedModelCalls"], 1);
+        assert_eq!(
+            model_call_row(&v),
+            json!({"status":"failed","usage":usage,"reserved":0})
+        );
+        let logs = call(&mut v, "diagnostics.list", json!({}));
+        let visible = json!([v.agent_snapshot().unwrap(), logs]).to_string();
+        assert!(!visible.contains(code) && !visible.contains("private raw data"));
+        if index % 2 == 0 {
+            call(
+                &mut v,
+                "diagnostics.clear",
+                json!({"version":logs["version"],"confirm":true}),
+            );
+        } else {
+            h.advance(7 * DAY);
+            v.cleanup_diagnostics();
+        }
+        assert_eq!(
+            model_call_row(&v),
+            json!({"status":"failed","usage":accounting,"reserved":0})
+        );
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+    let (_dir, h, mut v) = setup();
+    let logs = call(&mut v, "diagnostics.list", json!({}));
+    call(
+        &mut v,
+        "diagnostics.configure",
+        json!({"version":logs["version"],"days":1,"enabled":false}),
+    );
+    h.push(json!({"ok":false,"error":{"kind":"protocol","message":"private raw data","protocolDiagnostic":"model_response_incomplete"}}));
+    h.feed(&mut v, incoming(PERSON, "om_logging_off", "请确认"));
+    assert!(model_call_row(&v)["usage"].get("diagnosticCode").is_none());
+    assert_eq!(first(&v)["reason"], safe_reason("protocol"));
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provider_fields() {
     for (reply, code) in [
         (
             json!({"ok":true,"message":answer("拒绝执行"),"usage":{"promptTokens":9,"completionTokens":4,"totalTokens":10}}),
-            "",
+            "model_usage_inconsistent",
         ),
         (
             json!({"ok":false,"error":{"kind":"unsupported","message":"模型服务返回 HTTP 422，本轮请求未完成。","httpDiagnostic":{"httpStatus":422,"errorCode":"model_unavailable","parameter":"model"}}}),
@@ -2328,7 +2590,7 @@ fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provide
         if reply["ok"] == true {
             assert_eq!(
                 row["usage"],
-                json!({"promptTokens":9,"completionTokens":4,"known":false})
+                json!({"promptTokens":9,"completionTokens":4,"known":false,"diagnosticCode":"model_usage_inconsistent"})
             );
             assert_eq!(t["usage"]["reportedPromptTokens"], 9);
             assert_eq!(t["usage"]["reportedCompletionTokens"], 4);

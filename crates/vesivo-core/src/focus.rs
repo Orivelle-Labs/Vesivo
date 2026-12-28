@@ -1,6 +1,7 @@
 //! Group watches use committed message references. Re-read the original batch
 //! after inference. Cross-group association is a local display operation only.
 use super::*;
+use crate::diagnostics::{Code, Stage, Trace};
 use chrono::{Local, TimeZone};
 use regex::Regex;
 use std::{
@@ -130,9 +131,51 @@ impl Service {
         CREATE INDEX IF NOT EXISTS focus_due ON focus_pending(account,state,due);
         CREATE TABLE IF NOT EXISTS focus_items(account TEXT,chat TEXT,item TEXT,at INTEGER,data TEXT NOT NULL,PRIMARY KEY(account,item));
         CREATE INDEX IF NOT EXISTS focus_recent ON focus_items(account,chat,at);
-        CREATE TABLE IF NOT EXISTS focus_daily(account TEXT,chat TEXT,day TEXT,item TEXT,data TEXT NOT NULL,PRIMARY KEY(account,day,item));
-        UPDATE focus_pending SET state='failed' WHERE state='running';
+        CREATE TABLE IF NOT EXISTS focus_daily(account TEXT,chat TEXT,day TEXT,item TEXT,data TEXT NOT NULL,PRIMARY KEY(account,day,item));")?;
+        // Both migration opens must agree, including the failure details. Leave
+        // a durable marker until startup can issue a timestamped diagnostic.
+        self.db.execute_batch("UPDATE focus_rules AS r SET data=json_set(r.data,'$.failure',
+            json_object('code','process','interrupted',batch.state))
+        FROM (SELECT account,chat,CASE WHEN max(state='retrying') THEN 'retrying' ELSE 'running' END AS state
+            FROM focus_pending
+            WHERE state IN ('running','retrying') GROUP BY account,chat) AS batch
+        WHERE r.account=batch.account AND r.chat=batch.chat AND json_valid(r.data);
+        UPDATE focus_pending SET state='failed' WHERE state IN ('running','retrying');
+        DELETE FROM agent_contexts WHERE task_id IN (SELECT task_id FROM agent_tasks WHERE business_key LIKE 'focus-analysis:%');
         DELETE FROM agent_tasks WHERE business_key LIKE 'focus-analysis:%';")?;
+        Ok(())
+    }
+    pub(crate) fn finish_focus_recovery(&self) -> Result<()> {
+        // Use the original owner, even if no one has signed in again. Replacing
+        // the marker and saving the report share the startup transaction.
+        let interrupted = self
+            .db
+            .prepare(
+                "SELECT account,chat,json_extract(data,'$.failure.interrupted')='retrying'
+             FROM focus_rules WHERE json_valid(data)
+             AND json_extract(data,'$.failure.interrupted') IN ('running','retrying')",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (account, chat, retry) in interrupted {
+            let trace = Trace::focus(retry, Stage::FocusRecovery, self.now());
+            self.focus_failed(&account, &chat, trace, Code::Process)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn focus_failed(&self, a: &str, c: &str, trace: Trace, code: Code) -> Result<()> {
+        let failure = self.finish_focus_trace(a, trace, code);
+        self.db.execute(
+            "UPDATE focus_rules SET data=json_set(data,'$.failure',json(?))
+             WHERE account=? AND chat=? AND json_valid(data)",
+            params![failure.to_string(), a, c],
+        )?;
         Ok(())
     }
     fn focus_one(&self, sql: &str, params: impl rusqlite::Params) -> Result<V> {
@@ -236,6 +279,10 @@ impl Service {
                 .iter()
                 .any(|p| p["chatId"] == c && self.focus_scope(&a, &r, p, chat));
             if let Some(obj) = r.as_object_mut() {
+                let failure = obj.remove("failure").unwrap_or_default();
+                if failed > 0 && !failure.is_null() {
+                    obj.insert("failure".into(), self.focus_failure_view(&a, &failure));
+                }
                 for key in ["accountKey", "policyId", "grantId", "confirm", "keywords"] {
                     obj.remove(key);
                 }
@@ -353,15 +400,26 @@ impl Service {
     }
     pub(crate) fn focus_retry(&self, c: &str) -> Result<()> {
         let a = self.active_key()?;
-        self.focus_check(&self.focus_rule(&a, c)?)?;
-        self.db.execute("UPDATE focus_pending SET state='pending',due=? WHERE account=? AND chat=? AND state='failed'",params![self.now(),a,c])?;
+        let rule = self.focus_rule(&a, c)?;
+        if let Err(e) = self.focus_check(&rule) {
+            let trace = Trace::focus(true, Stage::Scope, self.now());
+            self.finish_focus_trace(&a, trace, Code::error(&e.kind));
+            return Err(e);
+        }
+        self.atomic(|| {
+            let count = self.db.execute("UPDATE focus_pending SET state='retry',due=? WHERE account=? AND chat=? AND state='failed'",params![self.now(),a,c])?;
+            if count > 0 {
+                self.db.execute("UPDATE focus_rules SET data=json_remove(data,'$.failure') WHERE account=? AND chat=?", [&a,c])?;
+            }
+            Ok(())
+        })?;
         self.agent.focus_due.set(None);
         Ok(())
     }
-    pub(crate) fn focus_take(&self) -> Result<V> {
+    pub(crate) fn focus_take(&self) -> Result<Option<(V, Trace)>> {
         let now = self.now();
         if self.agent.focus_due.get().is_some_and(|due| due > now) {
-            return Ok(V::Null);
+            return Ok(None);
         }
         // A broken queue must not drive a busy loop. If SQLite itself fails,
         // wait for another lifecycle, inbox or owner event before rearming.
@@ -371,7 +429,7 @@ impl Service {
             || !self.verified_connection()
             || !yes(&self.aget("enabled", json!(false))?)
         {
-            return Ok(V::Null);
+            return Ok(None);
         }
         let a = self.active_key()?;
         // While one group waits for read credit, preserve its exact input.
@@ -380,7 +438,7 @@ impl Service {
             .db
             .prepare(
                 "SELECT chat,min(due) FROM focus_pending
-            WHERE account=? AND state='pending' GROUP BY chat ORDER BY min(created),chat",
+            WHERE account=? AND state IN ('pending','retry') GROUP BY chat ORDER BY min(created),chat",
             )?
             .query_map([&a], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -393,39 +451,72 @@ impl Service {
             })
             .min_by_key(|(_, due, _)| *due);
         let Some((chat, due, pinned)) = next else {
-            return Ok(V::Null);
+            return Ok(None);
         };
         if due > now {
             self.agent.focus_due.set(Some(due));
-            return Ok(V::Null);
+            return Ok(None);
         }
-        let batch = match self.focus_prepare(&a, &chat, pinned.as_deref()) {
-            Ok(batch) => batch,
-            Err(_) => {
-                self.db.execute(
-                    "UPDATE focus_pending SET state='failed'
-                     WHERE account=? AND chat=? AND state='pending'",
-                    [&a, &chat],
-                )?;
-                V::Null
+        // Never mix a user retry with unrelated incoming messages. A failed
+        // preparation must not park future messages or the rest of the queue.
+        let candidates = self.db.prepare(
+            "SELECT mid,state FROM focus_pending WHERE account=? AND chat=? AND state IN ('pending','retry')
+             AND (?3 IS NULL OR mid IN (SELECT value FROM json_each(?3))) ORDER BY due,created,mid LIMIT 24"
+        )?.query_map(params![a,chat,pinned],|row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let retry = candidates
+            .first()
+            .is_some_and(|(_, state)| state == "retry");
+        let state = if retry { "retry" } else { "pending" };
+        let ids: Vec<_> = candidates
+            .into_iter()
+            .filter_map(|(id, kind)| (kind == state).then_some(id))
+            .collect();
+        let mut trace = Trace::focus(retry, Stage::Scope, now);
+        match self.focus_prepare(&a, &chat, &ids, retry, &mut trace) {
+            Ok(batch) if !batch.is_null() => {
+                self.agent.focus_due.set(None);
+                return Ok(Some((batch, trace)));
             }
-        };
-        self.agent.focus_due.set(None);
-        if batch.is_null() {
-            self.forget_focus_images(Some(&chat));
-            // A stale reference was removed or a local read was parked.
-            // Publish this change from the scheduler. A corrupt source may
-            // also prevent rendering, but the batch still stays parked.
-            self.agent.focus_dirty.set(true);
+            Ok(_) => {
+                if !ids.is_empty() {
+                    self.finish_focus_trace(&a, trace, Code::NoChange);
+                }
+            }
+            Err(error) => {
+                let code = Code::error(&error.kind);
+                self.atomic(|| {
+                    let count = self.db.execute(
+                        "UPDATE focus_pending SET state='failed'
+                         WHERE account=? AND chat=? AND state=? AND due<=?
+                           AND mid IN (SELECT value FROM json_each(?))",
+                        params![a, chat, state, now, json!(ids).to_string()],
+                    )?;
+                    if count > 0 {
+                        self.focus_failed(&a, &chat, trace, code)?;
+                    }
+                    Ok(())
+                })?;
+            }
         }
-        Ok(batch)
+        // A stale reference was removed or a local read was parked.
+        // Publish this change from the scheduler even without a model call.
+        self.agent.focus_due.set(None);
+        self.forget_focus_images(Some(&chat));
+        self.agent.focus_dirty.set(true);
+        Ok(None)
     }
-    fn focus_prepare(&self, a: &str, c: &str, pinned: Option<&str>) -> Result<V> {
+    fn focus_prepare(
+        &self,
+        a: &str,
+        c: &str,
+        ids: &[String],
+        retry: bool,
+        trace: &mut Trace,
+    ) -> Result<V> {
         let r = self.focus_rule(a, c)?;
         self.focus_check(&r)?;
-        let ids=self.db.prepare("SELECT mid FROM focus_pending WHERE account=? AND chat=? AND state='pending'
-            AND (?3 IS NULL OR mid IN (SELECT value FROM json_each(?3))) ORDER BY due,created,mid LIMIT 24")?
-            .query_map(params![a,c,pinned],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        trace.step(Stage::FocusRead, self.now());
         let mut all: Vec<_> = self
             .list_messages(c, None)?
             .into_iter()
@@ -435,7 +526,7 @@ impl Service {
         let mut bytes = 0;
         let mut fresh = vec![];
         for id in ids {
-            let Some(m) = all.iter().find(|m| m["messageId"] == id) else {
+            let Some(m) = all.iter().find(|m| m["messageId"] == *id) else {
                 self.db.execute(
                     "DELETE FROM focus_pending WHERE account=? AND chat=? AND mid=?",
                     params![a, c, id],
@@ -517,7 +608,7 @@ impl Service {
             add(&mut data, "context", line(m, 200))
         }
         let batch = json!({"rule":r,"fresh":fresh,"messages":messages(&data)});
-        self.focus_transition(&batch, "running")?;
+        self.focus_transition(&batch, if retry { "retrying" } else { "running" })?;
         Ok(batch)
     }
     pub(crate) fn focus_defer(&self, batch: &V, at: i64) -> Result<()> {
@@ -526,7 +617,8 @@ impl Service {
             .map(|m| &m["messageId"])
             .collect::<Vec<_>>();
         let r = &batch["rule"];
-        self.db.execute("UPDATE focus_pending SET state='pending',due=? WHERE account=? AND chat=? AND state='running' AND mid IN (SELECT value FROM json_each(?))",
+        self.db.execute("UPDATE focus_pending SET state=CASE state WHEN 'retrying' THEN 'retry' ELSE 'pending' END,
+            due=? WHERE account=? AND chat=? AND state IN ('running','retrying') AND mid IN (SELECT value FROM json_each(?))",
             params![at,s(&r["accountKey"]),s(&r["chatId"]),json!(ids).to_string()])?;
         self.agent.focus_due.set(None);
         Ok(())
@@ -564,7 +656,8 @@ impl Service {
         self.focus_version.replace(self.id());
         Ok(())
     }
-    pub(crate) fn focus_finish(&self, batch: &V, message: &V) -> Result<V> {
+    pub(crate) fn focus_finish(&self, batch: &V, message: &V, trace: &mut Trace) -> Result<V> {
+        trace.step(Stage::Validate, self.now());
         let r = &batch["rule"];
         let a = self.active_key()?;
         let c = s(&r["chatId"]);
@@ -584,6 +677,7 @@ impl Service {
             return fail("conflict", "原文已变更。");
         }
         let parsed = parse_focus(message, &ids)?;
+        trace.step(Stage::Commit, self.now());
         self.atomic(|| {
             let mut notify = false;
             let mut updates = vec![];

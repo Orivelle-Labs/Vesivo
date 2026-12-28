@@ -34,8 +34,9 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
     let action = s(&params["action"]);
     Some(match method {
         "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
-        | "tasks.local" | "tasks.capture" | "tasks.handled" | "tasks.inbox" | "tasks.create"
-        | "tasks.update" | "agent.focusSave" | "agent.focusAction" | "agent.learning" => Collector,
+        | "memory.organize" | "memory.resolve" | "tasks.local" | "tasks.capture"
+        | "tasks.handled" | "tasks.inbox" | "tasks.create" | "tasks.update" | "agent.focusSave"
+        | "agent.focusAction" | "agent.learning" => Collector,
         "memory.manage" => match action {
             "confirm" | "dismiss" | "disable" => Collector,
             "global" | "chat" | "enable" if params.get("memoryVersion").is_some() => Collector,
@@ -151,6 +152,18 @@ fn validate(r: &V, internal: bool) -> Result<()> {
             || uuid::Uuid::parse_str(s(&p["attemptId"])).is_err())
     {
         return fail("validation", "请明确确认归档当前连接准备。");
+    }
+    if m == "memory.organize"
+        && (!stable_id(&p["memoryVersion"])
+            || s(&p["modelFingerprint"]).len() != 64
+            || !s(&p["modelFingerprint"])
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+    {
+        return fail("validation", "请核对学习模型与记忆版本。");
+    }
+    if m == "memory.resolve" && !valid_memory_resolution(p) {
+        return fail("validation", "请核对本组整理建议和操作。");
     }
     if m == "memory.manage"
         && let Some(version) = p.get("memoryVersion")
@@ -322,6 +335,10 @@ impl Service {
                 }
             }
             let mut data = self.dispatch(m, p)?;
+            // A queued request has no final outcome until the model returns.
+            if m == "memory.organize" && yes(&data["memoryOrganization"]["running"]) {
+                memory_trace = None;
+            }
             if data.is_null() {
                 data = self.snapshot()?
             }
@@ -442,6 +459,10 @@ impl Service {
                     let mut snapshot = self.snapshot()?;
                     if m == "tasks.local" || m == "tasks.create" {
                         snapshot["taskChange"] = v;
+                    } else if m == "memory.organize" {
+                        snapshot["memoryOrganization"] = v;
+                    } else if m == "memory.resolve" {
+                        snapshot["memoryResolution"] = v;
                     }
                     return Ok(snapshot);
                 }

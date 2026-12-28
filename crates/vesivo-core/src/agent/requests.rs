@@ -24,6 +24,11 @@ impl Service {
         let account = self.active_key()?;
         match m {
             "agent.learnNow" => {
+                check(
+                    !self.agent.organization.running(),
+                    "conflict",
+                    "正在整理记忆。",
+                )?;
                 if let Some(selection) = p.get("selection") {
                     fields(p, &["modelFingerprint", "selection"], &[])?;
                     valid(valid_summary_selection(selection), "总结选择无效。")?;
@@ -104,6 +109,14 @@ impl Service {
                 })?;
                 self.learning_end(Code::Cancelled);
                 self.agent.manual_batches.clear();
+            }
+            "memory.organize" => {
+                self.agent_owner()?;
+                return self.start_manual_organization(&account, p);
+            }
+            "memory.resolve" => {
+                self.local_owner()?;
+                return self.resolve_memory_group(&account, p);
             }
             "memory.manage" => {
                 self.local_owner()?;
@@ -372,7 +385,7 @@ impl Service {
                         t["status"] = json!("queued")
                     }
                     if yes(&t["localOnly"]) {
-                        remove(&mut t, &["extractionGeneration"]);
+                        remove(&mut t, &["extractionGeneration", "extractionObject"]);
                         if !p["dueAtMs"].is_null() {
                             remove(&mut t, &["dueDay"]);
                         }
@@ -495,16 +508,13 @@ impl Service {
                             self.now()
                         ],
                     )?;
-                    for source in items(&m["source"]["messageIds"]) {
-                        self.db.execute(
-                            "INSERT OR IGNORE INTO agent_memory_source_tombstones VALUES (?,?,?)",
-                            params![account, s(&m["chatId"]), s(source)],
-                        )?;
-                    }
+                    self.forget_memory_origins(&account, &m)?;
+                    self.forget_organization_note(&account, s(&m["memoryId"]))?;
                     self.db.execute(
                         "UPDATE agent_memories SET memory_json='{}',deleted=1 WHERE memory_id=?",
                         [s(&m["memoryId"])],
                     )?;
+                    self.agent.memory_change.take();
                     self.memory_version.replace(self.id());
                     self.clear_memory_refs(&account)
                 })?;
@@ -705,6 +715,9 @@ impl Service {
                 }
                 self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
             }
+            if yes(&t["localOnly"]) {
+                inc(&mut t, "informationVersion", 1);
+            }
             t["updatedAtMs"] = json!(self.now());
             self.save_task(&t)?;
             if p["action"] == "complete" && is_work(&t) {
@@ -758,7 +771,7 @@ impl Service {
                 t["source"]["type"] == "message"
                     && items(&t["pendingCalls"])
                         .iter()
-                        .all(|call| call["name"] == "messages_reply")
+                        .all(|call| reply_action(s(&call["name"])))
                     && (one_of(
                         &t["status"],
                         &["waiting_owner", "waiting_information", "failed"],
@@ -802,6 +815,11 @@ impl Service {
             &mut t,
             &["question", "suggestions", "autoRuleId", "rewrite"],
         );
+        // Dismissing a turn may confirm that the owner's *actual* reaction
+        // was sufficient. A suggested symbol exists only in the retired call.
+        if action != "dismiss" {
+            remove(&mut t, &["ownerReactions"]);
+        }
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
         self.save_context(id, &json!([]))?;
         self.save_task(&t)
@@ -889,6 +907,10 @@ impl Service {
             &mut mem,
             json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
+        // Editing a merged note must not lose its original source bindings.
+        if old["source"]["type"] == "merged" {
+            mem["source"] = old["source"].clone();
+        }
         // Only an explicit enable action may reactivate a disabled memory.
         if yes(&old["disabled"]) {
             mem["disabled"] = json!(true);
@@ -896,7 +918,7 @@ impl Service {
         self.save_memory(&mem)?;
         self.clear_memory_refs(&account)
     }
-    fn clear_memory_refs(&self, account: &str) -> Result<()> {
+    pub(super) fn clear_memory_refs(&self, account: &str) -> Result<()> {
         for mut t in self.agent_tasks(account, None)? {
             self.save_context(s(&t["taskId"]), &json!([]))?;
             // Personal rows have no model plan to invalidate. Bumping their

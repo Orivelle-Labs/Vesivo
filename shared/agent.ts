@@ -19,16 +19,37 @@ export interface AgentTask {
   localVersion?:string; legacyCandidate?:boolean; note?:string; sourceMessages?:TaskMessage[];
   imageSources?:string[];handledClosed?:string;pendingCalls?:unknown[];pauseSource?:string;incoming?:string;question?:string;suggestions?:string[];renewedAtMs?:number;ownerReview?:string;mentionsAll?:boolean;informationVersion?:number;localOnly?:boolean;lastProgress?:string;dueDay?:string|null;owner?:string;review?:{incoming?:string;draft:string;actual:string;messageId?:string|null;origin:string};taskId:string;accountKey:string;chatId:string;businessKey:string;title:string;instruction:string;completionCriteria:string;source:{type:'owner_gui'|'message';messageIds:string[]};status:TaskStatus;reason:string|null;dueAtMs:number|null;createdAtMs:number;updatedAtMs:number;steps:TaskStep[];result:unknown;usage:AgentUsage;bodyDeleted?:boolean}
 export type MemoryCategory='knowledge'|'experience'|'habit'|'style';
-export interface AgentMemory {category?:MemoryCategory;scope?:'chat'|'global';disabled?:boolean;pending?:boolean;observations?:number;conflict?:boolean;memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
+export interface MemorySuggestion {
+  groupId:string;
+  kind:'duplicate'|'complement'|'conflict';
+  memoryIds:[string,string];
+  title:string;
+  suggestedText?:string;
+}
+export interface MemoryOrganizationRun {
+  runId:string;
+  running:boolean;
+  manual:boolean;
+  batchCount?:number;
+  currentBatch?:number;
+  groups?:number;
+  error?:string;
+}
+export interface MemoryOrigin {chatId:string;type:string;messageIds:string[];taskId?:string;updatedAtMs?:number|null}
+export interface AgentMemory {category?:MemoryCategory;scope?:'chat'|'global';disabled?:boolean;pending?:boolean;observations?:number;conflict?:boolean;memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact'|'relationship';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string;origins?:MemoryOrigin[]};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
 export interface AgentApproval {callId?:string;canRecheck?:boolean;previousDraft?:string;rewriteFailed?:boolean;incoming?:string;informationVersion?:number;approvalId:string;taskId:string;chatId:string;toolName:string;arguments:Record<string,unknown>;digest:string;policyId:string;policyVersion:number;expiresAtMs:number;status:'pending'|'approved'|'rejected'|'expired';reason:string}
 export interface SummaryResult {id:string; chatId:string; status:TaskStatus; reason:string|null; memoryId:string|null}
-export interface LearningConfig {conversation?:SummaryResult;generation?:string;scheduled?:boolean;weekly?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
+export interface LearningConfig {conversation?:SummaryResult;generation?:string;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
 export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'>;
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto'; cloudDocuments?: boolean };
 export type FocusSettings = {chatId:string;instruction:string;role:string;notify:boolean;link:boolean;until:number|null;modelFingerprint:string};
-export type FocusRule = FocusSettings & {ruleId:string;since:number;active:boolean;count:number;pending:number;failed:number};
+export type FocusRule = FocusSettings & {
+  ruleId:string;since:number;active:boolean;count:number;pending:number;failed:number;
+  /** The latest failed batch. Older records may have only the message count. */
+  failure?:{reason:string;diagnosticId?:string};
+};
 export type FocusItem = {
   itemId:string;chatId:string;version:number;title:string;at:number;level:'urgent'|'important'|'info';status:'open'|'resolved';
   reason:string;summary:string;suggestion:string;sources:string[];tracking:boolean;ignored:boolean;seen:boolean;feedback:'useful'|'irrelevant'|null;
@@ -41,11 +62,11 @@ export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'businessKe
   | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'suggestions' | 'renewedAtMs' | 'ownerReview' | 'mentionsAll'
   | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources' | 'cloudDocuments' | 'rewriting'>
   & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};
-export interface AgentSnapshot {workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
+export interface AgentSnapshot {memoryOrganization?:MemoryOrganizationRun;memorySuggestions?:MemorySuggestion[];workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
 export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}
 /** Private worker -> native. Endpoint/model/key cannot be overridden by this payload. */
-export interface AgentModelRequest {callId:string;taskId:string;accountKey:string;chatId:string;policyId:string;policyVersion:number;modelFingerprint:string;messages:ModelMessage[];tools:ModelTool[];maxOutputTokens:number;timeoutMs:number}
+export interface AgentModelRequest {callId:string;taskId:string;accountKey:string;chatId:string;policyId:string;policyVersion:number;modelFingerprint:string;messages:ModelMessage[];tools:ModelTool[];timeoutMs:number}
 export type AgentModelReply = {callId:string;ok:true;modelFingerprint:string;message:ModelMessage;usage:{promptTokens?:number;completionTokens?:number;totalTokens?:number}}|{callId:string;ok:false;error:{kind:string;message:string}};
 export const AGENT_TOOL_NAMES = ['documents_search','documents_read','messages_reply','tasks_create','tasks_update','tasks_wait','memory_search','memory_remember','calendar_free_busy','calendar_create'] as const;

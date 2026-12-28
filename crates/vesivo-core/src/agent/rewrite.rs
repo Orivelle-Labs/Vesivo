@@ -3,6 +3,7 @@ use super::*;
 // The private edit and directions are needed by the scheduler only. All
 // client projections expose progress without echoing either value.
 pub(super) fn present_rewrite(t: &mut V) {
+    remove(t, &["ownerReactions", "reactionResolved"]);
     if t.get("rewrite").is_some() {
         remove(t, &["rewrite"]);
         t["rewriting"] = json!(true);
@@ -16,9 +17,7 @@ impl Service {
         let body = &params["replyText"];
         let args = &a["arguments"];
         valid(
-            !no_marker(body).trim().is_empty()
-                && s(body).ends_with(MARKER) == s(&args["text"]).ends_with(MARKER)
-                && !no_marker(body).contains(MARKER),
+            s(body).ends_with(MARKER) == s(&args["text"]).ends_with(MARKER),
             "请保留有效正文及原有的代回复标识。",
         )?;
         Self::check_rewrite_links(t, args, body)?;
@@ -67,7 +66,7 @@ impl Service {
                 && contains(&p["actions"], "reply")
                 && t["autoRuleId"].is_null()
                 && items(&t["pendingCalls"]).is_empty()
-                && text(&revision["text"], 4000)
+                && valid_reply_text(&revision["text"])
                 && text(&revision["instruction"], 1000)
                 && revision["target"] == args["parentMessageId"].as_str().unwrap_or(s(latest(t))),
             "草稿或授权已变化，请重新核对。",
@@ -108,10 +107,7 @@ impl Service {
                     _ => return fail("protocol", "改写只接受一条回复。"),
                 };
                 let clean = no_marker(body).trim();
-                valid(
-                    !clean.is_empty() && !clean.contains(MARKER),
-                    "改写正文无效。",
-                )?;
+                valid(valid_reply_text(body), "改写正文无效。")?;
                 let suffix = if s(previous).ends_with(MARKER) {
                     MARKER
                 } else {

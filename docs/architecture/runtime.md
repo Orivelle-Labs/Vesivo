@@ -15,13 +15,16 @@
 
 ## 数据和凭据
 
-Windows 通过系统已知文件夹定位当前用户的本地应用数据目录。调试构建固定使用 `Vesivo-Development`，候选安装包固定使用 `Vesivo-Engineering`。两者都拒绝外部 `VESIVO_DATA_DIR` 覆盖。`Vesivo` 留给将来的正式版，届时需要单独授权，不自动迁移凭据。桌面程序和工作进程共享业务数据，模型授权保留在桌面用户侧。[飞书专用服务](feishu.md#windows-专用账户)另有系统账户和目录。
+桌面程序和工作进程共享业务数据。消息、任务、记忆、操作账本和非敏感模型设置默认只保存在本机。[代理存储](../../crates/vesivo-core/src/agent/storage.rs)和[表结构](../../crates/vesivo-core/src/agent/schema.sql)维护事件、步骤与操作的关系。迁移保留身份、游标、操作 UUID、用量和待核对结果。
 
-macOS 正式版默认数据目录为 `~/Library/Application Support/Vesivo`。macOS 应用标识为 `app.vesivo.client`。开发版和工程样包使用[各自的数据目录](../development/build-and-release.md#本地开发)。
+| 平台 | 数据目录与凭据归属 |
+| --- | --- |
+| macOS | 正式版标识 `app.vesivo.client`，默认使用 `~/Library/Application Support/Vesivo`，开发版和工程包用[独立目录](../development/build-and-release.md#本地开发)。[飞书登录](feishu.md#账号和凭据)和 [API Key](models-and-credentials.md#凭据和配置变更)在应用目录内各自保存。目录备份含密文和解密密钥，不含钥匙串中的 ChatGPT 授权与飞书登记恢复凭据。 |
+| Windows x64 工程版 | 当前用户本地应用数据目录下，调试版使用 `Vesivo-Development`，安装包使用 `Vesivo-Engineering`。两者都拒绝 `VESIVO_DATA_DIR` 覆盖。模型凭据由桌面用户保管，[飞书服务](feishu.md#windows-专用账户)有单独的账户和目录。正式目录 `Vesivo` 保留，凭据不自动迁移。 |
 
-- 消息、任务、记忆、操作账本和非敏感模型设置在本机保存。[代理数据库](../../crates/vesivo-core/src/agent/storage.rs)和[表结构](../../crates/vesivo-core/src/agent/schema.sql)维护事件、步骤与操作的关系。迁移时保留身份、游标、操作 UUID、用量和待核对结果。
-- macOS 飞书连接使用应用专属目录中的密钥和加密凭据文件，见[飞书接入](feishu.md#账号和凭据)。[原生模型存储](models-and-credentials.md#凭据和配置变更)在应用数据目录内加密保存 API Key。完整目录备份含密文和解密密钥，需妥善保管。ChatGPT 授权凭据仍在系统钥匙串中，目录备份不含这些凭据。
-- 业务数据默认不做云同步。模型请求可能携带获准的来信、任务、资料片段和记忆。发送消息或创建日历事件还需要相应的飞书和会话权限。
+推理时，获准的消息、图片、[本人表情回应](agent.md#表情回应)、任务、资料或记忆会发给所选模型。发消息、添加表情和创建日程等操作还要核对[飞书权限和本机会话许可](feishu.md#资料消息和日历)。
+
+### 统计与清理
 
 [收信统计](../../crates/vesivo-core/src/inbox/data.rs)和消息、游标在同一事务内写入。每个账号的 `inbox_traffic` 按会话和 UTC 15 分钟时间段累计来信与提及数量，不保存正文、发送人和消息编号。概览按本机时间显示今天和近 7 天，统计额外保留一天以覆盖时区和夏令时变化。旧库只在首次建表时补算。
 
@@ -31,7 +34,9 @@ macOS 正式版默认数据目录为 `~/Library/Application Support/Vesivo`。ma
 
 ## 从启动到退出
 
-原生壳只启动固定路径的 Rust 工作进程。macOS 由工作进程启动随包飞书 CLI，Windows 由专用服务启动同一版本的官方 Windows CLI。1.2.0 的 v5 应用仅有三个可执行文件，分别是宿主、Rust 工作进程和飞书 CLI。Vue 在系统 WebView 中运行。1.1.0 曾为旧安装器封存的 Node、旧业务 JS 和旧启动文件均已移出应用。只有安装器在核验旧应用及回退时读取旧资源格式。[资源完整性检查](../../tools/phase4/integrity.mjs)覆盖随包文件。资源缺失或被替换时停止使用该包，禁止回退到宿主 PATH。
+原生壳只启动固定路径的 Rust 工作进程。macOS v5 应用包含宿主、工作进程和飞书 CLI 三个可执行文件，界面使用系统 WebView。工作进程启动随包 CLI，Windows 工程版由飞书专用服务启动官方 Windows CLI。资源缺失或被替换时停止使用该包，不回退到系统 PATH。
+
+[macOS 资源校验](../../tools/phase4/integrity.mjs)和 [Windows 资源准备](../../tools/windows/prepare-assets.ps1)按平台核对随包文件。1.1.0 封存的 Node、旧业务 JS 和旧启动文件只用于[旧版验包与回退](../testing/rust-transition.md)，不再随 v5 分发。
 
 macOS 的[数据接管](../../src-tauri/src/takeover.rs)先检查原库、副本和已有事务。原生壳收到首份本地快照、确认应用交换并登记成功后，才发送一次启动信号。只有此前已确认、配置完整且身份与登录保护策略核验合格的登录才静默恢复。
 
@@ -43,4 +48,4 @@ macOS 的[数据接管](../../src-tauri/src/takeover.rs)先检查原库、副本
 
 暂停自动收集时，同一事务内关闭自主代理并使已批准但尚未派发的操作失效。恢复收信后需手动启用代理。单独关闭代理仍可继续收信。全局暂停、会话暂停和人工接管各有作用范围，见[接管与暂停](../phase4/user/guide.md#接管与暂停)。
 
-完全退出时停止调度、取消模型请求并回收应用自己的工作进程和 CLI 子进程。恢复时重查当前身份、读写许可、有效期及接管状态。已经发出的远端请求可能晚于退出完成，应沿用原操作记录核对。旧包在实机上的生命周期观察见 [build27 历史记录](../phase4/release-candidate.md)。
+完全退出时停止调度、取消模型请求并回收应用自己的工作进程和 CLI 子进程。恢复时重查当前身份、读写许可、有效期及接管状态。已经发出的远端请求可能晚于退出完成，应沿用原操作记录核对。旧版实机观察见 [1.0.0 build27](../phase4/release-candidate.md)。

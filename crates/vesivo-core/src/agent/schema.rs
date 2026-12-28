@@ -13,10 +13,11 @@ pub(super) const EXTERNAL: &[&str] = &[
     "documents_search",
     "documents_read",
     "messages_reply",
+    "messages_react",
     "calendar_free_busy",
     "calendar_create",
 ];
-pub(super) const WRITE: &[&str] = &["messages_reply", "calendar_create"];
+pub(super) const WRITE: &[&str] = &["messages_reply", "messages_react", "calendar_create"];
 pub(super) const MODEL_BYTES: usize = 24_000;
 pub(super) static TOOLS: LazyLock<Vec<V>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("embedded tool schemas")
@@ -31,7 +32,7 @@ pub(super) fn tools(only: Option<&str>) -> Vec<V> {
 pub(super) fn tool_action(name: &str) -> Option<&'static str> {
     Some(match name {
         "documents_search" | "documents_read" => "search_documents",
-        "messages_reply" => "reply",
+        "messages_reply" | "messages_react" => "reply",
         "tasks_create" | "tasks_update" => "create_tasks",
         "calendar_free_busy" => "calendar_read",
         "calendar_create" => "calendar_create",
@@ -69,6 +70,9 @@ fn token(x: &str, prefix: &str, max: usize) -> bool {
 }
 pub(super) fn chat_id(v: &V) -> bool {
     token(s(v), "oc_", 156)
+}
+pub(super) fn reaction_type(v: &V) -> bool {
+    token(s(v), "", 64)
 }
 pub(super) fn doc_id(v: &V) -> bool {
     token(s(v), "", 160)
@@ -108,6 +112,17 @@ fn zone(v: &V) -> bool {
     crate::feishu::valid_timezone(s(v))
 }
 pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
+    // Only the core can bind an observed symbol to the current incoming
+    // message. The provider's tool schema never grants this capability.
+    if name == "messages_react" {
+        fields(a, &["chatId", "parentMessageId", "emojiType"], &[])?;
+        return valid(
+            chat_id(&a["chatId"])
+                && token(s(&a["parentMessageId"]), "om_", 156)
+                && reaction_type(&a["emojiType"]),
+            "表情或原消息无效。",
+        );
+    }
     let Some(tool) = TOOLS.iter().find(|x| x["name"] == name) else {
         return fail("unsupported", "模型请求了未支持的工具。");
     };
@@ -129,7 +144,7 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
         "documents_read" => valid(doc_id(&a["documentId"]), "文档标识无效。"),
         "messages_reply" => valid(
             chat_id(&a["chatId"])
-                && text(&a["text"], 4000)
+                && valid_reply_text(&a["text"])
                 && (a["parentMessageId"].is_null()
                     || token(s(&a["parentMessageId"]), "om_", usize::MAX))
                 && list(&a["sourceDocumentIds"], doc_id, 10),

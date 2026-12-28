@@ -18,6 +18,7 @@ pub struct NativeError {
     pub message: &'static str,
     pub(crate) http_diagnostic: Option<crate::http_rejection::HttpDiagnostic>,
     pub(crate) api_local_diagnostic: Option<crate::agent_model::ApiLocalDiagnostic>,
+    pub(crate) protocol_diagnostic: Option<vesivo_core::ModelProtocolDiagnostic>,
 }
 impl NativeError {
     pub fn new(kind: &'static str, message: &'static str) -> Self {
@@ -26,7 +27,15 @@ impl NativeError {
             message,
             http_diagnostic: None,
             api_local_diagnostic: None,
+            protocol_diagnostic: None,
         }
+    }
+    pub(crate) fn with_protocol_diagnostic(
+        mut self,
+        diagnostic: vesivo_core::ModelProtocolDiagnostic,
+    ) -> Self {
+        self.protocol_diagnostic = Some(diagnostic);
+        self
     }
     pub(crate) fn with_http_diagnostic(
         mut self,
@@ -46,6 +55,9 @@ impl NativeError {
         let mut value = json!({"kind":self.kind,"message":self.message});
         if let Some(diagnostic) = self.http_diagnostic {
             value["httpDiagnostic"] = json!(diagnostic);
+        }
+        if let Some(diagnostic) = self.protocol_diagnostic {
+            value["protocolDiagnostic"] = json!(diagnostic);
         }
         value
     }
@@ -469,6 +481,18 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
+        "memory.organize" => {
+            fields(p, &["modelFingerprint", "memoryVersion"])?;
+            ensure(
+                vesivo_core::stable_id(&p["memoryVersion"])
+                    && p["modelFingerprint"].as_str().is_some_and(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    }),
+            )?;
+        }
+        "memory.resolve" => ensure(vesivo_core::valid_memory_resolution(p))?,
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
             if let Some(version) = p.get("memoryVersion") {
@@ -712,7 +736,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["approvalId", "decision", "replyText", "instruction"])?;
             ensure(
                 p["approvalId"].as_str().is_some_and(valid_id)
-                    && text(&p["replyText"], 4000)
+                    && vesivo_core::valid_reply_text(&p["replyText"])
                     && text(&p["instruction"], 1000),
             )?;
         }
@@ -720,7 +744,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             let mut base = p.clone();
             if let Some(o) = base.as_object_mut() {
                 if let Some(body) = o.remove("replyText") {
-                    ensure(p["decision"] == "approve" && text(&body, 4000))?;
+                    ensure(p["decision"] == "approve" && vesivo_core::valid_reply_text(&body))?;
                 }
                 if let Some(review) = o.remove("review") {
                     ensure(review.is_boolean() && p.get("replyText").is_some())?;
@@ -861,8 +885,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 13, |s| {
+                    && ids(&r.params["capabilities"], 14, |s| {
                         [
+                            "reactions",
                             "documents",
                             "document_media",
                             "legacy_docs",
@@ -1309,6 +1334,80 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn approval_and_rewrite_count_reply_characters_without_the_marker() {
+        for mut p in [
+            json!({"approvalId":"a1","decision":"approve","review":true}),
+            json!({"approvalId":"a1","decision":"rewrite","instruction":"核对"}),
+        ] {
+            for ch in ["汉", "𠀀"] {
+                for suffix in ["", "\n\n（由 Vesivo 代回复）"] {
+                    let body = ch.repeat(4000);
+                    p["replyText"] = json!(format!("{body}{suffix}"));
+                    validate_request(&request("approvals.decide", p.clone())).unwrap();
+                    p["replyText"] = json!(format!("{body}字{suffix}"));
+                    assert!(validate_request(&request("approvals.decide", p.clone())).is_err());
+                }
+            }
+        }
+    }
+    #[test]
+    fn manual_organization_binds_revision_model_and_confirmed_list_only() {
+        let fp = "a".repeat(64);
+        let mut r = request(
+            "memory.organize",
+            json!({"modelFingerprint":fp,"memoryVersion":"v1"}),
+        );
+        assert!(validate_request(&r).is_ok());
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+        for p in [
+            json!({}),
+            json!({"modelFingerprint":fp}),
+            json!({"memoryVersion":"v1"}),
+            json!({"modelFingerprint":fp,"memoryVersion":""}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v 1"}),
+            json!({"modelFingerprint":"a".repeat(63),"memoryVersion":"v1"}),
+            json!({"modelFingerprint":"A".repeat(64),"memoryVersion":"v1"}),
+            json!({"modelFingerprint":"g".repeat(64),"memoryVersion":"v1"}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","accountKey":"other"}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","weekly":true}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","memoryId":"p1"}),
+            json!({"modelFingerprint":fp,"memoryVersion":"v1","memories":[]}),
+            json!(null),
+        ] {
+            assert!(validate_request(&request("memory.organize", p)).is_err());
+        }
+    }
+    #[test]
+    fn memory_resolution_is_one_bound_owner_decision() {
+        let id = "a".repeat(64);
+        for p in [
+            json!({"action":"merge","groupId":id,"text":"核对正文"}),
+            json!({"action":"keep","groupId":id}),
+            json!({"action":"choose","groupId":id,"memoryId":"note1"}),
+            json!({"action":"undo","changeId":"latest"}),
+        ] {
+            let mut r = request("memory.resolve", p);
+            assert!(validate_request(&r).is_ok());
+            r.expected_revision = None;
+            assert!(validate_request(&r).is_err());
+        }
+        for p in [
+            json!({"action":"merge","groupId":id,"text":" "}),
+            json!({"action":"merge","groupId":id,"text":"智".repeat(667)}),
+            json!({"action":"merge","groupId":id,"text":"a","scope":"global"}),
+            json!({"action":"merge","groupId":id,"text":"a","memoryId":"unrelated"}),
+            json!({"action":"choose","groupId":id}),
+            json!({"action":"keep","groupId":"short"}),
+            json!({"action":"keep","groupId":id,"accountKey":"other"}),
+            json!({"action":"undo","groupId":id,"changeId":"ok"}),
+            json!({"action":"undo","changeId":""}),
+            json!({"action":"all","groupId":id}),
+        ] {
+            assert!(validate_request(&request("memory.resolve", p)).is_err());
         }
     }
     #[test]
@@ -1776,6 +1875,7 @@ mod tests {
             );
         }
         let mut capabilities = json!([
+            "reactions",
             "documents",
             "document_media",
             "legacy_docs",
@@ -2082,6 +2182,7 @@ mod tests {
             .is_ok()
         );
         for capabilities in [
+            json!(["reactions"]),
             json!(["wiki_nodes"]),
             json!([
                 "documents",
@@ -2107,6 +2208,8 @@ mod tests {
             json!({"capabilities":["admin"],"confirm":true}),
             json!({"capabilities":["documents"],"confirm":true,"scopes":["*"]}),
             json!({"capabilities":["wiki_nodes","wiki_nodes"],"confirm":true}),
+            json!({"capabilities":["reactions","reactions"],"confirm":true}),
+            json!({"capabilities":["im:message.reactions:read"],"confirm":true}),
             json!({"capabilities":["documents","wiki_nodes","reply","calendar_read","calendar_create","calendar_invite","admin"],"confirm":true}),
         ] {
             assert!(validate_request(&request("connection.authorizeTools", p)).is_err());

@@ -97,6 +97,16 @@ export const useClientStore = defineStore('client', () => {
   const selectedChats = computed(() => snapshot.value?.chats.filter(chat => chat.selectable && chat.selected) ?? []);
   const pendingApprovals = computed(() => (snapshot.value?.agent?.approvals ?? []).filter(approval => pendingApproval(approval,now.value)));
   const feishuReady = computed(() => external.feishuReady(snapshot.value));
+  const missingFeishuPermissions = computed(() => {
+    const c = snapshot.value?.connection;
+    const missing = c?.scopeMissing ?? [];
+    const reactions = 'im:message.reactions:read';
+    return {
+      reactions: feishuReady.value && c?.assetState === 'verified' && c.configState === 'ready'
+        && c.oauthState === 'partial' && !c.replacingApp && missing.includes(reactions) && !c.scopeGranted?.includes(reactions),
+      other: missing.filter(scope => scope !== reactions),
+    };
+  });
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
@@ -145,6 +155,14 @@ export const useClientStore = defineStore('client', () => {
   const canRunAgent = computed(() => external.canRunAgent(snapshot.value));
   const canResumeTask = (taskId: string) => external.canResumeTask(snapshot.value, taskId);
   const modelLabel = computed(() => modelDisplayLabel(snapshot.value?.model));
+  const connectionInterrupted = computed(() => {
+    const c = snapshot.value?.connection;
+    if (!ownedFeishuProfile.value || !c?.accountAlias || c.replacingApp || c.configState !== 'ready'
+        || c.identityState !== 'unverified') return false;
+    // A newly issued grant still awaits the normal identity check.
+    if (c.oauthState === 'complete' || c.oauthState === 'partial') return c.refresh?.status !== 'reported';
+    return ['network_error','expired','needs_authorization','security_confirmation_required'].includes(c.oauthState);
+  });
   const connectionPrompt = computed(() => {
     const c = snapshot.value?.connection;
     if (c?.identityState === 'restoring') return { action: '正在自动登录…', note: '正在核对飞书账号…' };
@@ -259,7 +277,7 @@ export const useClientStore = defineStore('client', () => {
   async function call<M extends ProductMethod>(method: M, params: MethodMap[M], options: RevisionChecks & {
     isCurrent?: () => boolean;
     onListError?: (message: string) => void;
-    onDeleteError?: (message: string) => void;
+    onMemoryError?: (message: string) => void;
     backgroundDiscovery?: boolean;
     retried?: boolean;
     memoryRetryOf?: string;
@@ -269,7 +287,11 @@ export const useClientStore = defineStore('client', () => {
       return undefined;
     }
     const blocked = external.externalActionBlock(snapshot.value, method, params);
-    if (blocked) { error.value = blocked; return undefined; }
+    if (blocked) {
+      if (method.startsWith('memory.') && options.onMemoryError) options.onMemoryError(blocked);
+      else error.value = blocked;
+      return undefined;
+    }
     const discovery = method === 'chats.discover' && options.backgroundDiscovery;
     const startsConnection = method === 'connection.start' || method === 'connection.authorizeTools';
     if (startsConnection || method === 'connection.cancel' || method === 'connection.disconnect') guidedSession.value = null;
@@ -279,7 +301,7 @@ export const useClientStore = defineStore('client', () => {
     const reportError = (message: string, kind?: ErrorKind) => {
       if (discovery) return;
       else if (method === 'model.list' && options.onListError) options.onListError(message);
-      else if (method === 'memory.delete' && options.onDeleteError) options.onDeleteError(message);
+      else if (method.startsWith('memory.') && options.onMemoryError) options.onMemoryError(message);
       else if ((kind !== 'validation' && kind !== 'conflict') || page === feedbackPage) {
         error.value = message;
         if (kind === 'validation' || kind === 'conflict') {
@@ -597,6 +619,6 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
-    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget,
-    selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
+    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
+    selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

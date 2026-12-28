@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useTurnClickGuard } from '../../../client/composables/useTurnClickGuard.ts';
-import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, nextIssueKey, noReplyDecision, progressLabel, replyDirections, reviewIdentity, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
+import { activityGroups, canRequestDraft, conversationQueue, decisionChoices, inboxSections, nextIssueKey, noReplyDecision, progressLabel, reactionFor, reactionLabel, replyDirections, reviewIdentity, reviewLabel, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -32,6 +32,51 @@ test('group pending drafts and owner decisions without counting work, removed bo
   assert.equal(queue.done.length,1);
   assert.deepEqual(queue.done[0].records.map(t=>t.taskId),['done','skipped','manual']);
   assert.equal(new Set([...queue.replies,...queue.decisions].map(r=>r.key)).size,queue.all.length);
+});
+
+test('a reaction is bound to one original message and keeps its identifier through a timed review',()=>{
+  const chat={chatId:'oc_shared',selectable:true,selected:true,decision:'allowed'};
+  const policy={chatId:chat.chatId,policyId:'p1',version:1,enabled:true,actions:['reply']};
+  const args={chatId:chat.chatId,parentMessageId:'om_1',emojiType:'OK'};
+  const call={id:'reaction',name:'messages_react',arguments:args};
+  const t=job('react','waiting_owner',{source:{type:'message',messageIds:['om_1']},pendingCalls:[call]});
+  const a={...approval(t.taskId,call.name),policyId:'p1',informationVersion:2,arguments:args,callId:call.id,expiresAtMs:100};
+  const queue=(task,approval,now=99)=>conversationQueue([task],[approval],[chat],[policy],now);
+  const active=queue(t,a).replies[0];
+  assert.equal(reactionFor(active),a);
+  assert.equal(reviewLabel(active),'待回应');
+  assert.equal(canRequestDraft(t,policy),true);
+  assert.equal(noReplyDecision(active),undefined);
+  const expired={...a,status:'expired',canRecheck:true};
+  const old=queue({...t,pendingCalls:undefined,hasPendingCalls:true},expired,100).decisions[0];
+  assert.equal(reactionFor(old),expired);
+  assert.equal(old.approval,undefined);
+  assert.equal(reviewIdentity(active),reviewIdentity(old));
+  assert.equal(reviewLabel(old),'待回应');
+  assert.equal(sameReplyDraft(a,{...a,approvalId:'next'}),false);
+  for (const [type,display] of [['OK','👌 OK'],['THUMBSUP','👍 点赞'],['SMILE','🙂 微笑'],
+    ['ok','ok'],['__proto__','__proto__'],['x'.repeat(64),'x'.repeat(64)],['Custom_01-Face','Custom_01-Face']]) {
+    const record={...a,arguments:{...args,emojiType:type}};
+    assert.equal(reactionLabel(type),display);
+    assert.equal(reactionFor(queue({...t,pendingCalls:[{...call,arguments:record.arguments}]},record).replies[0]),record);
+  }
+  for (const step of ['messages_react','messages_react_reconcile']) {
+    const done=queue({...t,status:'completed',steps:[{name:step,status:'completed'}]},a);
+    assert.equal(done.count,0);
+    assert.equal(done.done[0].task.reason,'已回应');
+  }
+  for (const patch of [
+    {source:{type:'message',messageIds:['om_1','om_2']}},{source:{type:'message',messageIds:['om_2']}},
+    {pendingCalls:[call,call]},{pendingCalls:[{...call,arguments:{...args,emojiType:'SMILE'}}]},
+    {pendingCalls:[{...call,name:'messages_reply'}]},{pendingCalls:[{...call,id:'other'}]},
+    {incoming:''},{bodyDeleted:true},{informationVersion:3},{businessKey:'focus-reply:synthetic'},
+  ]) assert.equal(queue({...t,...patch},a).replies.length,0);
+  for (const patch of [{parentMessageId:null},{chatId:'other'},{text:'extra'},{emojiType:''},
+    {emojiType:'x'.repeat(65)},{emojiType:'ok?'},{emojiType:'👌'}]) {
+    const record={...a,arguments:{...args,...patch}};
+    assert.equal(queue({...t,pendingCalls:undefined,hasPendingCalls:true},record).replies.length,0);
+  }
+  assert.equal(queue(t,{...expired,canRecheck:false},100).all[0].heldDraft,undefined);
 });
 
 test('pending conversations follow unresolved turns, including a held draft before and after restart',()=>{
@@ -121,7 +166,10 @@ test('merge unread and pending by chat without merging individual drafts or losi
   assert.equal(q.conversations[0].issues.length,4);
   assert.equal(q.count,1);
   const [work,others]=inboxSections(q,chats,[],false);
+  assert.equal(work.title,'','the pending tab already labels these conversations');
+  assert.equal(work.icon,undefined);
   assert.deepEqual(work.rows.map(r=>[r.chatId,r.unread]),[['oc_shared',2]]);
+  assert.equal(others.title,'其他未读与新会话');
   assert.equal(others.collapsible,true);
   assert.deepEqual(others.rows.map(r=>r.chatId),['other','discover']);
   chats[0].activity.unreadCount=0;
@@ -129,7 +177,11 @@ test('merge unread and pending by chat without merging individual drafts or losi
   assert.equal(read.count,1);
   assert.equal(read.conversations[0].unread,0);
   assert.equal(read.conversations[0].issues.length,4);
-  assert.equal(inboxSections(read,chats,[],true).flatMap(s=>s.rows).filter(r=>r.chatId==='oc_shared').length,1);
+  const results=inboxSections(read,chats,[],true);
+  assert.equal(results.flatMap(s=>s.rows).filter(r=>r.chatId==='oc_shared').length,1);
+  assert.equal(results[0].title,'');
+  assert.equal(results[1].title,'其他会话');
+  assert.equal(results[1].collapsible,false);
 });
 
 test('one handled row per chat retains all turns, even alongside a pending reply',()=>{

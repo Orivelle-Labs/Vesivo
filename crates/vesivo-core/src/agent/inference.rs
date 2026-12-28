@@ -40,6 +40,24 @@ fn diagnostic_envelope(reply: &V) -> bool {
             })
         })
 }
+// Accept only the native bridge's closed error type for the current call.
+// The provider's message, raw arguments and usage payload are never copied.
+fn protocol_diagnostic(reply: &V, expected: &V) -> Option<ModelProtocolDiagnostic> {
+    let error = &reply["error"];
+    if !diagnostic_envelope(reply)
+        || reply["callId"] != expected["callId"]
+        || reply
+            .get("modelFingerprint")
+            .is_some_and(|fp| *fp != expected["modelFingerprint"])
+        || error["kind"] != "protocol"
+        || !error["message"].is_string()
+        || !error["protocolDiagnostic"].is_string()
+        || error.as_object()?.len() != 3
+    {
+        return None;
+    }
+    serde_json::from_value(error["protocolDiagnostic"].clone()).ok()
+}
 fn diagnostic(error: &V) -> V {
     let kind = s(&error["kind"]);
     let msg = s(&error["message"]);
@@ -327,15 +345,20 @@ impl Service {
                 ),
             "图片与当前消息不一致，已停止处理。",
         )?;
+        let input_limit =
+            if t["review"].is_object() && messages[0]["content"] == REPLY_REVIEW_PROMPT {
+                REPLY_REVIEW_BYTES
+            } else {
+                MODEL_BYTES
+            };
         allow(
-            json!({"messages":messages,"tools":tools}).to_string().len() <= MODEL_BYTES,
+            json!({"messages":messages,"tools":tools}).to_string().len() <= input_limit,
             "必要上下文已达到本次模型传输上限，请缩小任务范围。",
         )?;
         let id = self.id();
         let task_id = s(&t["taskId"]);
-        let codex = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"]);
         let manual = yes(&t["learning"]["manual"]);
-        let mut base = json!({"callId":id,"taskId":task_id,"accountKey":t["accountKey"],"chatId":t["chatId"],"policyId":p["policyId"],"policyVersion":p["version"],"modelFingerprint":p["modelFingerprint"]});
+        let base = json!({"callId":id,"taskId":task_id,"accountKey":t["accountKey"],"chatId":t["chatId"],"policyId":p["policyId"],"policyVersion":p["version"],"modelFingerprint":p["modelFingerprint"]});
         self.agent_tx(|| {
             let mut pol = self.agent_base(t, Some(&p), false)?;
             let mut task = self.agent_task(task_id)?;
@@ -344,19 +367,7 @@ impl Service {
             if !manual {
                 self.save_policy(&pol)?
             }
-            let init =
-                codex.then(|| json!({"protocol":self.model["protocol"],"known":false}).to_string());
-            self.db.execute(
-                "INSERT INTO agent_calls VALUES (?,?,?,?,'running',0,?,?)",
-                params![
-                    id,
-                    task_id,
-                    s(&p["policyId"]),
-                    n(&p["version"]),
-                    init,
-                    self.now()
-                ],
-            )?;
+            self.register_model_call(&base)?;
             push(
                 &mut task["steps"],
                 json!({"stepId":id,"name":"model","status":"running","startedAtMs":self.now()}),
@@ -380,12 +391,44 @@ impl Service {
         let remaining = self.agent.deadline.map(|d| d - self.now()).unwrap_or(60000);
         let mut request = merged(
             base.clone(),
-            &json!({"messages":messages,"tools":tools,"maxOutputTokens":2048,"timeoutMs":remaining.min(60000)}),
+            &json!({"messages":messages,"tools":tools,"timeoutMs":remaining.min(60000)}),
         );
         if !images.is_empty() {
             request["images"] = V::Array(images.to_vec());
         }
-        let result = if remaining < 1000 || self.cancelled() {
+        self.run_registered_model(Some(t), base, request)
+    }
+
+    // Memory organization has no conversation, task or chat policy to charge.
+    // It still uses the same call ledger, transport, usage and reply checks.
+    pub(super) fn register_model_call(&self, base: &V) -> Result<()> {
+        let init = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"])
+            .then(|| json!({"protocol":self.model["protocol"],"known":false}).to_string());
+        self.db.execute(
+            "INSERT INTO agent_calls VALUES (?,?,?,?,'running',0,?,?)",
+            params![
+                s(&base["callId"]),
+                s(&base["taskId"]),
+                s(&base["policyId"]),
+                n(&base["policyVersion"]),
+                init,
+                self.now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn run_registered_model(
+        &self,
+        owner_task: Option<&V>,
+        base: V,
+        request: V,
+    ) -> Result<V> {
+        let p = &base;
+        let id = s(&base["callId"]).to_owned();
+        let codex = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"]);
+        let image_count = items(&request["images"]).len();
+        let result = if n(&request["timeoutMs"]) < 1000 || self.cancelled() {
             Err(safe_error("process"))
         } else {
             self.host.call("model", request)
@@ -394,12 +437,12 @@ impl Service {
         let reply = match result {
             Ok(v) => v,
             Err(e) => {
-                if !codex && e.kind == "process" {
+                if owner_task.is_some() && !codex && e.kind == "process" {
                     let mut retired = self.agent.retired.borrow_mut();
                     while retired.len() >= 64 {
                         retired.pop_front();
                     }
-                    retired.push_back((self.now() + 5000, base.take()));
+                    retired.push_back((self.now() + 5000, base.clone()));
                 }
                 json!({"callId":id,"ok":false,"error":{"kind":e.kind}})
             }
@@ -430,6 +473,17 @@ impl Service {
                     ledger[k] = usage[k].clone()
                 }
             }
+        }
+        let protocol_problem = if success {
+            (!coherent).then_some(ModelProtocolDiagnostic::UsageInconsistent)
+        } else {
+            protocol_diagnostic(&reply, p)
+        };
+        if let Some(code) = protocol_problem
+            && self.diagnostic_logging_enabled()
+        {
+            ledger["diagnosticCode"] = json!(code);
+            ledger["known"] = json!(false);
         }
         if !success {
             let source = if reply["ok"] == false && reply["callId"] == id {
@@ -466,7 +520,7 @@ impl Service {
             });
             // Only an explicit rejection for size is safe to repartition.
             // No replay on network/DPoP failures or ambiguous model output.
-            let oversized = !images.is_empty()
+            let oversized = image_count > 0
                 && diagnostic_envelope(&reply)
                 && reply
                     .get("modelFingerprint")
@@ -476,9 +530,9 @@ impl Service {
                         s(&diag["diagnosticCode"]),
                         "model_http_400" | "model_http_422"
                     ) && diag["httpDiagnostic"]["errorCode"] == "context_length_exceeded");
-            let reason = if oversized && images.len() > 1 {
+            let reason = if oversized && image_count > 1 {
                 "本批图片超出模型请求容量，将拆分处理。".to_owned()
-            } else if !images.is_empty()
+            } else if image_count > 0
                 && (matches!(
                     s(&diag["diagnosticCode"]),
                     "model_http_400" | "model_http_413" | "model_http_415" | "model_http_422"
@@ -517,8 +571,11 @@ impl Service {
                     id
                 ],
             )?;
-            let mut task = self.agent_task(task_id)?;
-            let mut policy = if manual {
+            let Some(t) = owner_task else {
+                return Ok(());
+            };
+            let mut task = self.agent_task(s(&t["taskId"]))?;
+            let mut policy = if yes(&t["learning"]["manual"]) {
                 V::Null
             } else {
                 self.policy(s(&t["accountKey"]), s(&t["chatId"]))?
@@ -603,6 +660,36 @@ mod tests {
             json!({"totalTokens":9007199254740992_i64}),
         ] {
             assert!(!valid_usage(&v))
+        }
+    }
+    #[test]
+    fn protocol_diagnostics_require_a_closed_failure_for_the_same_call_and_model() {
+        let expected = json!({"callId":"bound","modelFingerprint":"model"});
+        let failure = json!({"callId":"bound","ok":false,"error":{"kind":"protocol","message":"never copied","protocolDiagnostic":"model_tool_arguments_invalid"}});
+        assert_eq!(
+            protocol_diagnostic(&failure, &expected),
+            Some(ModelProtocolDiagnostic::ToolArgumentsInvalid)
+        );
+        for patch in [
+            json!({"callId":"other"}),
+            json!({"modelFingerprint":"other"}),
+            json!({"ok":true}),
+            json!({"extra":"secret"}),
+        ] {
+            assert_eq!(
+                protocol_diagnostic(&merged(failure.clone(), &patch), &expected),
+                None
+            );
+        }
+        for patch in [
+            json!({"kind":"auth"}),
+            json!({"raw":"secret"}),
+            json!({"protocolDiagnostic":"model_arbitrary_private_string"}),
+            json!({"protocolDiagnostic":{"model_tool_arguments_invalid":null}}),
+        ] {
+            let mut reply = failure.clone();
+            extend(&mut reply["error"], patch);
+            assert_eq!(protocol_diagnostic(&reply, &expected), None);
         }
     }
     #[test]

@@ -5,6 +5,7 @@ import { computed, reactive, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import Modal from './Modal.vue';
+import Toggle from './Toggle.vue';
 
 const client = useClientStore();
 const mode = client.conversationPanel?.kind;
@@ -16,13 +17,18 @@ const grant = client.globalRead;
 const model = client.snapshot?.model;
 const bind = mode === 'drafts';
 const legacy = grant && !grant.automatic;
+const needsReactionGrant = computed(() => settings.delivery === 'auto' && client.missingFeishuPermissions?.reactions);
+const reactionHint = '在飞书账号补充表情回应权限后，才能自动发送。';
+const reactionConsent = '表情回应始终等你确认。';
 const action = computed(() => bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
 const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
   const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
   if (!bind) return collect;
-  return collect + '将相关文字、图片和必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
-    ' 起草。' + (settings.delivery === 'auto' ? '新消息将按回复范围自动发送。' : '发送前逐条确认。') +
+  return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
+    ' 起草。' + (settings.delivery === 'auto'
+      ? (needsReactionGrant.value ? reactionHint : '文字回复将按范围自动发送。') + reactionConsent
+      : '文字回复和表情回应都需逐条确认。') +
     '任务模型会从你的新发言中识别本机待办。';
 });
 client.error = null;
@@ -66,16 +72,21 @@ async function start() {
       </div>
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
-      <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
-      <label class="vo-cloud-option">
-        <input v-model="settings.cloudDocuments" type="checkbox" aria-describedby="cloud-help"
-          :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)">
-        <span>自动阅读云文档</span>
-      </label>
+      <p v-if="settings.delivery==='auto'" class="vs-field-help">
+        <template v-if="needsReactionGrant">{{reactionHint}}{{reactionConsent}}</template>
+        <template v-else-if="askOnBroadcast">{{reactionConsent}}</template>
+        <template v-else>自动回复范围内的新消息，包括图片。已有草稿和表情回应仍需确认。</template>
+      </p>
+      <div class="vo-cloud-option vx">
+        <label for="cloud-documents">自动阅读云文档</label>
+        <Toggle id="cloud-documents" label="自动阅读云文档" aria-describedby="cloud-help"
+          :model-value="!!settings.cloudDocuments" @update:model-value="settings.cloudDocuments=$event"
+          :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)"/>
+      </div>
       <p id="cloud-help" class="vs-field-help">
         <template v-if="!model?.fingerprint">请先连接模型。</template>
         <template v-else>
-          开启后，青雀会从符合回复或重点关注规则的新消息中识别飞书云文档链接，按权限读取内容并交给模型分析。<template v-if="settings.cloudDocuments && settings.delivery==='auto'">涉及这些文档的回复仍需你确认。</template>
+          开启后，青雀会从符合条件的新消息中识别飞书云文档链接，按权限读取内容并进行分析。<template v-if="settings.cloudDocuments && settings.delivery==='auto'">涉及这些文档的回复仍需你确认。</template>
         </template>
       </p>
       <p v-if="client.snapshot?.agent.taskExtraction?.warning" class="vs-inline-notice" role="status">{{ client.snapshot.agent.taskExtraction.warning }}</p>

@@ -10,8 +10,6 @@ import {createModelLoginFlow} from '../../../client/model-login.ts';
 import * as model from '../../../client/model-state.ts';
 
 const now = 1_800_000_000_000;
-const source = { path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) };
-const inspection = { profile: 'vesivo-cli-oauth-v1', installationId: 'fixture-installation', executablePath: '/controlled/codex-code', version: 'fixture-version', authState: 'chatgpt', compatible: true, models: [{ id: 'fixture-model', name: '合成模型', isDefault: true }], instructionSources: [source], inspectionId: 'fixture-proof', expiresAtMs: now + 30000, reason: null };
 const { descriptor, errors } = parse(readFileSync(new URL('../../../client/components/ModelSettings.vue', import.meta.url), 'utf8'));
 assert.deepEqual(errors, []);
 
@@ -42,9 +40,9 @@ function fixture(t, saved = null) {
 }
 
 test('legacy shared saved state renders as reconnect-required without SDK calls or its historical instruction path', async t => {
-  const f = fixture(t, { protocol: 'codex-app-server', ready: true, installationId: 'fixture-installation', executablePath: inspection.executablePath, version: 'old-fixture', model: 'fixture-model', instructionSources: [{ path: '/controlled/AGENTS.md', sha256: 'b'.repeat(64) }] });
+  const f = fixture(t, { protocol: 'codex-app-server', ready: true, installationId: 'fixture-installation', executablePath: '/controlled/codex-code', version: 'old-fixture', model: 'fixture-model', instructionSources: [{ path: '/controlled/AGENTS.md', sha256: 'b'.repeat(64) }] });
   const html = await f.html();
-  assert.match(html, /旧接入已停用/); assert.match(html, /需为 Vesivo 独立登录/); assert.doesNotMatch(html, /\/controlled\/AGENTS\.md/);
+  assert.match(html, /旧接入已停用/); assert.match(html, /需为 Vesivo 独立登录/); assert.doesNotMatch(html, /\/controlled\//);
   assert.equal(f.client.modelReady, false); assert.deepEqual(f.calls, []);
 });
 
@@ -98,27 +96,24 @@ test('browser login gets its own models and requires explicit save of listed cho
 });
 
 test('API entry stays local until an explicit test, then exposes only listed models and saves routes explicitly',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
  const f=fixture(t);
  const home=await f.html();
  assert.match(home,/连接模型/);
  assert.doesNotMatch(home,/测试连接|model-key|默认模型|回复起草/);
  f.ui.editConnection();
  const html=await f.html();
- assert.match(home,/使用 API 或 ChatGPT/);
- assert.doesNotMatch(html,/接口协议|model-protocol|服务地址/);
- assert.match(html,/for="model-key">API Key</);
- for(const label of ['API 地址','输入 API Key','ChatGPT','测试连接'])assert.ok(html.includes(label),label);
+ assert.match(html,/测试连接/);
  assert.doesNotMatch(html,/默认模型|回复起草|任务处理|回复复盘|定期学习|保存连接|刷新/);
- assert.doesNotMatch(html,/CLI ·|查找 Codex/);assert.equal(f.calls.length,0);
+ assert.equal(f.calls.length,0);
  f.ui.endpoint.value='https://fixture.invalid/v1';f.ui.apiKey.value='synthetic';
- await new Promise(resolve=>setTimeout(resolve,420));
+ await Vue.nextTick(); t.mock.timers.tick(420); await Vue.nextTick();
  assert.deepEqual(f.calls,[]);
  f.ui.setModel('name','base');await f.ui.saveApi();assert.equal(f.calls.length,0);
  await f.ui.refreshModels();
  const ready=await f.html();
- assert.match(ready,/<b>API<\/b>/);
- assert.doesNotMatch(ready,/API Key|Responses|Chat Completions/);
- for(const label of ['测试通过','默认模型','回复起草','任务处理','回复复盘','定期学习'])assert.ok(ready.includes(label),label);
+ assert.doesNotMatch(ready,/API Key|synthetic/);
+ assert.match(ready,/测试通过/);
  assert.deepEqual(f.calls,[{method:'model.list',params:{endpoint:'https://fixture.invalid/v1',apiKey:'synthetic'}}]);
  f.ui.setModel('name','base');f.ui.routes.value={reply:'fast',task:'deep',review:'',learning:'long'};
  await f.ui.saveApi();
@@ -133,8 +128,9 @@ test('API test rejects failed, unsupported and empty catalogs, and edits invalid
  for(const reply of [undefined,{manual:true,models:[]},{manual:false,models:[]},{models:[{id:'only'}]}]){
   f.client.call=async()=>reply;
   await f.ui.refreshModels();
-  assert.match(await f.html(),/role="alert"/);
-  assert.doesNotMatch(await f.html(),/默认模型|保存连接|测试通过/);
+  const html=await f.html();
+  assert.match(html,/role="alert"/);
+  assert.doesNotMatch(html,/默认模型|保存连接|测试通过/);
  }
  f.client.call=success;
  for (const change of [()=>{f.ui.apiKey.value='next'},()=>{f.ui.endpoint.value='https://fixture.invalid/v1/responses'},()=>{f.ui.selectMode('chatgpt')}]){
@@ -142,6 +138,38 @@ test('API test rejects failed, unsupported and empty catalogs, and edits invalid
   change();assert.equal(f.ui.showModels.value,false);assert.equal(f.ui.allowSave.value,false);
  }
  assert.equal(f.calls.length,3);
+});
+
+test('a new saved binding discards the editor key and any late catalog', async t => {
+  const saved = {protocol:'openai-responses',model:'base',models:{reply:'fast'},endpoint:'https://api.invalid/v1',
+    fingerprint:'a'.repeat(64),keyConfigured:true,ready:true};
+  const {ui,client} = fixture(t, saved), original = client.snapshot;
+  for (const change of [
+    {model:{...saved,endpoint:'https://other.invalid/v1'}}, {model:{...saved,model:'next'}},
+    {model:{...saved,models:{reply:'next'}}}, {model:{...saved,fingerprint:'b'.repeat(64)}},
+    {model:{protocol:'chatgpt',model:'base',ready:true}}, {connection:{accountAlias:'another-account'}},
+  ]) {
+    ui.editConnection();
+    ui.apiKey.value = 'synthetic-unsaved';
+    ui.setModel('reply','edited');
+    const {promise,resolve} = Promise.withResolvers();
+    client.call = method => { assert.equal(method,'model.list'); return promise; };
+    const pending = ui.refreshModels();
+    assert.equal(ui.loading.value,true);
+    client.snapshot = {...original,...change};
+    await Vue.nextTick();
+    resolve({manual:false,models:[{id:'stale',name:'stale'}]});
+    await pending;
+    assert.equal(ui.editing.value,false);
+    assert.equal(ui.apiKey.value,'');
+    assert.equal(ui.endpoint.value,client.snapshot.model.endpoint ?? '');
+    assert.equal(ui.apiModel.value,client.snapshot.model.model);
+    assert.deepEqual(ui.routes.value,client.snapshot.model.models ?? {});
+    assert.deepEqual(ui.catalog.value,[]);
+    assert.equal(ui.allowSave.value,false);
+    client.snapshot = original;
+    await Vue.nextTick();
+  }
 });
 
 test('a service switch discards the key, route choices and any late listing', async t=>{
@@ -174,6 +202,12 @@ test('restored API models are visible without a request and cancel rejects a lat
   f.ui.endpoint.value='https://other.invalid/v1';
   f.ui.apiKey.value='unsaved';
   const pending=f.ui.refreshModels();
+  f.client.snapshot={...f.client.snapshot, revision:2, model:{...f.client.snapshot.model,models:{learning:'long'}}};
+  await Vue.nextTick();
+  assert.equal(f.ui.editing.value,true);
+  assert.equal(f.ui.loading.value,true);
+  assert.equal(f.ui.endpoint.value,'https://other.invalid/v1');
+  assert.equal(f.ui.apiKey.value,'unsaved');
   f.ui.cancelEditor();
   finish({manual:false,models:[{id:'foreign',name:'foreign'}]});
   await pending;

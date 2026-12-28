@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue';
 import { useClientStore } from '../stores/client';
 import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
-import { canRequestDraft, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
+import { canRequestDraft, reactionFor, reactionLabel, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
 import CloudSources from './CloudSources.vue';
 import ApprovalCard from './ApprovalCard.vue';
 import Icon from './Icon.vue';
@@ -12,6 +12,9 @@ const props = defineProps<{item: ConversationItem; recipient: string; inCard?:bo
 const client = useClientStore();
 const approval = computed(() => props.item.approval);
 const held = computed(() => props.item.heldDraft);
+const reaction = computed(() => reactionFor(props.item));
+const emojiType = computed(() => String(reaction.value?.arguments.emojiType ?? ''));
+const reactionSubmitted = ref(false);
 const retainedText = computed(() => {
   const original = String(held.value?.arguments.text ?? '');
   const edit = client.replyEdits[props.item.key];
@@ -25,6 +28,34 @@ const review = computed(() => props.item.review);
 const question = computed(() => review.value?.kind === 'question');
 const choices = computed(() => question.value ? replyDirections(task.value) : []);
 const running = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
+const reactionAccess = computed(() => {
+  const scopes = client.snapshot?.connection.scopeGranted;
+  return scopes?.includes('im:message.reactions:read')
+    && (scopes.includes('im:message') || scopes.includes('im:message.reactions:write_only'));
+});
+const idle = computed(() => {
+  if (running.value) {
+    if (!reaction.value || reactionAccess.value) return;
+    return { text:'缺少飞书表情回应权限', action:client.missingFeishuPermissions.reactions ? '补充授权' : '查看飞书账号' };
+  }
+  const state = client.snapshot;
+  if (!state) return { text:'正在读取本机状态…' };
+  if (state.runtime.paused) return { text:'全部活动已暂停' };
+  if (state.runtime.sleeping) return { text:'设备休眠中，处理已暂停' };
+  if (!state.agent.enabled) return { text:'自主代理已暂停' };
+  if (!client.feishuReady) {
+    const c = state.connection;
+    if (c.identityState === 'restoring') return { text:'正在连接飞书…' };
+    if (client.ownedFeishuProfile && c.assetState === 'verified' && c.configState === 'ready') {
+      if (c.identityState === 'unverified' && ['complete','partial'].includes(c.oauthState))
+        return { text:'飞书账号待核验', action:'重新连接飞书' };
+      if (c.identityState === 'verified' && c.oauthState === 'partial' && !c.readReady)
+        return { text:'缺少飞书读取权限', action:'补充授权' };
+    }
+    return { text:client.connectionLabel, action:'查看飞书账号' };
+  }
+  return { text:'请在「设置」中连接模型' };
+});
 const submitting = ref(false);
 const chat = computed(() => client.snapshot?.chats.find(c => c.chatId === props.item.chatId));
 const replyScope = computed(() => {
@@ -35,6 +66,19 @@ const replyScope = computed(() => {
 const draftingAllowed = computed(() => replyScope.value && !policy.value?.takenOver && !chat.value?.takenOver);
 const draftable = computed(() => replyScope.value && canRequestDraft(task.value,policy.value));
 const canDraft = computed(() => draftingAllowed.value && draftable.value);
+const reactionBlocked = computed(() => client.busy || reactionSubmitted.value || !running.value || !canDraft.value || !reactionAccess.value);
+// A replacement approval, including a renewed one, needs a separate click.
+async function confirmReaction(event: MouseEvent) {
+  const a = reaction.value;
+  if (!a || event.detail > 1 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
+    || reactionBlocked.value || a !== approval.value || a.expiresAtMs <= Date.now()
+    || !client.queue.replies.some(row => row.key === props.item.key && row.approval === a)) return;
+  reactionSubmitted.value = true;
+  const result = await client.call('approvals.decide', {approvalId:a.approvalId, decision:'approve'});
+  if (!result) { reactionSubmitted.value = false; return; }
+  client.notify('已确认添加表情，正在核对结果。');
+  await client.refresh();
+}
 const resumeDraft = computed(() => !!policy.value?.takenOver && draftable.value && task.value?.ownerReview==='owner_speaking'
   && task.value.status==='waiting_owner' && task.value.informationVersion!==undefined);
 const hasNote = computed(() => !!client.decisionNotes[props.item.key]?.trim());
@@ -73,9 +117,10 @@ function beginTracking() {
 async function recheck() {
   const draft = held.value, connection = client.snapshot?.connection;
   if (!draft || !running.value || client.busy || !client.feishuReady) return;
+  if (reaction.value && (reactionBlocked.value || !client.queue.decisions.some(row => row.heldDraft === draft))) return;
   const edit = client.replyEdits[props.item.key];
   const result = await client.call('approvals.decide',{approvalId:draft.approvalId,decision:'recheck'});
-  if (!result || !client.snapshot || !client.feishuReady || !sameLogin(connection,client.snapshot.connection)) return;
+  if (!result || draft.toolName==='messages_react' || !client.snapshot || !client.feishuReady || !sameLogin(connection,client.snapshot.connection)) return;
   const fresh = client.queue.replies.find(row => row.approval && sameReplyDraft(draft,row.approval));
   if (fresh && edit && !client.replyEdits[fresh.key]) client.replyEdits[fresh.key] = edit;
 }
@@ -106,7 +151,10 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
 </script>
 <template>
   <CloudSources :documents="task?.cloudDocuments"/>
-  <p v-if="!running" class="idle-note">{{client.snapshot?.runtime.paused?'全部活动已暂停':!client.snapshot?.agent.enabled?'处理已暂停':'请核对模型与授权'}}</p>
+  <p v-if="idle" class="idle-note" role="status">
+    {{idle.text}}
+    <button v-if="idle.action" type="button" class="plain" aria-haspopup="dialog" @click="client.connectionOpen=true">{{idle.action}}</button>
+  </p>
   <form v-if="tracking" class="draft" aria-label="转为任务" @submit.prevent="act('track')">
     <div class="editor-title"><strong><Icon name="addTask"/>转为任务</strong></div>
     <p class="vs-field-help">将{{scope}}转为一个本机任务，不发送回复。如果已有待办，将保留原任务。</p>
@@ -121,6 +169,26 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
   <div v-else-if="submitting || review?.kind==='progress'" class="done drafting" role="status">
     <Icon name="spark"/>{{submitting ? '正在提交起草请求，尚未发送。' : review?.prompt}}
   </div>
+  <article v-else-if="reaction" class="draft reaction-draft" aria-label="表情回应">
+    <div class="editor-title">
+      <strong><Icon name="spark"/>建议表情回应</strong>
+      <span class="spacer"></span>
+      <button v-if="canClose" type="button" class="plain" :disabled="client.busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
+    </div>
+    <div class="reaction-preview">
+      <strong :title="emojiType">{{reactionLabel(emojiType)}}</strong>
+      <div><b>{{recipient}}</b><p>{{plainMessageText(reaction.incoming || task?.incoming || '',true)}}</p></div>
+    </div>
+    <p v-if="held" class="vs-field-help">{{review?.prompt}}</p>
+    <div class="draft-actions">
+      <button type="button" class="plain" :disabled="client.busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
+      <button type="button" class="plain" :disabled="client.busy" @click="act('dismiss')">无需回复</button>
+      <span class="spacer"></span>
+      <button type="button" class="plain rewrite-action" :disabled="client.busy || !running || !canDraft" @click="act('redraft')"><Icon name="edit"/>改用文字</button>
+      <button v-if="held" type="button" class="primary" :disabled="reactionBlocked" title="仅核对消息和权限，不添加表情" @click="recheck">重新核对</button>
+      <button v-else type="button" class="primary" :disabled="reactionBlocked" @keydown.enter.ctrl.prevent @keydown.enter.meta.prevent @click="confirmReaction"><Icon name="check"/>确认添加</button>
+    </div>
+  </article>
   <ApprovalCard v-else-if="approval" ref="draftCard" :key="item.key" :approval="approval" inline :in-card="inCard" :recipient="recipient" :message-count="count"
     v-model:edit="client.replyEdits[item.key]" :redraft="canDraft" :can-close="canClose"
     @redraft="act('redraft')" @dismiss="act('dismiss')" @takeover="act('takeover')" @track="beginTracking"/>

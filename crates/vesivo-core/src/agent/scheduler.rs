@@ -191,7 +191,7 @@ impl Service {
             if n(&a["expiresAtMs"]) <= self.now() {
                 // Invalidated records were filtered out above. Never offer
                 // another review for an already approved or dispatched call.
-                if a["status"] == "pending" && a["toolName"] == "messages_reply" {
+                if a["status"] == "pending" && reply_action(s(&a["toolName"])) {
                     a["canRecheck"] = json!(true);
                 }
                 a["status"] = json!("expired")
@@ -255,6 +255,7 @@ impl Service {
         }
         let work = all.iter().rev().filter(|t| is_work(t)).collect::<Vec<_>>();
         let mut memories = self.memories(&account)?;
+        let suggestions = self.memory_suggestions(&account, &memories)?;
         let overview = overview(&work, &memories, self.now());
         memories.truncate(100);
         let enabled = yes(&self.aget("enabled", json!(false))?);
@@ -278,14 +279,24 @@ impl Service {
         let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
+        if !suggestions.is_empty() {
+            snapshot["memorySuggestions"] = V::Array(suggestions);
+        }
+        if !self.agent.organization.status.is_null() {
+            snapshot["memoryOrganization"] = self.agent.organization.status.clone();
+        }
+        if !self.agent.organization.request.is_null() {
+            snapshot["organizationRequest"] = self.agent.organization.request.clone();
+        }
         if !self.cloud_reading(&account)?.is_null() {
             snapshot["replySettings"]["cloudDocuments"] = json!(true);
         }
         if !work.is_empty() {
             snapshot["workVersion"] = json!(self.agent.work_version.get());
         }
-        let extraction = self.task_extraction(&account)?;
+        let mut extraction = self.task_extraction(&account)?;
         if !extraction.is_null() {
+            remove(&mut extraction, &["quoteReview"]);
             snapshot["taskExtraction"] = extraction;
         }
         if broadcast_needs_decision(&rule) {
@@ -301,7 +312,10 @@ impl Service {
         Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.organization = Default::default();
+        self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
+        self.agent.reaction_cursor.clear();
         self.agent.image_request.take();
         self.agent.focus_due.set(None);
         self.agent.stopped = true;
@@ -329,24 +343,39 @@ impl Service {
             && yes(&self.aget("enabled", json!(false))?))
     }
     pub(crate) fn agent_tick(&mut self) -> Result<()> {
-        if self.agent.stopped || self.agent.active || self.cancelled() {
+        if self.agent.active || self.cancelled() {
+            return Ok(());
+        }
+        if self.agent.organization.running() {
+            // Only one model batch per turn, allowing pending edits, pauses
+            // and other protective controls to intervene between calls.
+            self.agent.active = true;
+            let result = self.analysis_only(|service| service.run_organization_batch());
+            self.agent.active = false;
+            result?;
+            if !self.agent.organization.running() {
+                self.progress()?;
+            }
+            return Ok(());
+        }
+        if self.agent.stopped {
             return Ok(());
         }
         let due = self.agent.requested || self.agent.next.is_some_and(|d| d <= self.now());
         let batch = if self.agent.manual_batches.is_empty() {
             self.focus_take()?
         } else {
-            V::Null
+            None
         };
         if self.agent.focus_dirty.replace(false) {
             self.changed()?;
         }
-        if !due && batch.is_null() {
+        if !due && batch.is_none() {
             return Ok(());
         }
         self.agent.active = true;
-        let result = if !batch.is_null() {
-            self.analysis_only(|service| service.analyze_focus(&batch))
+        let result = if let Some((batch, trace)) = batch {
+            self.analysis_only(|service| service.analyze_focus(&batch, trace))
         } else {
             self.agent_cycle()
         };
@@ -731,25 +760,45 @@ impl Service {
             if draft || is_inbox(&t) && t["trigger"] == "message" && items(&messages).len() == 2 {
                 let choice = reply_choice(&message)?;
                 if !choice.is_null() {
-                    if yes(&choice["skip"]) {
-                        hold_for_owner(
-                            &mut t,
-                            "skip",
-                            "模型建议无需回复，请确认是否结束此事项。",
-                            self.now(),
-                        );
-                        self.save_context(id, &json!([]))?;
-                    } else if draft_for_review(&t) {
-                        // The owner has already requested a draft. A provider
-                        // that returns its decision envelope again has not
-                        // supplied a reply. Preserve the owner's note and
-                        // allow a deliberate retry, without a second call.
+                    if t["renewedAtMs"].is_i64() {
+                        // A decision cannot replace an explicitly requested draft.
+                        // Keep the request and note even if the model suggests
+                        // skipping, so a later reaction poll cannot dismiss it.
+                        let reason = if yes(&choice["skip"]) || choice["reaction"].is_string() {
+                            "未生成回复。来信已保留，可重新起草。"
+                        } else {
+                            "模型只返回了提问，没有生成回复。来信已保留。"
+                        };
                         extend(
                             &mut t,
-                            json!({"status":"waiting_owner","ownerReview":"draft_failed",
-                            "reason":"模型只返回了提问，没有生成回复。来信已保留。"}),
+                            json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":reason}),
                         );
                         remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+                        self.save_context(id, &json!([]))?;
+                    } else if let Some(emoji) = choice.get("reaction") {
+                        return self.offer_reaction(&mut t, &p, &messages, emoji);
+                    } else if yes(&choice["skip"]) {
+                        let resolved = yes(&choice["reactionResolved"])
+                            && match self.verify_reply_reactions(&mut t, &p, true)? {
+                                reactions::Check::Confirmed => true,
+                                reactions::Check::Requeued => return self.changed(),
+                                reactions::Check::Unknown => false,
+                            };
+                        if resolved {
+                            extend(
+                                &mut t,
+                                json!({"status":"cancelled","reactionResolved":true,
+                                "reason":"已用表情回应，本轮无需再回复。","pendingCalls":[]}),
+                            );
+                            inc(&mut t, "informationVersion", 1);
+                        } else {
+                            hold_for_owner(
+                                &mut t,
+                                "skip",
+                                "模型建议无需回复，请确认是否结束此事项。",
+                                self.now(),
+                            );
+                        }
                         self.save_context(id, &json!([]))?;
                     } else {
                         extend(
@@ -765,7 +814,8 @@ impl Service {
                 }
             }
             if draft {
-                if items(&message["toolCalls"]).is_empty() && text(&message["content"], 4000) {
+                if items(&message["toolCalls"]).is_empty() && valid_reply_text(&message["content"])
+                {
                     message["toolCalls"] = json!([{"id":self.id(),"name":"messages_reply","arguments":{"chatId":t["chatId"],"text":message["content"],"parentMessageId":latest(&t),"sourceDocumentIds":[]}}]);
                 }
                 check(
@@ -858,6 +908,8 @@ impl Service {
                     &mut t,
                     &[
                         "review",
+                        "ownerReactions",
+                        "reactionResolved",
                         "focusDraft",
                         "imageSources",
                         "imageFollowUps",
@@ -870,6 +922,7 @@ impl Service {
                         "lastProgress",
                         "note",
                         "extractionGeneration",
+                        "extractionObject",
                         "extractionThread",
                         "topic",
                         "verb",
@@ -909,6 +962,9 @@ impl Service {
                 [],
             )?;
             for note in notes {
+                if note["source"]["type"] == "merged" {
+                    self.forget_memory_origins(s(&note["accountKey"]), &note)?;
+                }
                 self.db.execute(
                     "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
                     params![s(&note["accountKey"]),digest(&selected(&note,&["chatId","text"])),self.now()],
@@ -916,6 +972,7 @@ impl Service {
             }
             self.db.execute_batch(
                 "DELETE FROM agent_samples;
+                 DELETE FROM agent_settings WHERE key LIKE 'organization:%';
                  DELETE FROM agent_memory_proposals;
                  DELETE FROM agent_contexts;
                  UPDATE agent_memories SET memory_json='{}',deleted=1;

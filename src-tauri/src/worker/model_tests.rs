@@ -32,9 +32,11 @@ struct Mock {
     #[cfg(windows)]
     profile_root: PathBuf,
     bearer: bool,
+    chat: Value,
     worker: Arc<Worker>,
     now: AtomicU64,
     calls: AtomicUsize,
+    reaction_at: AtomicU64,
     messages: Mutex<Vec<Value>>,
     observed: Mutex<Option<(Value, ModelRequest)>>,
 }
@@ -59,6 +61,12 @@ impl Host for Mock {
                             .is_some_and(|key| key.starts_with("extract:")))
             );
             assert!(outward.pointer("/agent/learning/manualRequest").is_none());
+            assert!(outward.pointer("/agent/organizationRequest").is_none());
+            assert!(
+                outward
+                    .pointer("/agent/learning/organizationModel")
+                    .is_none()
+            );
             assert!(outward.pointer("/agent/learning/manualPlan").is_none());
             assert!(
                 outward
@@ -80,6 +88,99 @@ impl Host for Mock {
             let request: ModelRequest = serde_json::from_value(decoded["request"].clone()).unwrap();
             request.validate().unwrap();
             let context = self.worker.model_context.lock().unwrap().clone();
+            if request.is_organization_route() {
+                return Ok(self.review_memories(context, request));
+            }
+            let task = &context["agent"]["tasks"][0];
+            let suggest = task["source"]["messageIds"] == json!(["om_reaction_target"]);
+            if suggest || task["source"]["messageIds"] == json!(["om_reaction_answer"]) {
+                assert!(self.worker.model_allowed(&request));
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                assert!(request.images.is_empty());
+                assert_eq!(request.tools.len(), 1);
+                assert_eq!(request.tools[0].name, "messages_reply");
+                assert!(!context.to_string().contains("ownerReactions"));
+                let control = if suggest {
+                    r#"{"reaction":"OK"}"#
+                } else {
+                    r#"{"skip":true,"reactionResolved":true}"#
+                };
+                let result = json!({"status":"completed","output":[{"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":control}]}],
+                    "usage":{"input_tokens":31,"output_tokens":11,"total_tokens":42}});
+                let mut reply = Value::Null;
+                for plan in [false, true] {
+                    let body = crate::responses::wire(&request, "fixture", plan);
+                    assert_eq!(body["tool_choice"], "auto");
+                    let input: Value =
+                        serde_json::from_str(body["input"][1]["content"].as_str().unwrap())
+                            .unwrap();
+                    assert_eq!(input["messages"][0]["speaker"], "me");
+                    assert_eq!(input["messages"][0]["text"], "[图片] 按上次的方案放行吗？");
+                    assert_eq!(input["messages"][1]["text"], "可以呀");
+                    if suggest {
+                        assert_eq!(input["messages"][1]["previousReactions"], json!(["OK"]));
+                        assert_eq!(input["messages"][2]["messageId"], "om_reaction_target");
+                        assert_eq!(
+                            input["reactionHistory"],
+                            json!([{"emojiType":"OK","uses":1}])
+                        );
+                        assert!(!body.to_string().contains("messages_react"));
+                    } else {
+                        assert_eq!(input["messages"][1]["myReactions"], json!(["OK"]));
+                        assert!(input.get("reactionHistory").is_none());
+                    }
+                    for private in [OWNER, "img_caption_private", "actionTimeMs"] {
+                        assert!(!body.to_string().contains(private));
+                    }
+                    let normalized = crate::responses::normalize(&request, &result, plan).unwrap();
+                    if plan {
+                        assert_eq!(normalized, reply)
+                    } else {
+                        reply = normalized;
+                    }
+                }
+                return Ok(reply);
+            }
+            if task["focusAnalysis"].is_string() || task["focusDraft"].is_object() {
+                use crate::protocol::ModelPurpose;
+                let rule = &context["agent"]["focus"]["rules"][0];
+                assert!(rule.get("confirm").is_none());
+                assert!(self.worker.claim_summary_if_manual(&request));
+                assert!(self.worker.model_allowed(&request));
+                let purpose = self.worker.model_purpose(&request);
+                assert_eq!(request.tools.len(), 1);
+                let content = if task["focusAnalysis"].is_string() {
+                    assert_eq!(task["focusAnalysis"], rule["ruleId"]);
+                    assert_eq!(purpose, Some(ModelPurpose::Task));
+                    assert_eq!(request.tools[0].name, "memory_search");
+                    let input: Value =
+                        serde_json::from_str(request.messages[1].content.as_deref().unwrap())
+                            .unwrap();
+                    assert_eq!(input["incoming"][0]["id"], "om_focus");
+                    if self.calls.load(Ordering::SeqCst) == 1 {
+                        return Ok(json!({"ok":false,"callId":request.call_id,
+                            "modelFingerprint":request.model_fingerprint,
+                            "error":{"kind":"network","message":"模型服务返回 HTTP 503，本轮请求未完成。"}}));
+                    }
+                    json!({"items":[{"topic":"发布进展","key":"","title":"发布延期",
+                        "level":"important","status":"open","summary":"发布延至明天",
+                        "reason":"关注延期","suggestion":"核对发布时间","sources":["om_focus"]}]})
+                    .to_string()
+                } else {
+                    assert_eq!(task["focusDraft"]["ruleId"], rule["ruleId"]);
+                    assert_eq!(purpose, Some(ModelPurpose::Reply));
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                    "我来核对发布时间。".to_owned()
+                };
+                return Ok(json!({"ok":true,"callId":request.call_id,
+                    "modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":content},
+                    "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}));
+            }
             if request.is_task_extraction() {
                 assert_eq!(
                     self.worker.model_purpose(&request),
@@ -90,9 +191,14 @@ impl Host for Mock {
                 let mut other = request.clone();
                 other.messages[1].content = Some("different".into());
                 assert!(!self.worker.model_allowed(&other));
-                let text = json!({"tasks":[{
-                    "owner":2,"context":[1],"title":"带上收据","object":"收据","date":"明天","existing":null
-                }]}).to_string();
+                let completing = self.calls.load(Ordering::SeqCst) == 2;
+                let text = if completing {
+                    json!({"tasks":[],"completed":[{"owner":3,"existing":1}]})
+                } else {
+                    json!({"tasks":[{
+                        "owner":2,"context":[1],"title":"带上收据","object":"收据","date":"明天","existing":null
+                    }]})
+                }.to_string();
                 let result = json!({"status":"completed","output":[{
                     "type":"message","role":"assistant","content":[{"type":"output_text","text":text}]
                 }],"usage":{"input_tokens":25,"output_tokens":32,"total_tokens":57}});
@@ -106,6 +212,13 @@ impl Host for Mock {
                     assert_eq!(input["messages"][0]["text"], "明天能带上收据吗？");
                     assert_eq!(input["messages"][1]["text"], "好，我给你带过去");
                     assert!(!input.to_string().contains(OWNER));
+                    if completing {
+                        assert_eq!(input["open"], json!([{"id":1,"title":"带上收据"}]));
+                        assert_eq!(input["messages"][2]["replyTo"], 1);
+                        assert_eq!(input["messages"][2]["canComplete"], 1);
+                        assert_eq!(input["messages"][2]["text"], "已经交给你了。");
+                        assert!(!input.to_string().contains("om_"));
+                    }
                     let normalized = crate::responses::normalize(&request, &result, plan).unwrap();
                     if plan {
                         assert_eq!(normalized, reply)
@@ -282,6 +395,7 @@ impl Host for Mock {
             "im:message",
             "im:message.p2p_msg:get_as_user",
             "im:message.group_msg:get_as_user",
+            "im:message.reactions:read",
         ];
         let data = match arg["name"].as_str().unwrap() {
             "beginLogin" if self.bearer => {
@@ -308,10 +422,7 @@ impl Host for Mock {
                 status
             }
             "userInfo" => json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"}),
-            "listChats" => {
-                json!({"items":[{"chatId":CHAT,"chatType":"p2p","chatMode":"p2p","name":"本地测试",
-                "p2pTargetType":"user","p2pTargetId":"ou_peer"}],"hasMore":false,"nextPageToken":null})
-            }
+            "listChats" => json!({"items":[self.chat],"hasMore":false,"nextPageToken":null}),
             "listMessages" => {
                 json!({"items":self.messages.lock().unwrap().clone(),"hasMore":false,"nextPageToken":null})
             }
@@ -333,9 +444,72 @@ impl Host for Mock {
             }
             "groupMuteStatus" => json!({}),
             "messageReadStatus" => json!({}),
+            "getMessage" if arg["params"]["messageId"] == "om_reaction_target" => {
+                json!({"message":self.messages.lock().unwrap().last().unwrap()})
+            }
+            "addMessageReaction" => {
+                assert_eq!(
+                    arg["params"],
+                    json!({"messageId":"om_reaction_target","emojiType":"OK",
+                    "userOpenId":OWNER,"dryRun":false})
+                );
+                let now = self.now() as u64;
+                assert_eq!(self.reaction_at.swap(now, Ordering::SeqCst), 0);
+                json!({"messageId":"om_reaction_target","emojiType":"OK","actionTimeMs":now})
+            }
+            "messageReactions" => {
+                assert_eq!(arg["params"]["userOpenId"], OWNER);
+                let mut reactions = json!({});
+                let at = self.reaction_at.load(Ordering::SeqCst);
+                for id in arg["params"]["messageIds"].as_array().unwrap() {
+                    reactions[id.as_str().unwrap()] = if id == "om_reaction_answer" {
+                        json!([{"emojiType":"OK","actionTimeMs":self.now()-50}])
+                    } else if id == "om_reaction_target" && at != 0 {
+                        json!([{"emojiType":"OK","actionTimeMs":at}])
+                    } else {
+                        json!([])
+                    };
+                }
+                reactions
+            }
             _ => panic!("unexpected operation {}", arg["name"]),
         };
         Ok(json!({"ok":true,"kind":"success","identity":"user","data":data}))
+    }
+}
+
+impl Mock {
+    fn review_memories(&self, state: Value, request: ModelRequest) -> Value {
+        let worker = &self.worker;
+        assert!(request.is_memory_organization());
+        assert!(request.tools.is_empty() && request.images.is_empty());
+        assert!(state["agent"]["organizationRequest"]["callId"] == request.call_id);
+        assert_eq!(worker.model_purpose(&request), None);
+        let mut altered = request.clone();
+        altered.messages[1].content = Some("另一批正文".to_string());
+        assert!(!worker.claim_model_request(&altered));
+        assert!(worker.claim_model_request(&request));
+        assert!(!worker.claim_model_request(&request));
+        assert!(!worker.model_allowed(&altered));
+        assert!(worker.model_allowed(&request));
+        assert_eq!(
+            worker.model_purpose(&request),
+            Some(crate::protocol::ModelPurpose::Learning)
+        );
+        let generation = worker.model.inference_generation();
+        worker.update_credential_context(&state);
+        assert_eq!(worker.model.inference_generation(), generation);
+        assert!(worker.model_allowed(&request));
+        worker.organization().finish(&request.call_id, true);
+        assert!(!worker.model_allowed(&request));
+        assert!(!worker.claim_model_request(&request));
+        let result = json!({"groups":[{"indices":[0,1],"kind":"duplicate","title":"回复顺序",
+            "suggestedText":"先给出结论，再解释原因。"}]});
+        let response = json!({"callId":request.call_id,"modelFingerprint":request.model_fingerprint,"ok":true,
+            "message":{"role":"assistant","content":result.to_string()},
+            "usage":{"promptTokens":35,"completionTokens":12,"totalTokens":47}});
+        *self.observed.lock().unwrap() = Some((state, request));
+        response
     }
 }
 
@@ -350,6 +524,13 @@ impl Harness {
         Self::with_bearer(false)
     }
     fn with_bearer(bearer: bool) -> Self {
+        Self::with_chat(
+            bearer,
+            json!({"chatId":CHAT,"chatType":"p2p","chatMode":"p2p","name":"本地测试",
+                "p2pTargetType":"user","p2pTargetId":"ou_peer"}),
+        )
+    }
+    fn with_chat(bearer: bool, chat: Value) -> Self {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../.local/native-summary")
             .join(uuid::Uuid::new_v4().to_string());
@@ -392,6 +573,7 @@ impl Harness {
             auth_navigation: Default::default(),
             model_context: Default::default(),
             manual_summary: Default::default(),
+            organization: Default::default(),
             model_metadata: Default::default(),
             model_jobs: 0.into(),
             model,
@@ -400,9 +582,11 @@ impl Harness {
             #[cfg(windows)]
             profile_root: root.0.clone(),
             bearer,
+            chat,
             worker,
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
+            reaction_at: 0.into(),
             messages: Default::default(),
             observed: Default::default(),
         });
@@ -441,6 +625,12 @@ impl Harness {
         self.host.worker.accept_snapshot_or_reply(reply, &|_| {});
         let reply = joining.join().unwrap().unwrap();
         assert_eq!(reply["ok"], true, "{m}: {}", reply["error"]);
+        assert!(reply.pointer("/data/agent/organizationRequest").is_none());
+        assert!(
+            reply
+                .pointer("/data/agent/learning/organizationModel")
+                .is_none()
+        );
         assert!(
             reply
                 .pointer("/data/agent/learning/manualSinceRevision")
@@ -517,6 +707,201 @@ impl Harness {
         params
     }
 }
+#[tokio::test]
+async fn memory_organization_uses_the_learning_route_with_no_agent_or_daily_summary_prerequisite() {
+    use crate::protocol::ModelPurpose;
+
+    for weekly in [false, true] {
+        let mut h = Harness::new();
+        let now = h.host.now.load(Ordering::SeqCst);
+        if weekly {
+            h.host.now.store(now - 8 * 86400000, Ordering::SeqCst);
+        }
+        h.prepare_inbox(weekly);
+        h.send("agent.configure", json!({"enabled":weekly}));
+        let fp = "f".repeat(64);
+        if weekly {
+            h.send(
+                "agent.learning",
+                json!({"enabled":true,"scheduled":false,"weekly":true,
+                "weekDay":0,"hour":22,"weeklyHour":5,"modelFingerprint":fp}),
+            );
+            h.host.now.store(now, Ordering::SeqCst);
+        }
+        for text in ["先说结论。", "把判断放在回复开头。"] {
+            h.send(
+                "memory.save",
+                json!({"chatId":CHAT,"category":"style","text":text,
+                "expiresAtMs":null,"allowedChatIds":[CHAT]}),
+            );
+        }
+        let before = h.core.snapshot().unwrap();
+        assert_eq!(before["agent"]["enabled"], weekly);
+        assert_eq!(before["agent"]["learning"]["enabled"], weekly);
+        if !weekly {
+            let started = h.send(
+                "memory.organize",
+                json!({"modelFingerprint":fp,
+                "memoryVersion":before["data"]["memoryVersion"]}),
+            );
+            assert_eq!(started["memoryOrganization"]["running"], true);
+            assert_eq!(
+                started["agent"]["memoryOrganization"],
+                started["memoryOrganization"]
+            );
+        }
+        for _ in 0..4 {
+            h.core.tick().unwrap();
+            if h.host.calls.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+        }
+        let after = h.core.snapshot().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1, "weekly={weekly}");
+        assert_eq!(
+            before["data"]["memoryVersion"],
+            after["data"]["memoryVersion"]
+        );
+        assert_eq!(before["agent"]["memories"], after["agent"]["memories"]);
+        assert_eq!(
+            after["agent"]["memorySuggestions"][0]["suggestedText"],
+            "先给出结论，再解释原因。"
+        );
+        let (state, request) = h.host.observed.lock().unwrap().take().unwrap();
+        assert_eq!(state["agent"]["organizationRequest"]["manual"], !weekly);
+        let user: Value =
+            serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            user,
+            json!({"memories":[{"index":0,"text":"把判断放在回复开头。"},
+            {"index":1,"text":"先说结论。"}]})
+        );
+        // The saved-model boundary rejects any other purpose even before
+        // checking the (intentionally closed) live authorization callback.
+        for purpose in [
+            ModelPurpose::Default,
+            ModelPurpose::Reply,
+            ModelPurpose::Task,
+            ModelPurpose::Review,
+        ] {
+            let result = h
+                .host
+                .worker
+                .model
+                .infer_for(request.clone(), purpose, || false)
+                .await;
+            assert_eq!(result.unwrap_err().kind, "protocol");
+        }
+    }
+}
+
+#[test]
+fn manual_memory_organization_keeps_one_receipt_across_all_batches() {
+    let mut h = Harness::new();
+    h.prepare_inbox(false);
+    h.send("agent.configure", json!({"enabled":false}));
+    for i in 0..25 {
+        h.send(
+            "memory.save",
+            json!({"chatId":CHAT,"category":"style","text":format!("先说结论 {i}。{}", "具体说明。".repeat(60)),
+            "expiresAtMs":null,"allowedChatIds":[CHAT]}),
+        );
+    }
+    let before = h.core.snapshot().unwrap();
+    let started = h.send(
+        "memory.organize",
+        json!({"modelFingerprint":"f".repeat(64),"memoryVersion":before["data"]["memoryVersion"]}),
+    );
+    let batches = started["memoryOrganization"]["batchCount"]
+        .as_u64()
+        .unwrap();
+    assert!(batches > 1);
+    for i in 0..batches {
+        h.core.tick().unwrap();
+        let (snapshot, request) = h.host.observed.lock().unwrap().take().unwrap();
+        assert_eq!(snapshot["agent"]["organizationRequest"]["batchIndex"], i);
+        assert_eq!(started["memoryOrganization"]["runId"], request.task_id);
+    }
+    let after = h.core.snapshot().unwrap();
+    assert_eq!(after["agent"]["memoryOrganization"]["running"], false);
+    assert!(after["agent"]["memoryOrganization"]["error"].is_null());
+    assert_eq!(before["agent"]["memories"], after["agent"]["memories"]);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst) as u64, batches);
+}
+
+#[test]
+fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
+    let mut h = Harness::with_chat(
+        false,
+        json!({"chatId":CHAT,"chatType":"group","chatMode":"group","name":"合成关注群"}),
+    );
+    let grant = h.prepare_inbox(true);
+    let saved = h.send(
+        "agent.focusSave",
+        json!({"chatId":CHAT,"instruction":"留意延期","role":"","notify":false,
+            "link":false,"until":null,"modelFingerprint":"f".repeat(64)}),
+    );
+    let rule = &saved["agent"]["focus"]["rules"][0];
+    assert_eq!(rule["active"], true);
+    assert!(rule.get("confirm").is_none());
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(
+        json!({"messageId":"om_focus","chatId":CHAT,"msgType":"text","text":"紧急，发布延至明天",
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}),
+    );
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let failed = h.core.snapshot().unwrap();
+    assert_eq!(failed["agent"]["focus"]["rules"][0]["failed"], 1);
+    let failure = &failed["agent"]["focus"]["rules"][0]["failure"];
+    assert!(failure["diagnosticId"].is_string());
+    assert!(failure.get("reference").is_none());
+    assert_eq!(failure["reason"], "模型服务暂时不可用，请稍后重试。");
+    let mut list = h.req("diagnostics.list", json!({}));
+    list.expected_revision = None;
+    let logs = h.send_request(list);
+    let record = vesivo_core::items(&logs["records"])
+        .iter()
+        .find(|r| r["id"] == failure["diagnosticId"])
+        .unwrap();
+    assert_eq!(record["module"], "关注");
+    assert_eq!(record["task"], "关注分析");
+    assert_eq!(record["code"], "model_service");
+    assert!(record["summary"].as_str().unwrap().contains("HTTP 503"));
+    assert!(!record.to_string().contains("om_focus"));
+    assert_eq!(failed["agent"]["approvals"], json!([]));
+    h.host.now.fetch_add(300_000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+
+    h.send("agent.focusManage", json!({"chatId":CHAT,"action":"retry"}));
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+    let done = h.core.snapshot().unwrap();
+    assert_eq!(done["agent"]["focus"]["rules"][0]["failed"], 0);
+    assert!(done["agent"]["focus"]["rules"][0].get("failure").is_none());
+    assert_eq!(done["agent"]["focus"]["rules"][0]["pending"], 0);
+    assert_eq!(done["agent"]["approvals"], json!([]));
+    let page = h.send(
+        "agent.focusList",
+        json!({"chatId":CHAT,"day":"","offset":0}),
+    );
+    let item = &page["items"][0];
+    assert_eq!(item["sources"], json!(["om_focus"]));
+
+    h.send(
+        "agent.focusAction",
+        json!({"itemId":item["itemId"],"version":item["version"],"action":"draft"}),
+    );
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 3);
+    let snapshot = h.core.snapshot().unwrap();
+    let approvals = &snapshot["agent"]["approvals"];
+    assert_eq!(vesivo_core::items(approvals).len(), 1);
+    assert_eq!(approvals[0]["status"], "pending");
+    assert_eq!(approvals[0]["arguments"]["parentMessageId"], "om_focus");
+    assert_eq!(approvals[0]["arguments"]["text"], "我来核对发布时间。");
+}
 #[test]
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {
     check_extraction(Harness::new());
@@ -553,6 +938,79 @@ fn check_extraction(mut h: Harness) {
     assert_eq!(tasks["tasks"][0]["title"], "带上收据");
     assert_eq!(tasks["tasks"][0]["localOnly"], true);
     assert_eq!(tasks["tasks"][0]["instruction"], "好，我给你带过去");
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(json!({
+        "messageId":"om_delivered","chatId":CHAT,"msgType":"text","text":"已经交给你了。",
+        "parentId":"om_ask","rootId":"om_ask","sender":{"type":"user","id":OWNER},
+        "createTimeMs":h.host.now()-100
+    }));
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    h.host.now.fetch_add(6000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+    let snap = h.core.snapshot().unwrap();
+    assert_eq!(snap["agent"]["approvals"], json!([]));
+    assert_eq!(snap["agent"]["workCount"], 1);
+    assert_eq!(snap["agent"]["overview"]["openCount"], 0);
+    assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 114);
+    let done = h.send("tasks.get", json!({"taskId":tasks["tasks"][0]["taskId"]}));
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["instruction"], "好，我给你带过去");
+    assert_eq!(
+        done["result"]["evidence"]["messageIds"],
+        json!(["om_delivered"])
+    );
+    assert_eq!(done["sourceMessages"][2]["text"], "已经交给你了。");
+}
+
+#[test]
+fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
+    for bearer in [false, true] {
+        let mut h = Harness::with_bearer(bearer);
+        let grant = h.prepare_inbox(true);
+        h.host.now.fetch_add(31000, Ordering::SeqCst);
+        *h.host.messages.lock().unwrap() = vec![
+            json!({"messageId":"om_caption","chatId":CHAT,"msgType":"post",
+                "richText":"[图片] 按上次的方案放行吗？","imageKeys":["img_caption_private"],
+                "sender":{"type":"user","id":OWNER},"createTimeMs":h.host.now()-200}),
+            json!({"messageId":"om_reaction_answer","chatId":CHAT,"msgType":"text","text":"可以呀",
+                "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}),
+        ];
+        h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+        h.core.tick().unwrap();
+        let snap = h.core.snapshot().unwrap();
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(snap["agent"]["approvals"], json!([]));
+        assert_eq!(snap["agent"]["tasks"][0]["status"], "cancelled");
+        assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 42);
+        assert!(!snap.to_string().contains("ownerReactions"));
+
+        h.host.now.fetch_add(31_000, Ordering::SeqCst);
+        h.host.messages.lock().unwrap().push(json!({"messageId":"om_reaction_target","chatId":CHAT,
+            "msgType":"text","text":"改好了","sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}));
+        h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+        h.core.tick().unwrap();
+        let snap = h.core.snapshot().unwrap();
+        let a = &snap["agent"]["approvals"][0];
+        assert_eq!(a["toolName"], "messages_react");
+        assert_eq!(a["arguments"]["emojiType"], "OK");
+        assert_eq!(h.host.reaction_at.load(Ordering::SeqCst), 0);
+        h.send(
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"}),
+        );
+        h.core.tick().unwrap();
+        let snap = h.core.snapshot().unwrap();
+        assert_eq!(snap["agent"]["approvals"], json!([]));
+        assert_eq!(
+            snap["agent"]["tasks"][0]["status"], "completed",
+            "{}",
+            snap["agent"]["tasks"][0]
+        );
+        assert_ne!(h.host.reaction_at.load(Ordering::SeqCst), 0);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+    }
 }
 
 #[test]
@@ -930,7 +1388,7 @@ fn scheduled_learning_and_focus_never_inherit_a_manual_exception() {
     s["agent"]["policies"][0]["takenOver"] = json!(false);
     s["chats"][0]["takenOver"] = json!(false);
     s["chats"][0]["chatType"] = json!("group");
-    s["agent"]["focus"]["rules"] = json!([{"chatId":CHAT,"ruleId":"rule-1","confirm":true,"active":true,
+    s["agent"]["focus"]["rules"] = json!([{"chatId":CHAT,"ruleId":"rule-1","active":true,
         "modelFingerprint":r.model_fingerprint,"until":null}]);
     assert!(allowed(&s, &r));
     assert!(!allowed(&s, &write));
@@ -960,8 +1418,13 @@ fn scheduled_learning_and_focus_never_inherit_a_manual_exception() {
     delegated["agent"]["tasks"][i]["review"] = json!({"messageId":"om_example"});
     assert!(allowed(&delegated, &r));
     assert!(!allowed(&delegated, &write));
+    let mut refused = s.clone();
+    refused["agent"]["focus"]["rules"][0]["confirm"] = json!(false);
+    assert!(!allowed(&refused, &r));
     for (pointer, value) in [
-        ("/agent/focus/rules/0/confirm", json!(false)),
+        ("/runtime/paused", json!(true)),
+        ("/agent/policies/0/modelConsent", json!(false)),
+        ("/agent/focus/rules/0/modelFingerprint", json!("other")),
         ("/agent/focus/rules/0/active", json!(false)),
         ("/agent/focus/rules/0/until", json!(1)),
         ("/agent/focus/rules/0/ruleId", json!("other")),

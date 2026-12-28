@@ -16,7 +16,7 @@ const sample = {
     {id:'older',module:'任务',warn:true,summary:'结果未通过校验'},
   ],
 };
-async function fixture(t, target, data = sample) {
+async function fixture(t, target, data = sample, client = {now:Date.now()}) {
   const scope = Vue.effectScope(), calls = [], closed = [];
   let start, stop;
   const port = { reply: async ({requestId}) => ({requestId,ok:true,data}) };
@@ -27,7 +27,7 @@ async function fixture(t, target, data = sample) {
       calls.push(request);
       return port.reply(request);
     } },
-    '../stores/client': {useClientStore:()=>({now:Date.now()})},
+    '../stores/client': {useClientStore:()=>client},
     './Modal.vue':{}, './Toggle.vue':{}, './ChoiceMenu.vue':{}, './Icon.vue':{}, '../assets/connection-plane.svg':{},
   });
   const ui = scope.run(() => component.setup({target}, {expose(){}, emit:event => closed.push(event)}));
@@ -57,6 +57,57 @@ test('a link selects the exact failure, filters never share a hidden row, and a 
   assert.equal(missing.ui.active.value,undefined);
   assert.match(missing.ui.problem.value,/已清理或不可用/);
   assert.equal(missing.calls.length,1);
+});
+
+test('focus links select their exact analysis, and expired links never pick another retry', async t => {
+  const target={id:'failed',module:'关注',task:'关注分析',warn:true,summary:'未完成分析'};
+  const retry={id:'retry',module:'关注',task:'重试关注分析',warn:false,summary:'分析完成'};
+  const data={...sample,records:[retry,...sample.records,target]};
+  let refreshes=0;
+  const client={snapshot:{connection:{},agent:{focus:{rules:[{failure:{diagnosticId:'failed'}}]}}},refresh:()=>refreshes++};
+  const {ui,port}=await fixture(t,'failed',data,client);
+  assert.equal(ui.active.value.id,'failed');
+  assert.ok(ui.moduleOptions.some(o=>o.value==='关注'));
+  ui.filter.value='关注';
+  await Vue.nextTick();
+  assert.deepEqual(ui.history.value.map(r=>r.id),['retry','failed']);
+  ui.errorsOnly.value=true;
+  await Vue.nextTick();
+  assert.deepEqual(ui.history.value.map(r=>r.id),['failed']);
+  assert.equal(refreshes,0);
+  ui.go('config');
+  port.reply=async ({requestId})=>({requestId,ok:true,data:{...sample,settings:{enabled:true,days:1},records:[retry]}});
+  ui.configure({days:1});
+  await setImmediate();
+  ui.go('history');
+  assert.equal(refreshes,1);
+  assert.equal(ui.active.value,undefined);
+  assert.match(ui.problem.value,/已清理或不可用/);
+  ui.resetFilter();
+  await Vue.nextTick();
+  assert.equal(ui.active.value.id,'retry');
+  assert.equal(ui.problem.value,'');
+});
+
+test('missing and cleared focus links refresh the snapshot once, unavailable storage is not treated as deletion', async t => {
+  let refreshes=0;
+  const client={snapshot:{connection:{},agent:{focus:{rules:[{failure:{diagnosticId:'target'}},{failure:{diagnosticId:'older'}}]}}},refresh:()=>refreshes++};
+  const {ui,port,calls}=await fixture(t,undefined,sample,client);
+  assert.equal(refreshes,0);
+  port.reply=async ({requestId})=>({requestId,ok:true,data:{...sample,records:[]}});
+  ui.go('clear');
+  await ui.request('diagnostics.clear',{version:sample.version,confirm:true});
+  assert.equal(refreshes,1);
+  assert.equal(ui.active.value,undefined);
+  assert.equal(ui.problem.value,'');
+  assert.deepEqual(calls.map(c=>c.method),['diagnostics.list','diagnostics.clear']);
+  const unavailable=await fixture(t,'target',{unavailable:true,records:[]},client);
+  assert.equal(refreshes,1);
+  assert.equal(unavailable.ui.active.value,undefined);
+  const expired=await fixture(t,'target',{...sample,records:[sample.records[0]]},client);
+  assert.equal(refreshes,2);
+  assert.equal(expired.ui.active.value,undefined);
+  assert.match(expired.ui.problem.value,/已清理或不可用/);
 });
 
 test('opening and cancelling clear never writes, and a stale change never retries or shows a raw error', async t => {

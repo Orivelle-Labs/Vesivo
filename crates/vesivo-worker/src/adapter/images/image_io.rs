@@ -1,5 +1,6 @@
 //! Decode from memory, orient, scale and encode pixels only. No source URL,
 //! sidecars, EXIF / GPS dictionaries or original thumbnails are copied.
+use super::limits::{self, ImageError, ImageError::Decode};
 use std::{
     ffi::{c_char, c_void},
     ptr::null,
@@ -61,8 +62,8 @@ unsafe extern "C" {
 // ownership. Get results and system constants are only borrowed.
 struct Owned(Ref);
 impl Owned {
-    fn take(v: Ref) -> Option<Self> {
-        (!v.is_null()).then(|| Self(v))
+    fn take(v: Ref) -> Result<Self, ImageError> {
+        (!v.is_null()).then(|| Self(v)).ok_or(Decode)
     }
 }
 impl Drop for Owned {
@@ -70,7 +71,7 @@ impl Drop for Owned {
         unsafe { CFRelease(self.0) }
     }
 }
-unsafe fn options<const N: usize>(keys: [Ref; N], values: [Ref; N]) -> Option<Owned> {
+unsafe fn options<const N: usize>(keys: [Ref; N], values: [Ref; N]) -> Result<Owned, ImageError> {
     Owned::take(unsafe {
         CFDictionaryCreate(
             null(),
@@ -82,7 +83,7 @@ unsafe fn options<const N: usize>(keys: [Ref; N], values: [Ref; N]) -> Option<Ow
         )
     })
 }
-unsafe fn dimension(meta: Ref, key: Ref) -> Option<i64> {
+unsafe fn dimension(meta: Ref, key: Ref) -> Result<i64, ImageError> {
     let mut n = 0;
     unsafe {
         let number = CFDictionaryGetValue(meta, key);
@@ -90,17 +91,17 @@ unsafe fn dimension(meta: Ref, key: Ref) -> Option<i64> {
             || CFGetTypeID(number) != CFNumberGetTypeID()
             || CFNumberGetValue(number, LONG_LONG, &mut n) == 0
         {
-            return None;
+            return Err(Decode);
         }
     }
-    (1..=32768).contains(&n).then_some(n)
+    Ok(n)
 }
 pub(in crate::adapter) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
-    encode(
-        bytes,
-        super::vision::MAX_JPEG,
-        &[(2048, 0.89), (1600, 0.80), (1200, 0.74)],
-    )
+    normalize(bytes, super::vision::MAX_JPEG).ok()
+}
+
+pub(super) fn normalize(bytes: &[u8], limit: usize) -> Result<Vec<u8>, ImageError> {
+    encode(bytes, limit, &[(2048, 0.89), (1600, 0.80), (1200, 0.74)])
 }
 
 pub(super) fn smaller(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -115,45 +116,30 @@ pub(super) fn smaller(bytes: &[u8]) -> Option<Vec<u8>> {
             (640, 0.67),
         ],
     )
+    .ok()
 }
 
-fn encode(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Vec<u8>> {
-    // Do not ask ImageIO to open a document, vector file or arbitrary
-    // container just because it was returned by a resource endpoint.
-    if !(bytes.starts_with(&[255, 216, 255])
-        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
-        || matches!(
-            bytes.get(4..12),
-            Some(b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypavif")
-        )
-        || matches!(bytes.get(0..6), Some(b"GIF87a" | b"GIF89a")))
-    {
-        return None;
-    }
+fn encode(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Result<Vec<u8>, ImageError> {
+    limits::format(bytes)?;
     encode_pixels(bytes, limit, scales)
 }
 
 // Only PDFKit-created pixels may enter here. Network and file bytes still
 // go through the image type allowlist above.
 pub(in crate::adapter) fn pdf_bitmap(bytes: &[u8]) -> Option<Vec<u8>> {
-    encode_pixels(bytes, super::vision::MAX_JPEG, &[(1600, 0.82), (1200, 0.7)])
+    encode_pixels(bytes, super::vision::MAX_JPEG, &[(1600, 0.82), (1200, 0.7)]).ok()
 }
-fn encode_pixels(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Vec<u8>> {
+fn encode_pixels(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Result<Vec<u8>, ImageError> {
     // All Create/Copy returns are checked before use and held through the
     // operation. Source properties are read before any full pixel decode.
     unsafe {
         let input = Owned::take(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize))?;
         let src = Owned::take(CGImageSourceCreateWithData(input.0, null()))?;
-        if CGImageSourceGetCount(src.0) != 1 {
-            return None;
-        }
+        limits::frames(CGImageSourceGetCount(src.0) as u64)?;
         let props = Owned::take(CGImageSourceCopyPropertiesAtIndex(src.0, 0, null()))?;
         let w = dimension(props.0, kCGImagePropertyPixelWidth)?;
         let h = dimension(props.0, kCGImagePropertyPixelHeight)?;
-        if w * h > 64_000_000 {
-            return None;
-        }
+        limits::dimensions(w, h)?;
         let white = Owned::take(CGColorCreateSRGB(1., 1., 1., 1.))?;
         let kind = Owned::take(CFStringCreateWithCString(
             null(),
@@ -173,7 +159,7 @@ fn encode_pixels(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Ve
             )?;
             let image = Owned::take(CGImageSourceCreateThumbnailAtIndex(src.0, 0, read.0))?;
             if CGImageSourceGetStatusAtIndex(src.0, 0) != 0 {
-                return None;
+                return Err(Decode);
             }
             let buffer = Owned::take(CFDataCreateMutable(null(), 0))?;
             let dest = Owned::take(CGImageDestinationCreateWithData(
@@ -193,17 +179,20 @@ fn encode_pixels(bytes: &[u8], limit: usize, scales: &[(i64, f64)]) -> Option<Ve
             )?;
             CGImageDestinationAddImage(dest.0, image.0, write.0);
             if CGImageDestinationFinalize(dest.0) == 0 {
-                return None;
+                return Err(Decode);
             }
-            let size = usize::try_from(CFDataGetLength(buffer.0)).ok()?;
-            if (1..=limit).contains(&size) {
+            let size = usize::try_from(CFDataGetLength(buffer.0)).map_err(|_| Decode)?;
+            if size == 0 {
+                return Err(Decode);
+            }
+            if size <= limit {
                 let ptr = CFDataGetBytePtr(buffer.0);
                 if ptr.is_null() {
-                    return None;
+                    return Err(Decode);
                 }
-                return Some(std::slice::from_raw_parts(ptr, size).to_vec());
+                return Ok(std::slice::from_raw_parts(ptr, size).to_vec());
             }
         }
     }
-    None
+    Err(ImageError::EncodeSize)
 }

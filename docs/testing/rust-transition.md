@@ -1,46 +1,39 @@
-# Vesivo 1.2.0 构建、升级与回退
+# macOS 的 Rust 升级演练
 
-1.2.0 使用 v5 资源清单和 Rust 工作进程。本文说明如何在独立工作树中验证新版本。实测范围见[工程验收](rust-1.2.0.md)。1.1.0 过渡版的两轮验证见[历史记录](rust-acceptance.md)，旧实验可在对应提交复现。
+这里验证旧数据接管、应用交换和恢复。日常升级见[用户指南](../phase4/user/guide.md#应用内更新)，正式签名包见[发布验收](validation.md#正式版的离线升级演练)。历史构建的实测结果见 [1.1.0 与 1.2.0 工程验收](rust-acceptance.md)。
 
-## 产品边界
+## 接管与回退
 
-- [构建工具](../../tools/phase4/rust-worker.mjs)在编译宿主前签署 Rust 工作进程。版本化清单绑定最终工作进程摘要、飞书 CLI 及两份许可。应用包没有 Node、旧 JS 业务代码或启动脚本。Vue 在系统 WebView 中运行。
-- [宿主](../../src-tauri/src/worker/transition.rs)只接受 v5，逐项核对清单、文件字节、可执行权限和工作进程身份。应用内更新只在正式签名流程嵌入公钥后启用。开发工具和[历史回归夹具](../../tools/phase3/test-fixtures.mjs)继续使用 Node，夹具放在打包目录之外。
-- [安装器](../../src-tauri/src/update_install.rs)仍须识别旧应用的 v4 资源及签名，以便核验交换前的版本及回退副本。工程包签名无法通过正式安装检查。
-- [启动检查](../../src-tauri/src/lib.rs)在锁内核对[数据库、WAL 与备份](../../src-tauri/src/takeover.rs)。Rust 工作进程先打开本机数据并返回初始快照。确认应用交换、写入成功登记后才能恢复登录和收信。换号需确认，暂停状态及待核对操作继续保留。
-
-## 升级顺序
-
-| 起点 | 下一步 |
+| 起点 | 验证重点 |
 | --- | --- |
-| 全新安装 | 1.2.0 直接初始化独立数据 |
-| 1.0.0 | 旧入口 `latest.json` 保留 1.1.0 原始字节。先安装并打开 1.1.0，完成数据接管 |
-| 1.1.0 | 核对[正式回执](../../tools/github/transition-receipt.json)，从目标标签的 `release.json` 获取签名更新 |
-| 已完成 1.2.0 接管 | 重启沿用登记。禁止用旧应用直接打开新数据 |
+| 全新安装 | 直接初始化新数据，重启后继续使用同一份登记。 |
+| 1.0.0 | 旧入口 `latest.json` 固定为 [1.1.0 过渡版](../../tools/github/transition-receipt.json)。必须先安装并打开过渡版，完成数据接管。 |
+| 1.1.0 | 从目标标签的 `release.json` 核对 v5 更新。新版[宿主](../../src-tauri/src/worker/transition.rs)使用精简资源，[安装器](../../src-tauri/src/update_install.rs)仍需识别可回退的旧版 v4 资源和签名。 |
+| 已完成 v5 接管 | 检查重复启动和更新后的登记。禁止旧应用直接打开已接管的新数据。 |
 
-手动跳过 1.1.0、接管中断、备份损坏或登记矛盾时停止并保留现场。未确认交换时可按事务回退，确认后只完成清理。出现新写入时不覆盖原库。详见[用户恢复指南](../phase4/user/guide.md#升级失败与恢复)。
+[启动检查](../../src-tauri/src/lib.rs)持锁核对数据库、WAL 与备份。工作进程打开本机数据并返回初始快照，确认应用交换和写入登记后才能恢复登录、收信。核对换号确认、暂停状态和未决操作是否保留。
 
-## 可重复检查
+- [解包](../../src-tauri/src/update_install.rs)先在目标卷检查展开内容所需空间，另留 8 MiB。[接管预检](../../src-tauri/src/takeover/files.rs)按数据库和附属文件体积的四倍另加 8 MiB 计算。已保存的归档和应用也会占用空间。
+- 确认前可按事务回退，确认后只继续登记或清理。遇到跳版、备份损坏、登记矛盾或新增写入时保留现场，按[升级失败与恢复](../phase4/user/guide.md#升级失败与恢复)处理。
 
-在完整历史的干净工作树按[开发环境](../development/build-and-release.md#本地开发)设置项目内缓存、临时目录和隔离数据目录。以下命令无需登录账号。
+## 行为核对
+
+在完整历史的独立工作树中按[本地开发](../development/build-and-release.md#本地开发)准备工具链和隔离目录。用项目指定的 Node 版本校验[业务对应表](rust-baseline.md)和[旧客户端的空库行为](../../tools/transition/oracle.mjs)。两条命令均应无差异。
 
 ```sh
 node tools/transition/inventory.mjs | cmp - docs/testing/rust-baseline.md
 node tools/transition/oracle.mjs | cmp - crates/vesivo-core/src/oracle.json
-npm run assets:prepare
-npm run test:fixtures
-npm run build
-npm run test:all
-cargo test --locked --offline --workspace
-TZ=America/Los_Angeles cargo test --locked --offline -p vesivo-core
-node test/github/browser-updates.mjs
 ```
 
-[行为基线](rust-baseline.md)记录两版旧业务契约。[对照脚本](../../tools/transition/oracle.mjs)对空库逐个调用旧方法，记录准入、错误、修订号和事件。连接、收信、逐条确认与授权规则使用合成回执，原生模型桥接使用模拟服务。
+普通业务回归见[验证指南](validation.md#按改动选择检查)。涉及时区和夏令时，另运行 `TZ=America/Los_Angeles cargo test --locked --offline -p vesivo-core`，复跑结果单列。
 
 ## 本地工程包
 
-在 Apple 芯片 Mac 上将 1.1.0 的四项原始发布文件放到 `.local/previous-release/`，使用已核对的公开更新公钥设置 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`。为旧安装器测试准备项目内已解包的正式 1.0.0。每轮选一个未用过的目录名，保留已有证据。
+这组工具固定使用 1.1.0 正式包（T）和以当前源码构建、版本写作 1.2.0 的工程样包（R）。R 使用临时签名，不能作为正式更新。仅在 Apple 芯片 Mac 上使用未打标签的干净提交，准备好本地依赖、[原生资源与历史夹具](../development/build-and-release.md#本地开发)后再执行。
+
+1. 将 1.1.0 的四项原始发布文件放到 `.local/previous-release/`，设置已核对的更新公钥 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`。该目录在本次演练中专供 1.1.0 使用。
+2. 将解包的 1.0.0 正式应用放到 `.local/original/Vesivo.app`。为 `VESIVO_TEST_PAIR` 选择尚未使用的目录名，保留已有回执。
+3. 在仓库根目录依次执行以下命令。任一步失败时先核对对应回执。
 
 ```sh
 export VESIVO_TEST_ORIGINAL="$PWD/.local/original/Vesivo.app"
@@ -56,11 +49,9 @@ cargo build --offline --locked -p vesivo --example owned_runtime_plan
 node tools/transition/check-restore.mjs "$VESIVO_TEST_PAIR"
 ```
 
-- [候选构建](../../tools/transition/candidate.mjs)核对公开归档签名与四项摘要，原样解包到 T。R 使用同一份已签名飞书 CLI，宿主和工作进程为临时签名。工程包系统版本为 1.2.0，界面按未打标签的源码显示开发版及短提交号。
-- T/published.json 和 R/engineering.json 保存对应清单。R/media/verified.json 记录 DMG 验证、只读回挂与文件比对。工程归档不能用于正式更新。交换测试先核对正式安装器拒绝工程包，再独立驱动真实文件事务和随包进程。
-- [接管测试](../../tools/transition/check-admission.mjs)在私有副本中从固定提交编译 1.1.0 验证逻辑，依次加载开发基线与 [1.0.0 合成数据](../../tools/transition/stable-fixture.mjs)，对两版应用各启动两次。legacy 使用原版验签函数检查正式包与临时签名反例。upgrade 从已发布的 1.1.0 源码编译安装器，验证它能识别 v5 结构并拒绝临时签名。
-- [登录恢复测试](../../tools/transition/check-restore.mjs)在禁网环境对两版原始 worker 使用[限定命令的模拟 CLI](../../tools/transition/fixture-cli.rs)。检查身份、重复启动、缺失 DPoP、换号和访问隔离。测试替身不进入应用。
-
-## 正式验证
-
-正式流程还需验证三条签名升级路径、原版和当前版验包器、真实窗口启动与退出、双清单和发布作业的独立核验，见[验证指南](validation.md#正式版的离线升级演练)。工程包、本地回放和模拟回执均不能放行发布。真实账号、外部服务、系统注销和重启另行验收。
+| 检查 | 应核对的结果 |
+| --- | --- |
+| [构建](../../tools/transition/candidate.mjs)与 [DMG](../../tools/transition/dmg.mjs) | `.local/$VESIVO_TEST_PAIR/` 下的 `T/published.json`、`R/engineering.json` 记录资源与摘要。两包共用已签名的飞书 CLI。`R/media/verified.json` 记录 DMG 只读回挂及逐文件比对。 |
+| [文件交换](../../src-tauri/src/transition_tests.rs) | 正式验包器拒绝工程包。独立事务使用实际归档、目录交换和随包工作进程，验证中断、回退、重试与重启。 |
+| [接管与验包](../../tools/transition/check-admission.mjs) | 开发基线和 [1.0.0 合成数据](../../tools/transition/stable-fixture.mjs)均先交给 T，再交给 R，各启动两次。另用原版验签函数及 1.1.0 安装器验证正式包和临时签名反例。 |
+| [登录恢复](../../tools/transition/check-restore.mjs) | 两个工作进程在禁网环境配合[模拟 CLI](../../tools/transition/fixture-cli.rs)检查同一身份、重启、缺少设备绑定、换号和访问隔离。 |

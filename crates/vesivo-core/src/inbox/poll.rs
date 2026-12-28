@@ -2,6 +2,7 @@ use super::*;
 use std::time::{Duration, Instant};
 mod images;
 mod quotes_read;
+mod reactions;
 
 enum RestoreTarget {
     Details(V),
@@ -55,6 +56,21 @@ impl Window<'_> {
     }
     fn charge(&mut self, service: &mut Service) -> Result<()> {
         self.charge_request(service, "running")
+    }
+    fn reuse_completed(&mut self, service: &Service) -> Result<Option<i64>> {
+        let last = service.db.query_row(
+            "SELECT run_id,requests,status,started_ms FROM runs WHERE grant_id=? AND chat_id=? AND account_key=? ORDER BY started_ms DESC,rowid DESC LIMIT 1",
+            params![self.grant_id(),self.chat,self.account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))
+        ).optional()?;
+        if let Some((id, requests, status, at)) = last
+            && status == "complete"
+            && (0..n(&self.grant["maxRequestsPerWindow"])).contains(&requests)
+        {
+            self.id = id;
+            self.requests = requests;
+            return Ok(Some(at));
+        }
+        Ok(None)
     }
     fn charge_request(&mut self, service: &mut Service, status: &str) -> Result<()> {
         self.allowed(service)?;
@@ -345,6 +361,12 @@ impl Window<'_> {
                     if service.agent_ingest(chat)? && automatic {
                         service.agent_kick();
                     }
+                }
+                // Reactions can change without a new message or a new unread
+                // count. A changed draft is a real revision, even on an idle read.
+                if service.sync_reply_reactions(chat, &self.grant)? {
+                    self.inserted = true;
+                    service.agent_kick();
                 }
                 return Ok(());
             }

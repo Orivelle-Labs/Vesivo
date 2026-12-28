@@ -238,13 +238,19 @@ try {
     await page.goto(host+'/?cloud');
     await page.getByTitle('自主代理设置').click();
     const dialog = page.getByRole('dialog', { name: '自主代理' });
-    const option = dialog.getByRole('checkbox', { name:'自动阅读云文档' });
+    const option = dialog.getByRole('switch', { name:'自动阅读云文档',exact:true });
     const help = dialog.locator('#cloud-help');
-    const text = '开启后，青雀会从符合回复或重点关注规则的新消息中识别飞书云文档链接，按权限读取内容并交给模型分析。';
+    const text = '开启后，青雀会从符合条件的新消息中识别飞书云文档链接，按权限读取内容并进行分析。';
     assert.equal(await option.isChecked(), false);
+    assert.equal(await option.getAttribute('aria-describedby'), 'cloud-help');
     assert.equal(await help.innerText(), text);
-    await option.check();
+    await dialog.getByText('自动阅读云文档',{exact:true}).click();
+    assert.equal(await option.isChecked(), true);
     assert.equal(await help.innerText(), text+'涉及这些文档的回复仍需你确认。');
+    await dialog.getByRole('button',{name:'取消'}).click();
+    await dialog.waitFor({state:'hidden'});
+    await page.getByTitle('自主代理设置').click();
+    assert.equal(await option.isChecked(), false);
     await dialog.getByRole('button',{name:'取消'}).click();
   }
   console.log('Cloud document scope, permissions and reply confirmation passed on both desktop surfaces.');

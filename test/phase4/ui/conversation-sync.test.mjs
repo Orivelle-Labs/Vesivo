@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { createPinia, setActivePinia } from 'pinia';
 import * as Vue from 'vue';
+import { parse } from 'vue/compiler-sfc';
+import { renderToString } from 'vue/server-renderer';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { componentScript } from './component-script-fixture.mjs';
+import * as conversations from '../../../client/conversations.ts';
+import * as messageText from '../../../client/message-text.ts';
+import * as revision from '../../../client/revision.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -243,7 +250,7 @@ function replyFixture(t){
   return {client,initial,chatId,draft};
 }
 
-test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
+function timedReplyFixture(t) {
   const {client,initial,chatId,draft}=replyFixture(t);
   const policy=initial.agent.policies[0];
   policy.takenOver=initial.chats[0].takenOver=false;
@@ -256,6 +263,11 @@ test('the review timer keeps a local edit on this turn only and never approves i
     digest:'d',expiresAtMs,arguments:args};
   initial.agent.approvals=[a];
   client.snapshot=initial;
+  return {client,initial,expiresAtMs,a};
+}
+
+test('the review timer keeps a local edit on this turn only and never approves it',async t=>{
+  const {client,initial,expiresAtMs,a}=timedReplyFixture(t);
   await Vue.nextTick();
   const key=client.queue.replies[0].key;
   const edit={body:'我改过的草稿',learn:false};
@@ -285,6 +297,171 @@ test('the review timer keeps a local edit on this turn only and never approves i
   assert.equal(client.queue.count,1);
   assert.equal(client.queue.all[0].heldDraft,undefined);
   assert.deepEqual(client.replyEdits,{});
+});
+
+function reviewRenderer(client) {
+  const {descriptor}=parse(readFileSync(new URL('../../../client/components/ConversationReview.vue',import.meta.url),'utf8'));
+  const stub={default:()=>null};
+  const component=componentScript(descriptor,{
+    vue:Vue,'../stores/client':{useClientStore:()=>client},'../message-text':messageText,'../revision':revision,
+    '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,
+  });
+  const render=Vue.compile(descriptor.template.content);
+  return item=>{
+    const props={item,recipient:'测试会话',inCard:false};
+    const ui=component.setup(props,{expose(){}});
+    const html=()=>renderToString(Vue.createSSRApp({
+      components:{CloudSources:stub.default,ApprovalCard:stub.default,Icon:stub.default},
+      setup:()=>({...props,...ui}), render,
+    }));
+    return {ui,html};
+  };
+}
+
+test('only a previously bound Feishu account with an interrupted login needs a warning',t=>{
+  const {client,initial}=replyFixture(t);
+  const show=patch=>{
+    client.snapshot={...initial,connection:{...initial.connection,configState:'ready',identityState:'unverified',
+      readReady:false,oauthState:'complete',refresh:{status:'local_metadata'},...patch}};
+    return client.connectionInterrupted;
+  };
+  for (const oauthState of ['complete','partial','network_error','expired','needs_authorization','security_confirmation_required']) {
+    assert.equal(show({oauthState}),true,oauthState);
+    assert.equal(show({oauthState,accountAlias:null}),false,'first login: '+oauthState);
+  }
+  for (const oauthState of ['disconnected','cancelled','declined_by_owner','waiting_browser','polling']) {
+    assert.equal(show({oauthState}),false,oauthState);
+  }
+  for (const patch of [
+    {identityState:'restoring'}, {identityState:'awaiting_confirmation'}, {identityState:'mismatch'},
+    {identityState:'verified',oauthState:'partial'}, {refresh:{status:'reported'}}, {replacingApp:true},
+    {configState:'preparing'}, {independentStorageAccepted:false},
+  ]) assert.equal(show(patch),false,JSON.stringify(patch));
+  assert.equal(show({}),true);
+  assert.equal(client.connectionPrompt.note,'连接飞书后查看会话和任务。');
+  assert.equal(client.connectionLabel,'待重新连接');
+  assert.equal(show({identityState:'verified',readReady:true}),false);
+});
+
+test('a held draft names the actual blocker and keeps its send and review guards', async t => {
+  const {client,initial,expiresAtMs}=timedReplyFixture(t);
+  client.now=expiresAtMs;
+  const render=reviewRenderer(client);
+  async function show({connection,runtime,agent,model=initial.model}={}) {
+    client.snapshot={...initial,connection:{...initial.connection,assetState:'verified',configState:'ready',oauthState:'complete',...connection},
+      runtime:{...initial.runtime,...runtime},agent:{...initial.agent,...agent},model};
+    return render(client.queue.decisions[0]).html();
+  }
+  for (const oauthState of ['complete','partial']) {
+    const html=await show({connection:{identityState:'unverified',readReady:false,oauthState}});
+    assert.equal(client.connectionLabel,'待重新连接');
+    assert.match(html,/飞书账号待核验.*aria-haspopup="dialog".*重新连接飞书/s);
+    assert.match(html,/已保留草稿，发送前请重新核对。/);
+    assert.doesNotMatch(html,/模型|确认发送/);
+    assert.match(html,/<button[^>]*disabled[^>]*>[^<]*<!---->重新起草/);
+    assert.match(html,/<button[^>]*disabled[^>]*>重新核对/);
+  }
+  for (const [patch,reason] of [
+    [{runtime:{paused:true}},'全部活动已暂停'],[{runtime:{sleeping:true}},'设备休眠中'],
+    [{agent:{enabled:false}},'自主代理已暂停'],[{model:null},'请在「设置」中连接模型'],
+    [{connection:{identityState:'restoring',readReady:false}},'正在连接飞书'],
+    [{connection:{identityState:'awaiting_confirmation',readReady:false}},'请确认本人账号'],
+    [{connection:{identityState:'unverified',readReady:false,oauthState:'network_error'}},'网络不可用'],
+    [{connection:{readReady:false,oauthState:'partial'}},'缺少飞书读取权限'],
+  ]) {
+    const html=await show(patch);
+    assert.ok(html.includes(reason),reason);
+    assert.doesNotMatch(html,/请核对模型与授权|重新连接飞书|确认发送/);
+    assert.match(html,/<button[^>]*disabled[^>]*>重新核对/);
+  }
+  const ready=await show({connection:{oauthState:'partial',scopeMissing:['im:message.reactions:read']}});
+  assert.doesNotMatch(ready,/idle-note|确认发送|<button[^>]*disabled[^>]*>重新核对/);
+  assert.match(ready,/>重新核对<\/button>/);
+  assert.equal(client.connectionOpen,false);
+});
+
+function reactionFixture(t,emojiType='OK') {
+  const {client,initial,a,expiresAtMs}=timedReplyFixture(t);
+  const args={chatId:a.chatId,parentMessageId:a.arguments.parentMessageId,emojiType};
+  initial.connection.scopeGranted.push('im:message','im:message.reactions:read');
+  initial.agent.replySettings.delivery='auto';
+  Object.assign(a,{toolName:'messages_react',incoming:'可以呀',arguments:args});
+  Object.assign(initial.agent.tasks[0].pendingCalls[0],{name:a.toolName,arguments:args});
+  client.snapshot=structuredClone(initial);
+  const calls=[],render=reviewRenderer(client);
+  client.call=async(method,params)=>{calls.push([method,params]);return true;};
+  client.refresh=async()=>{};
+  return {client,initial,expiresAtMs,calls,view:()=>render(client.queue.all[0])};
+}
+
+test('each reaction needs a separate deliberate approval, even with automatic delivery',async t=>{
+  const {client,initial,calls,view}=reactionFixture(t);
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/建议表情回应.*title="OK".*👌 OK.*测试会话.*可以呀/s);
+  assert.match(shown,/这次我回复.*无需回复.*改用文字.*确认添加/s);
+  assert.doesNotMatch(shown,/<textarea|checkbox|复盘|确认发送|按要求改写/);
+  for (const event of [{detail:2},{metaKey:true},{ctrlKey:true},{shiftKey:true},{altKey:true}])
+    await ui.confirmReaction(event);
+  assert.deepEqual(calls,[]);
+  await Promise.all([ui.confirmReaction({detail:1}),ui.confirmReaction({detail:1})]);
+  await ui.confirmReaction({detail:1});
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'approval',decision:'approve'}]]);
+  const refreshed=structuredClone(initial);
+  refreshed.agent.approvals[0].approvalId='next';
+  client.snapshot=refreshed;
+  await ui.confirmReaction({detail:1});
+  assert.equal(calls.length,1);
+  await view().ui.confirmReaction({detail:1});
+  assert.deepEqual(calls[1],['approvals.decide',{approvalId:'next',decision:'approve'}]);
+});
+
+test('a timed out reaction can only be rechecked or replaced and never becomes a text edit',async t=>{
+  const {client,initial,expiresAtMs,calls,view}=reactionFixture(t,'Custom_Face-02');
+  const active=view();
+  client.now=expiresAtMs;
+  await active.ui.confirmReaction({detail:1});
+  assert.deepEqual(calls,[]);
+  const held=view();
+  const shown=await held.html();
+  assert.match(shown,/Custom_Face-02.*建议已过期.*重新核对/s);
+  assert.doesNotMatch(shown,/确认添加|确认发送|<textarea/);
+  await held.ui.confirmReaction({detail:1});
+  await held.ui.recheck();
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'approval',decision:'recheck'}]]);
+  const renewed=structuredClone(initial);
+  Object.assign(renewed.agent.approvals[0],{approvalId:'renewed',expiresAtMs:expiresAtMs+600000});
+  client.snapshot=renewed;
+  await held.ui.recheck();
+  assert.equal(calls.length,1);
+  assert.deepEqual(client.replyEdits,{});
+  await view().ui.act('redraft');
+  assert.deepEqual(calls[1],['tasks.inbox',{taskId:'held',version:3,action:'redraft',note:''}]);
+});
+
+test('a disconnected, paused, or insufficiently authorized session cannot confirm a reaction',async t=>{
+  const {client,initial,calls,view}=reactionFixture(t,'THUMBSUP');
+  for (const patch of [
+    {connection:{...initial.connection,readReady:false}},
+    {connection:{...initial.connection,scopeGranted:['im:message']}},
+    {connection:{...initial.connection,scopeGranted:['im:message.reactions:read']}},
+    {runtime:{...initial.runtime,paused:true}},{model:null},
+  ]) {
+    client.snapshot={...initial,...patch};
+    const {ui,html}=view();
+    assert.match(await html(),/👍 点赞.*<button[^>]*primary[^>]*disabled[^>]*>.*确认添加/s);
+    await ui.confirmReaction({detail:1});
+  }
+  assert.deepEqual(calls,[]);
+  client.snapshot={...initial,connection:{...initial.connection,assetState:'verified',configState:'ready',oauthState:'partial',
+    scopeGranted:['im:message'],scopeMissing:['im:message.reactions:read']}};
+  const blocked=view();
+  assert.match(await blocked.html(),/缺少飞书表情回应权限.*aria-haspopup="dialog".*补充授权/s);
+  await blocked.ui.confirmReaction({detail:1});
+  assert.deepEqual(calls,[]);
+  client.snapshot={...initial,connection:{...initial.connection,scopeGranted:['im:message.reactions:read','im:message.reactions:write_only']}};
+  await view().ui.confirmReaction({detail:1});
+  assert.equal(calls.length,1);
 });
 
 test('saved memory changes compare the visible record, login and permissions, even with a newer list',async t=>{
@@ -559,7 +736,7 @@ test('collector refresh cannot block a learning save or silently override a chan
       {kind:'conflict',code:'stale_revision',message:'已更新'};
     return {...answer,ok:false,error};
   });
-  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','unclassified','claimed']){
+  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','weeklyConsent','unclassified','claimed']){
     variant=mode;
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     if(mode==='model')next.model.fingerprint='b'.repeat(64);
@@ -567,6 +744,7 @@ test('collector refresh cannot block a learning save or silently override a chan
     if(mode==='setting')next.agent.learning.generation='another';
     if(mode==='weekly')next.agent.learning.weekly=true;
     if(mode==='weeklyHour')next.agent.learning.weeklyHour=14;
+    if(mode==='weeklyConsent')next.agent.learning.weeklyNeedsConfirmation=true;
     if(mode==='session')next.connection.sessionId='another';
     const loading=client.call('memory.list',{offset:0,limit:25});
     assert.equal(client.busy,false);
@@ -578,6 +756,79 @@ test('collector refresh cannot block a learning save or silently override a chan
       :mode==='claimed'?'这项操作仍在进行，请等待当前结果。'
       :mode==='unclassified'?'请先核对最新结果，避免重复操作。':'学习设置或授权已更新，本次修改未保存。',mode);
   }
+});
+
+function organizationFixture(t){
+  const client=reviewFixture(t);
+  client.snapshot={...client.snapshot,model:{protocol:'openai-responses',fingerprint:'saved',ready:true},
+    runtime:{paused:false,sleeping:false},data:{...client.snapshot.data,memoryVersion:'confirmed'},
+    agent:{...client.snapshot.agent,enabled:false,learning:{enabled:false}}};
+  return client;
+}
+
+test('manual organization refreshes a stale state without retrying or leaking dialog errors',async t=>{
+  const client=organizationFixture(t);
+  const next={...client.snapshot,revision:2};
+  const requests=[],errors=[];
+  mockIPC((_,{request})=>{
+    requests.push(request);
+    const result={requestId:request.requestId,revision:2};
+    if(request.method==='snapshot')return {...result,ok:true,data:next};
+    return {...result,ok:false,error:{kind:'conflict',code:'stale_revision'}};
+  });
+  const params={modelFingerprint:'saved',memoryVersion:'confirmed'};
+  const reply=await client.call('memory.organize',params,{onMemoryError:message=>errors.push(message)});
+  assert.equal(reply,undefined);
+  assert.deepEqual(requests.map(r=>r.method),['memory.organize','snapshot']);
+  assert.equal(requests[0].expectedRevision,1);
+  assert.deepEqual(requests[0].params,params);
+  assert.equal(client.snapshot.revision,2);
+  assert.deepEqual(errors,['本机状态已更新，本次未整理，请重试。']);
+  assert.equal(client.error,null);
+});
+
+test('manual organization requires the exact saved model and confirmed list, and never starts twice',async t=>{
+  const client=organizationFixture(t);
+  const requests=[],errors=[];
+  const params={modelFingerprint:'saved',memoryVersion:'confirmed'};
+  const options={onMemoryError:message=>errors.push(message)};
+  mockIPC((_,{request})=>{
+    requests.push(request);
+    const memoryOrganization={runId:'manual-1',manual:true,running:true,batchCount:2};
+    return {requestId:request.requestId,ok:true,revision:2,data:{...client.snapshot,revision:2,memoryOrganization,
+      agent:{...client.snapshot.agent,memoryOrganization}}};
+  });
+  for(const stale of [{}, {...params,modelFingerprint:'other'}, {...params,memoryVersion:'v1'}]){
+    assert.equal(await client.call('memory.organize',stale,options),undefined);
+  }
+  assert.equal(requests.length,0);
+  const reply=await client.call('memory.organize',params,options);
+  assert.equal(reply.memoryOrganization.runId,'manual-1');
+  assert.equal(client.snapshot.agent.memoryOrganization.running,true);
+  assert.equal(await client.call('memory.organize',params,options),undefined);
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].params,params);
+  assert.deepEqual(errors,['学习模型已变化，请重新核对。','学习模型已变化，请重新核对。','记忆已更新，请重新核对。','正在整理记忆。']);
+  assert.equal(client.error,null);
+});
+
+test('stale organization decisions are never replayed after refreshing the originals',async t=>{
+  const client=reviewFixture(t);
+  const requests=[],errors=[];
+  const params={action:'merge',groupId:'d'.repeat(64),text:'核对过的合并内容'};
+  mockIPC((_,{request})=>{
+    requests.push(request);
+    const result={requestId:request.requestId,revision:2};
+    if(request.method==='snapshot')return {...result,ok:true,data:{...client.snapshot,revision:2}};
+    return {...result,ok:false,error:{kind:'conflict',code:'stale_revision'}};
+  });
+  const reply=await client.call('memory.resolve',params,{onMemoryError:message=>errors.push(message)});
+  assert.equal(reply,undefined);
+  assert.deepEqual(requests.map(r=>r.method),['memory.resolve','snapshot']);
+  assert.deepEqual(requests[0].params,params);
+  assert.equal(client.snapshot.revision,2);
+  assert.deepEqual(errors,['本机状态已更新，请重新核对这组记忆。']);
+  assert.equal(client.error,null);
 });
 
 test('one deletion confirmation survives an unrelated revision only before the worker claims it',async t=>{
@@ -625,7 +876,7 @@ test('one deletion confirmation survives an unrelated revision only before the w
     };
     const errors=[];
     const ok=await client.call('memory.delete',{memoryId:row.memoryId},mode==='unguarded'?{}:{
-      canRetryDelete,onDeleteError:message=>errors.push(message),
+      canRetryDelete,onMemoryError:message=>errors.push(message),
     });
     assert.deepEqual(attempts.map(a=>a.expectedRevision),['read','again'].includes(mode)?[1,2]:[1],mode);
     assert.equal(new Set(attempts.map(a=>a.requestId)).size,attempts.length);

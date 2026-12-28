@@ -1,9 +1,31 @@
 //! Image resources use the remaining request allowance of the most recent
 //! authorized read, or a new, normally metered window. Never advance cursors.
 use super::*;
+use crate::diagnostics::{Code, ImageFailure, Operation, Stage, Trace};
 
 const READ_FAILED: &str = "未能读取这轮消息的图片。请核对原图和飞书读取权限。";
-const NO_CONTENT: &str = "图片已失效、过大或格式不支持。请在飞书查看原图，本轮未生成回复。";
+
+fn rejected(service: &Service, trace: Trace, failure: ImageFailure) -> Error {
+    use ImageFailure::*;
+    let (kind, code) = if failure == Receipt {
+        ("protocol", Code::Protocol)
+    } else {
+        ("unsupported", Code::Unsupported)
+    };
+    service.report_image_failure(trace, failure, code);
+    Error::new(
+        kind,
+        match failure {
+            Key => "消息缺少图片信息，请在飞书查看原图。",
+            Format => "暂不支持这种图片格式，请在飞书查看原图。",
+            Frames => "暂不支持多帧图片，请在飞书查看原图。",
+            Dimensions => "图片尺寸过大，请在飞书查看原图。",
+            EncodeSize => "图片压缩后仍然过大，请在飞书查看原图。",
+            Decode => "未能打开图片，请在飞书查看原图。",
+            Receipt => "未能核对这条消息的图片，请稍后重试。",
+        },
+    )
+}
 
 impl Service {
     // A temporary limit yields a wake time, never a partial model request.
@@ -30,6 +52,7 @@ impl Service {
             .ok_or_else(|| safe_error("permission"))?;
         let start = self.local_read_start_ms(&c, &grant)?;
         let records = self.list_messages(chat, Some(&task["imageSources"]))?;
+        let trace = Trace::new(Operation::MessageImage, Stage::ReadImage, slice_start);
         let mut keys = vec![];
         let mut checked = HashSet::new();
         for mid in sources {
@@ -61,7 +84,7 @@ impl Service {
                 || m["msgType"] == "image" && attached.len() != 1
                 || attached.iter().any(|k| !vision::key(s(k)))
             {
-                return fail("unsupported", NO_CONTENT);
+                return Err(rejected(self, trace, ImageFailure::Key));
             }
             for key in attached {
                 keys.push((mid, key));
@@ -104,18 +127,8 @@ impl Service {
             inserted: false,
         };
         window.allowed(self)?;
-        let last=self.db.query_row(
-            "SELECT run_id,requests,status,started_ms FROM runs WHERE grant_id=? AND chat_id=? AND account_key=? ORDER BY started_ms DESC,rowid DESC LIMIT 1",
-            params![window.grant_id(),chat,window.account],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))
-        ).optional()?;
         let mut started = self.now();
-        let reuse = if let Some((id, requests, status, at)) = last
-            && status == "complete"
-            && requests >= 0
-            && requests < cap
-        {
-            window.id = id;
-            window.requests = requests;
+        let reuse = if let Some(at) = window.reuse_completed(self)? {
             started = at;
             true
         } else {
@@ -164,21 +177,27 @@ impl Service {
                 window.allowed(self)?;
                 if !yes(&r["ok"]) {
                     let kind = s(&r["kind"]);
-                    return fail(
-                        kind,
-                        if kind == "unsupported" {
-                            NO_CONTENT
-                        } else {
-                            READ_FAILED
-                        },
-                    );
+                    if kind == "unsupported" {
+                        let cause = match s(&r["subtype"]) {
+                            "image_dimensions" => ImageFailure::Dimensions,
+                            "image_encode_size" => ImageFailure::EncodeSize,
+                            "image_format" => ImageFailure::Format,
+                            "image_frames" => ImageFailure::Frames,
+                            _ => ImageFailure::Decode,
+                        };
+                        return Err(rejected(self, trace, cause));
+                    }
+                    if kind == "protocol" {
+                        return Err(rejected(self, trace, ImageFailure::Receipt));
+                    }
+                    return fail(kind, READ_FAILED);
                 }
                 if r["identity"] != "user" {
                     return fail("permission", READ_FAILED);
                 }
                 let data = &mut r["data"];
                 if data["messageId"] != *mid || !vision::jpeg(s(&data["jpeg"])) {
-                    return fail("protocol", NO_CONTENT);
+                    return Err(rejected(self, trace, ImageFailure::Receipt));
                 }
                 bytes += vision::part_cost(data);
                 buffer.parts.push(data.take());

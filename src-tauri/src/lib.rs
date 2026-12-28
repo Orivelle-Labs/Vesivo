@@ -914,7 +914,7 @@ mod codex_publication_tests {
     }
     #[test]
     fn file_detection_and_inactive_inspection_do_not_revoke_an_api_model() {
-        let api = json!({"fingerprint":"f".repeat(64),"ready":true,"protocol":"openai-responses","hardOutputTokenLimit":true,"requiresReportedUsage":false});
+        let api = json!({"fingerprint":"f".repeat(64),"ready":true,"protocol":"openai-responses","hardOutputTokenLimit":false,"requiresReportedUsage":false});
         assert!(!model_metadata_changed(&api, &api));
         let mut unavailable = api.clone();
         unavailable["ready"] = json!(false);

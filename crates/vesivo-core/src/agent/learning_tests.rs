@@ -3,6 +3,8 @@
 use super::*;
 #[path = "learning_experience_tests.rs"]
 mod experience_tests;
+#[path = "learning_organization_tests.rs"]
+mod organization_tests;
 
 fn config(enabled: bool, scheduled: bool) -> V {
     json!({"enabled":enabled,"scheduled":scheduled,"hour":22,"weekDay":0,"modelFingerprint":enabled.then(fp)})
@@ -478,6 +480,7 @@ fn note(v: &Service, text: &str, category: &str, ids: &[&str]) -> V {
 #[test]
 fn idle_inbox_progress_does_not_invalidate_pending_owner_actions() {
     for (method, params) in [
+        ("memory.organize", json!({})),
         (
             "preferences.save",
             json!({"appearance":"dark","defaultMarker":true}),
@@ -495,6 +498,11 @@ fn idle_inbox_progress_does_not_invalidate_pending_owner_actions() {
         );
         v.save_proposal(&proposal).unwrap();
         let view = v.snapshot().unwrap();
+        let params = if method == "memory.organize" {
+            organization_params(&v)
+        } else {
+            params
+        };
         let request = json!({"requestId":v.id(),"method":method,"params":params,
             "expectedRevision":view["revision"]});
         let grant = s(&view["readGrants"][0]["grantId"]);
@@ -1568,8 +1576,607 @@ fn daily_learning_and_weekly_organization_have_independent_slots_and_keep_manual
     assert_eq!((h.count(), h.writes()), (2, 0));
 }
 
+fn confirmed_row(v: &Service, id: &str, body: &str) -> V {
+    merged(
+        note(v, body, "style", &[&format!("om_{id}")]),
+        &json!({
+            "memoryId":id, "kind":"owner_preference", "trust":"owner",
+            "pending":false, "scope":"chat", "allowedChatIds":[PERSON],
+            "createdAtMs":NOW-DAY,"updatedAtMs":NOW,"expiresAtMs":null
+        }),
+    )
+}
+fn seed_pair(v: &Service, left: &str, right: &str) {
+    v.save_memory(&confirmed_row(v, "first", left)).unwrap();
+    v.save_memory(&confirmed_row(v, "second", right)).unwrap();
+}
+
+fn organization_params(v: &Service) -> V {
+    json!({"modelFingerprint":fp(),"memoryVersion":*v.memory_version.borrow()})
+}
+
+fn model_pair(kind: &str) -> V {
+    let mut group = json!({"indices":[0,1],"kind":kind,"title":"核对主题"});
+    if kind != "conflict" {
+        group["suggestedText"] = json!("先说明处理结果，再补充依据。");
+    }
+    answer(&json!({"groups":[group]}).to_string())
+}
+
+fn start_scan(v: &mut Service) -> V {
+    let p = organization_params(v);
+    let data = call(v, "memory.organize", p);
+    assert_eq!(
+        data["memoryOrganization"],
+        data["agent"]["memoryOrganization"]
+    );
+    data
+}
+
+fn scan_with(v: &mut Service, h: &Mock, kinds: &[&str]) -> V {
+    let started = start_scan(v);
+    assert_eq!(started["memoryOrganization"]["batchCount"], kinds.len());
+    assert_eq!(started["memoryOrganization"]["running"], !kinds.is_empty());
+    for kind in kinds {
+        h.push(model_pair(kind));
+        v.agent_tick().unwrap();
+    }
+    let result = v.snapshot().unwrap();
+    let status = &result["agent"]["memoryOrganization"];
+    assert_eq!(status["runId"], started["memoryOrganization"]["runId"]);
+    assert_eq!(status["running"], false);
+    assert!(status["error"].is_null(), "{status}");
+    assert_eq!(
+        started["data"]["memoryVersion"],
+        result["data"]["memoryVersion"]
+    );
+    assert_eq!(
+        started["data"]["proposalVersion"],
+        result["data"]["proposalVersion"]
+    );
+    result
+}
+
 #[test]
-fn weekly_cleanup_disables_stale_and_expired_proposals_and_merges_existing_duplicates() {
+fn organization_is_durable_and_one_click_can_only_change_one_confirmed_pair() {
+    let (dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    seed_pair(&v, "先讲结论，然后解释原因。", "先给结论，再说明理由。");
+    for (id, text) in [
+        ("wed", "周三 15:00 开评审会。"),
+        ("thu", "周四 15:00 开评审会。"),
+    ] {
+        let row = merged(
+            confirmed_row(&v, id, text),
+            &json!({"category":"knowledge","kind":"fact"}),
+        );
+        v.save_memory(&row).unwrap();
+    }
+    let pending = merged(
+        note(&v, "先给结论，再说明理由。", "style", &["om_p"]),
+        &json!({"memoryId":"pending","pending":true}),
+    );
+    v.save_proposal(&pending).unwrap();
+    let before = v.memories(&account).unwrap();
+    let scan = scan_with(&mut v, &h, &["conflict", "duplicate"]);
+    assert_eq!(scan["agent"]["memoryOrganization"]["groups"], 2);
+    let pairs = &scan["agent"]["memorySuggestions"];
+    assert_eq!(pairs[0]["kind"], "duplicate");
+    assert_eq!(pairs[1]["kind"], "conflict");
+    assert_eq!(v.memories(&account).unwrap(), before);
+    assert!(
+        !v.aget(&format!("organization:{account}"), V::Null)
+            .unwrap()
+            .to_string()
+            .contains("结论")
+    );
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(v.agent_snapshot().unwrap()["memorySuggestions"], *pairs);
+    let repeated = scan_with(&mut v, &h, &["conflict", "duplicate"]);
+    assert_eq!(repeated["agent"]["memorySuggestions"], *pairs);
+    let merge = json!({"action":"merge","groupId":pairs[0]["groupId"],"text":"  先给出结论，再明确说明原因。  "});
+    let r = json!({"requestId":v.id(),"method":"memory.resolve","params":merge,"expectedRevision":v.revision().unwrap()});
+    let applied = v.handle(&r, false);
+    assert_eq!(applied["ok"], true, "{applied}");
+    assert_eq!(
+        applied["data"]["agent"]["memorySuggestions"],
+        json!([pairs[1]])
+    );
+    assert_eq!(v.handle(&r, false)["duplicate"], true);
+    let saved = v.memories(&account).unwrap();
+    assert_eq!(saved.len(), 3);
+    let merged = saved.iter().find(|m| m["memoryId"] == "second").unwrap();
+    assert_eq!(merged["text"], "先给出结论，再明确说明原因。");
+    assert_eq!(
+        merged["source"]["messageIds"],
+        json!(["om_second", "om_first"])
+    );
+    assert_eq!(merged["source"]["origins"].as_array().unwrap().len(), 2);
+    assert_eq!(merged["source"]["origins"][1]["updatedAtMs"], NOW);
+    assert_eq!(merged["allowedChatIds"], json!([PERSON]));
+    assert_eq!(&saved[..2], &before[..2]);
+    assert_eq!(
+        request(&mut v, "memory.resolve", merge)["error"]["kind"],
+        "conflict"
+    );
+    let undo = json!({"action":"undo","changeId":applied["data"]["memoryResolution"]["changeId"]});
+    let restored = call(&mut v, "memory.resolve", undo.clone());
+    assert_eq!(restored["agent"]["memorySuggestions"], *pairs);
+    assert_eq!(v.memories(&account).unwrap(), before);
+    assert_eq!(request(&mut v, "memory.resolve", undo)["ok"], false);
+    assert_eq!(v.proposals(&account, None).unwrap(), [pending]);
+    assert_eq!((h.count(), h.writes()), (4, 0));
+}
+
+#[test]
+fn organization_uses_the_whole_library_and_preserves_inferred_categories_and_scope() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let mut old = confirmed_row(&v, "old", "先明确问题范围，再制定处理方案。");
+    remove(&mut old, &["category", "scope"]);
+    old["source"]["type"] = json!("reply_review");
+    old["allowedChatIds"] = json!([PERSON, GROUP]);
+    v.save_memory(&old).unwrap();
+    for i in 0..100 {
+        let mut row = confirmed_row(&v, &format!("other-{i}"), "例行说明。");
+        row["allowedChatIds"] = json!([format!("oc_scope_{i}")]);
+        v.save_memory(&row).unwrap();
+    }
+    let mut new = old.clone();
+    new["memoryId"] = json!("new");
+    new["allowedChatIds"] = json!([GROUP, PERSON]);
+    v.save_memory(&new).unwrap();
+    let scan = scan_with(&mut v, &h, &["duplicate"]);
+    assert_eq!(scan["agent"]["memoryOrganization"]["groups"], 1);
+    assert_eq!(items(&scan["agent"]["memories"]).len(), 100);
+    assert!(
+        !items(&scan["agent"]["memories"])
+            .iter()
+            .any(|m| m["memoryId"] == "old")
+    );
+    let group = &scan["agent"]["memorySuggestions"][0];
+    assert_eq!(group["memoryIds"], json!(["new", "old"]));
+    let out = call(
+        &mut v,
+        "memory.resolve",
+        json!({"action":"merge","groupId":group["groupId"],"text":"先了解问题范围，再确定应对方法。"}),
+    );
+    let combined = &out["agent"]["memories"][0];
+    assert_eq!(combined["category"], "experience");
+    assert_eq!(combined["allowedChatIds"], json!([GROUP, PERSON]));
+    assert_eq!(v.memories(&a).unwrap().len(), 101);
+    assert!(
+        !v.learning_propose(&note(&v, s(&old["text"]), "experience", &["om_later"]))
+            .unwrap()
+    );
+    assert!(v.proposals(&a, None).unwrap().is_empty());
+}
+
+#[test]
+fn organization_undo_checks_merged_rows_even_if_the_queue_did_not_change() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    seed_pair(&v, "先给结论。", "先讲结论。");
+    let scan = scan_with(&mut v, &h, &["duplicate"]);
+    let group = &scan["agent"]["memorySuggestions"][0];
+    let out = call(
+        &mut v,
+        "memory.resolve",
+        json!({"groupId":group["groupId"],"action":"merge","text":"回复时，先说明结论。"}),
+    );
+    v.db.execute("UPDATE agent_memories SET memory_json=json_set(memory_json,'$.text','后来的改动') WHERE memory_id='second'",[]).unwrap();
+    let undo = json!({"action":"undo","changeId":out["memoryResolution"]["changeId"]});
+    assert_eq!(
+        request(&mut v, "memory.resolve", undo)["error"]["kind"],
+        "conflict"
+    );
+    let rows = v.memories(&account).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["text"], "后来的改动");
+}
+
+#[test]
+fn organization_conflict_requires_a_member_choice_keep_and_undo_never_rewrite_either() {
+    let (dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    seed_pair(&v, "周三下午开项目例会", "周四下午开项目例会");
+    let before = v.memories(&a).unwrap();
+    let scan = scan_with(&mut v, &h, &["conflict"]);
+    let group = &scan["agent"]["memorySuggestions"][0];
+    assert_eq!(group["kind"], "conflict");
+    let id = &group["groupId"];
+    for p in [
+        json!({"groupId":id,"action":"choose","memoryId":"someone-else"}),
+        json!({"groupId":id,"action":"merge","text":"另选时间"}),
+        json!({"groupId":id,"action":"keep","scope":"global"}),
+        json!({"groupId":id,"action":"choose"}),
+    ] {
+        assert_eq!(request(&mut v, "memory.resolve", p)["ok"], false);
+        assert_eq!(v.memories(&a).unwrap(), before);
+    }
+    let choose = json!({"groupId":id,"action":"choose","memoryId":"first"});
+    let result = call(&mut v, "memory.resolve", choose);
+    assert!(result["agent"]["memorySuggestions"].is_null());
+    let rows = v.memories(&a).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["disabled"], true);
+    assert_eq!(rows[1], before[1]);
+    assert_eq!(
+        crate::learning::applicable(rows, PERSON, NOW),
+        [before[1].clone()]
+    );
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({"action":"undo","changeId":result["memoryResolution"]["changeId"]}),
+    );
+    assert_eq!(v.memories(&a).unwrap(), before);
+    let keep = json!({"groupId":id,"action":"keep"});
+    let kept = call(&mut v, "memory.resolve", keep.clone());
+    assert_eq!(
+        kept["data"]["memoryVersion"],
+        v.snapshot().unwrap()["data"]["memoryVersion"]
+    );
+    assert_eq!(v.memories(&a).unwrap(), before);
+    assert_eq!(
+        scan_with(&mut v, &h, &[])["agent"]["memoryOrganization"]["groups"],
+        0
+    );
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({"action":"undo","changeId":kept["memoryResolution"]["changeId"]}),
+    );
+    assert_eq!(v.agent_snapshot().unwrap()["memorySuggestions"][0], *group);
+    let kept = call(&mut v, "memory.resolve", keep);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(
+        request(
+            &mut v,
+            "memory.resolve",
+            json!({"action":"undo","changeId":kept["memoryResolution"]["changeId"]})
+        )["ok"],
+        false
+    );
+    assert_eq!(
+        scan_with(&mut v, &h, &[])["agent"]["memoryOrganization"]["groups"],
+        0
+    );
+    assert_eq!(v.memories(&a).unwrap(), before);
+    let mut revised = before[0].clone();
+    revised["text"] = json!("周五下午开项目例会");
+    v.save_memory(&revised).unwrap();
+    let new_scan = scan_with(&mut v, &h, &["conflict"]);
+    assert_eq!(new_scan["agent"]["memoryOrganization"]["groups"], 1);
+    assert_ne!(new_scan["agent"]["memorySuggestions"][0]["groupId"], *id);
+}
+
+#[test]
+fn organization_guards_scope_type_expiry_and_the_full_original_including_its_sources() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let first = confirmed_row(&v, "old", "开会前一天，把议题发到群里。");
+    v.save_memory(&first).unwrap();
+    for (i, delta) in [
+        json!({"category":"habit"}),
+        json!({"scope":"global"}),
+        json!({"allowedChatIds":[]}),
+        json!({"allowedChatIds":[GROUP,PERSON]}),
+        json!({"disabled":true}),
+        json!({"expiresAtMs":NOW}),
+        json!({"expiresAtMs":NOW+DAY}),
+        json!({"accountKey":"other"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut m = merged(first.clone(), &delta);
+        m["memoryId"] = json!(format!("other-{i}"));
+        v.save_memory(&m).unwrap();
+    }
+    assert_eq!(
+        scan_with(&mut v, &h, &[])["agent"]["memoryOrganization"]["groups"],
+        0
+    );
+    let second = confirmed_row(&v, "new", "会前在议题里标出需要大家一起决定的事项。");
+    v.save_memory(&second).unwrap();
+    let scan = scan_with(&mut v, &h, &["complement"]);
+    let g = &scan["agent"]["memorySuggestions"][0];
+    assert_eq!(g["kind"], "complement");
+    for bad in [
+        json!({"action":"choose","groupId":g["groupId"],"memoryId":"new"}),
+        json!({"action":"merge","groupId":g["groupId"],"text":" "}),
+        json!({"action":"merge","groupId":g["groupId"],"text":"记".repeat(667)}),
+    ] {
+        assert_eq!(request(&mut v, "memory.resolve", bad)["ok"], false);
+    }
+    let mut changed = first;
+    changed["source"]["messageIds"] = json!(["om_changed"]);
+    v.save_memory(&changed).unwrap();
+    assert!(v.agent_snapshot().unwrap()["memorySuggestions"].is_null());
+    let resolve = json!({"groupId":g["groupId"],"action":"merge","text":"保留两部分内容"});
+    assert_eq!(
+        request(&mut v, "memory.resolve", resolve)["error"]["kind"],
+        "conflict"
+    );
+    let expiring = NOW + 500;
+    for mut m in [second, changed] {
+        m["expiresAtMs"] = json!(expiring);
+        v.save_memory(&m).unwrap();
+    }
+    let scan = scan_with(&mut v, &h, &["complement"]);
+    let group = &scan["agent"]["memorySuggestions"][0];
+    assert_eq!(group["kind"], "complement");
+    let before = v.memories(&a).unwrap();
+    h.advance(500);
+    assert!(v.agent_snapshot().unwrap()["memorySuggestions"].is_null());
+    assert_eq!(
+        request(
+            &mut v,
+            "memory.resolve",
+            json!({"action":"keep","groupId":group["groupId"]})
+        )["error"]["kind"],
+        "conflict"
+    );
+    assert_eq!(v.memories(&a).unwrap(), before);
+}
+
+#[test]
+fn organization_preserves_distinct_citations_and_cannot_restore_an_owner_deletion() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let text = "回复先给结论。";
+    for (id, chat) in [("direct", PERSON), ("group", GROUP)] {
+        let mut m = confirmed_row(&v, id, text);
+        m["scope"] = json!("global");
+        m["allowedChatIds"] = json!([chat]);
+        m["chatId"] = json!(chat);
+        v.save_memory(&m).unwrap();
+    }
+    let scan = scan_with(&mut v, &h, &["duplicate"]);
+    let out = call(
+        &mut v,
+        "memory.resolve",
+        json!({"groupId":scan["agent"]["memorySuggestions"][0]["groupId"],"action":"merge","text":"回复先说结论，再补充说明。"}),
+    );
+    let merged = &out["agent"]["memories"][0];
+    assert!(merged["allowedChatIds"].as_array().unwrap().is_empty());
+    assert_eq!(merged["scope"], "global");
+    assert_eq!(merged["source"]["messageIds"], json!(["om_group"]));
+    assert_eq!(merged["source"]["origins"][1]["chatId"], PERSON);
+    let for_model = crate::learning::applicable(v.memories(&account).unwrap(), PERSON, NOW);
+    assert!(for_model[0]["source"].get("origins").is_none());
+    assert!(for_model[0]["source"].get("contentDigest").is_none());
+    call(&mut v, "memory.delete", json!({"memoryId":"group"}));
+    assert_eq!(
+        request(
+            &mut v,
+            "memory.resolve",
+            json!({"action":"undo","changeId":out["memoryResolution"]["changeId"]})
+        )["ok"],
+        false
+    );
+    assert!(v.memories(&account).unwrap().is_empty());
+    for (chat, msg) in [(PERSON, "om_direct"), (GROUP, "om_group")] {
+        assert!(v.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id=?",params![account,chat,msg]).unwrap());
+    }
+    assert!(!v.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE chat_id=? AND message_id='om_direct'",[GROUP]).unwrap());
+    assert!(
+        !v.learning_propose(&note(&v, text, "style", &["om_fresh"]))
+            .unwrap()
+    );
+}
+
+#[test]
+fn organization_transaction_rolls_back_a_failed_merge_and_body_cleanup_erases_undo() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    seed_pair(&v, "先讲结论", "先说结论");
+    let before = v.memories(&a).unwrap();
+    let scan = scan_with(&mut v, &h, &["duplicate"]);
+    let group = &scan["agent"]["memorySuggestions"][0];
+    let params = json!({"action":"merge","text":"直接说结论","groupId":group["groupId"]});
+    v.db.execute_batch("CREATE TEMP TRIGGER fail_resolution BEFORE UPDATE ON agent_settings WHEN NEW.key LIKE 'organization:%' BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
+    assert_eq!(
+        request(&mut v, "memory.resolve", params.clone())["ok"],
+        false
+    );
+    assert_eq!(v.memories(&a).unwrap(), before);
+    assert_eq!(v.agent_snapshot().unwrap()["memorySuggestions"][0], *group);
+    v.db.execute_batch("DROP TRIGGER fail_resolution").unwrap();
+    let result = call(&mut v, "memory.resolve", params);
+    v.agent_delete_bodies().unwrap();
+    assert!(
+        !v.db
+            .exists(
+                "SELECT 1 FROM agent_settings WHERE key LIKE 'organization:%'",
+                []
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        request(
+            &mut v,
+            "memory.resolve",
+            json!({"action":"undo","changeId":result["memoryResolution"]["changeId"]})
+        )["ok"],
+        false
+    );
+    assert!(v.memories(&a).unwrap().is_empty());
+}
+
+#[test]
+fn manual_organization_no_eligible_pairs_costs_no_call_and_never_rewrites_pending_or_expired_rows()
+{
+    let (_dir, h, mut v) = setup();
+    call(&mut v, "agent.learning", config(false, false));
+    call(&mut v, "agent.configure", json!({"enabled":false}));
+    call(
+        &mut v,
+        "native.modelChanged",
+        json!({"model":{"fingerprint":fp(),"ready":true,"protocol":"openai-responses"}}),
+    );
+    assert!(v.agent.stopped && !v.agent.requested && v.agent.manual_batches.is_empty());
+    let account = v.active_key().unwrap();
+    let settings = v.learning_config(&account).unwrap();
+    let proposal = merged(
+        note(&v, "先核对进度。", "experience", &["om_1"]),
+        &json!({"memoryId":"original","pending":true,"updatedAtMs":NOW}),
+    );
+    v.save_proposal(&proposal).unwrap();
+    for changes in [
+        json!({"memoryId":"dup","text":"先核对 进度","conflict":true,
+            "source":{"type":"scheduled","messageIds":["om_2"],"feedback":{"ref":"om_2","at":NOW}}}),
+        json!({"memoryId":"dup2","source":{"type":"scheduled","messageIds":["om_2","om_3"]}}),
+        json!({"memoryId":"expired","expiresAtMs":NOW}),
+        json!({"memoryId":"old","updatedAtMs":NOW-90*DAY-1}),
+        json!({"memoryId":"off","disabled":true,"expiresAtMs":NOW}),
+        json!({"memoryId":"other-category","category":"knowledge","updatedAtMs":NOW-90*DAY}),
+        json!({"memoryId":"other-chat","chatId":GROUP}),
+        json!({"memoryId":"selected","source":{"type":"conversation_summary","messageIds":["om_a"]}}),
+        json!({"memoryId":"other-selection","source":{"type":"conversation_summary","messageIds":["om_b"]}}),
+        json!({"memoryId":"elsewhere","accountKey":"another-owner","expiresAtMs":NOW}),
+    ] {
+        v.save_proposal(&merged(proposal.clone(), &changes))
+            .unwrap();
+    }
+    let owner = merged(
+        proposal,
+        &json!({"memoryId":"saved","trust":"owner","pending":false,"expiresAtMs":NOW}),
+    );
+    v.save_memory(&owner).unwrap();
+    let proposals = v.proposals(&account, None).unwrap();
+    let before = v.snapshot().unwrap();
+    let r = json!({"requestId":v.id(),"method":"memory.organize","params":organization_params(&v),
+        "expectedRevision":before["revision"]});
+    let reply = v.handle(&r, false);
+    let after = &reply["data"];
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(after["agent"]["memoryOrganization"]["groups"], 0);
+    assert_eq!(after["data"]["proposalCount"], 9);
+    assert_eq!(
+        before["data"]["proposalVersion"],
+        after["data"]["proposalVersion"]
+    );
+    assert_eq!(
+        before["data"]["memoryVersion"],
+        after["data"]["memoryVersion"]
+    );
+    let rows = v.proposals(&account, None).unwrap();
+    assert_eq!(rows, proposals);
+    assert_eq!(rows[1]["source"]["feedback"]["ref"], "om_2");
+    assert_eq!(rows[1]["conflict"], true);
+    assert_eq!(rows.iter().filter(|m| yes(&m["disabled"])).count(), 1);
+    assert_eq!(v.memories(&account).unwrap(), [owner]);
+    assert!(!yes(
+        &v.proposals("another-owner", None).unwrap()[0]["disabled"]
+    ));
+    assert_eq!(v.handle(&r, false)["duplicate"], true);
+    let again = scan_with(&mut v, &h, &[]);
+    assert_eq!(again["agent"]["memoryOrganization"]["groups"], 0);
+    assert_eq!(
+        again["data"]["proposalVersion"],
+        after["data"]["proposalVersion"]
+    );
+    assert_eq!(v.proposals(&account, None).unwrap(), rows);
+    assert_eq!(v.learning_config(&account).unwrap(), settings);
+    assert!(
+        v.aget(&format!("maintenance:{account}"), V::Null)
+            .unwrap()
+            .is_null()
+    );
+    assert!(v.agent.stopped && !v.agent.requested && v.agent.manual_batches.is_empty());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn manual_organization_leaves_the_weekly_slot_and_samples_intact() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.learning",
+        merged(config(true, false), &json!({"weekly":true})),
+    );
+    h.feed(&mut v, mine("om_keep", "我先核对结论"));
+    let account = v.active_key().unwrap();
+    let key = format!("maintenance:{account}");
+    let slot = json!({"weekly":NOW-DAY});
+    v.aset(&key, &slot).unwrap();
+    h.advance(8 * DAY);
+    let before = v.learning_view().unwrap();
+    assert_eq!(before["ready"], 1);
+    let stale = merged(
+        note(&v, "查进度", "experience", &["om_p"]),
+        &json!({"memoryId":"first","pending":true,"updatedAtMs":NOW,"expiresAtMs":NOW}),
+    );
+    v.save_proposal(&stale).unwrap();
+    let out = scan_with(&mut v, &h, &[]);
+    assert_eq!(out["agent"]["memoryOrganization"]["groups"], 0);
+    assert_eq!(v.aget(&key, V::Null).unwrap(), slot);
+    assert_eq!(v.learning_view().unwrap(), before);
+    v.save_proposal(&merged(stale, &json!({"memoryId":"second"})))
+        .unwrap();
+    assert!(v.learning_next(false).unwrap().is_null());
+    let (_, week) = crate::learning::slots(h.now(), 22, 0).unwrap();
+    assert_eq!(v.aget(&key, V::Null).unwrap()["weekly"], week);
+    assert_eq!(v.snapshot().unwrap()["data"]["proposalCount"], 2);
+    assert_eq!(v.learning_view().unwrap()["ready"], 1);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn manual_organization_rejects_stale_clicks_and_rolls_back_failed_scan() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    for id in ["original", "copy"] {
+        let row = merged(
+            note(&v, "先说结论", "style", &[id]),
+            &json!({"memoryId":id,"pending":true,"updatedAtMs":NOW}),
+        );
+        v.save_proposal(&row).unwrap();
+    }
+    let before = v.proposals(&account, None).unwrap();
+    seed_pair(&v, "先说结论", "先讲结论");
+    let saved = v.memories(&account).unwrap();
+    let r = json!({"requestId":v.id(),"method":"memory.organize","params":organization_params(&v),
+        "expectedRevision":v.revision().unwrap()});
+    v.changed().unwrap();
+    assert_eq!(v.handle(&r, false)["error"]["code"], "stale_revision");
+    assert_eq!(v.proposals(&account, None).unwrap(), before);
+    v.db.execute_batch(
+        "CREATE TEMP TRIGGER fail_scan BEFORE INSERT ON agent_settings WHEN NEW.key LIKE 'organization:%'
+         BEGIN SELECT RAISE(ABORT, 'fixture'); END;",
+    )
+    .unwrap();
+    start_scan(&mut v);
+    h.push(model_pair("duplicate"));
+    v.agent_tick().unwrap();
+    assert!(v.agent_snapshot().unwrap()["memoryOrganization"]["error"].is_string());
+    assert_eq!(v.proposals(&account, None).unwrap(), before);
+    assert_eq!(v.memories(&account).unwrap(), saved);
+    assert!(v.snapshot().unwrap()["agent"]["memorySuggestions"].is_null());
+    call(
+        &mut v,
+        "agent.learning",
+        merged(config(true, false), &json!({"weekly":true,"weeklyHour":8})),
+    );
+    h.advance(8 * DAY);
+    v.learning_next(false).unwrap();
+    h.push(model_pair("duplicate"));
+    v.agent_tick().unwrap();
+    assert!(v.agent_snapshot().unwrap()["memoryOrganization"]["error"].is_string());
+    let mark = v.aget(&format!("maintenance:{account}"), V::Null).unwrap();
+    assert!(mark["weekly"].is_null());
+    assert!(mark["weeklyAttempt"].is_number());
+    v.learning_next(false).unwrap();
+    assert!(!v.agent.organization.running());
+    assert_eq!(h.count(), 2);
+}
+
+#[test]
+fn weekly_organization_publishes_only_confirmed_groups_and_leaves_pending_untouched() {
     let (_dir, h, mut v) = setup();
     call(&mut v, "agent.learning", config(true, true));
     let legacy = v.learning_view().unwrap();
@@ -1604,35 +2211,47 @@ fn weekly_cleanup_disables_stale_and_expired_proposals_and_merges_existing_dupli
         )["ok"],
         false
     );
+    seed_pair(&v, "先说结论。", "先讲结论");
+    let confirmed = v.memories(&a).unwrap();
+    let pending = v.proposals(&a, None).unwrap();
     let before = v.snapshot().unwrap();
     assert!(v.learning_next(false).unwrap().is_null());
+    assert_eq!(
+        v.agent_snapshot().unwrap()["memoryOrganization"]["manual"],
+        false
+    );
+    h.push(model_pair("duplicate"));
+    v.agent_tick().unwrap();
     let after = v.snapshot().unwrap();
-    assert_ne!(
+    assert_eq!(
         before["data"]["proposalVersion"],
         after["data"]["proposalVersion"]
     );
+    assert_eq!(
+        before["data"]["memoryVersion"],
+        after["data"]["memoryVersion"]
+    );
+    assert_eq!(after["agent"]["memorySuggestions"][0]["kind"], "duplicate");
+    assert_eq!(v.memories(&a).unwrap(), confirmed);
     assert!(n(&after["revision"]) > n(&before["revision"]));
     let rows = v.proposals(&a, None).unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows, pending);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["memoryId"], prior["memoryId"]);
-    assert_eq!(rows[0]["observations"], 2);
-    assert_eq!(rows[0]["conflict"], true);
-    assert_eq!(rows[0]["source"]["messageIds"], json!(["om_1", "om_2"]));
-    assert!(rows[1..].iter().all(|x| x["disabled"] == true));
+    assert_eq!(rows[0]["observations"], 1);
+    assert_eq!(rows[1]["conflict"], true);
+    assert_eq!(rows[0]["source"]["messageIds"], json!(["om_1"]));
+    assert!(rows.iter().all(|x| !yes(&x["disabled"])));
     assert_eq!(
         call(&mut v, "memory.list", json!({"section":"proposals"}))["total"],
-        1
-    );
-    assert!(
-        !v.learning_propose(&note(&v, "保留原文", "experience", &["om_3"]))
-            .unwrap()
+        4
     );
     let status = v.aget(&format!("maintenance:{a}"), V::Null).unwrap();
     assert!(n(&status["weekly"]) > NOW);
     assert!(v.learning_next(false).unwrap().is_null());
     assert_eq!(v.revision().unwrap(), n(&after["revision"]));
     assert_eq!(rows, v.proposals(&a, None).unwrap());
-    assert_eq!((h.count(), h.writes()), (0, 0));
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 
 #[test]

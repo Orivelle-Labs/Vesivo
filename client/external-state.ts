@@ -16,6 +16,17 @@ export const canListChats = (snapshot: ClientSnapshot | null | undefined) => own
   && snapshot.runtime.sleeping === false;
 export const configuredModelReady = (snapshot: ClientSnapshot | null | undefined) => modelReady(snapshot?.model);
 export const canRunAgent = (snapshot: ClientSnapshot | null | undefined) => feishuReady(snapshot) && configuredModelReady(snapshot);
+// This action sends only confirmed notes. It does not read conversations,
+// require an active agent, or grant consent for future scheduled runs.
+export function memoryOrganizationBlock(snapshot:ClientSnapshot | null | undefined) {
+  if (!snapshot?.connection.accountAlias || snapshot.connection.identityState!=='verified') return '请先核对本人飞书账号。';
+  if (snapshot.runtime.paused || snapshot.runtime.sleeping) return '全部活动已暂停。';
+  if (!configuredModelReady(snapshot) || !snapshot.model?.fingerprint) return '请先配置定期学习模型。';
+  if (!snapshot.data.memoryVersion) return '请刷新后核对已确认的记忆。';
+  if (snapshot.agent.memoryOrganization?.running) return '正在整理记忆。';
+  if (snapshot.agent.learning?.running) return '正在总结，请稍后再整理。';
+  return null;
+}
 export const canResumeTask = (snapshot: ClientSnapshot | null | undefined, taskId: string) => feishuReady(snapshot)
   && (snapshot?.agent.tasks.find(task => task.taskId === taskId)?.status === 'unknown' || configuredModelReady(snapshot));
 
@@ -25,6 +36,13 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const environment = '独立环境未就绪，旧共享连接不会恢复。任务和待核对记录已保留。';
   const connection = '请重新连接本人飞书，旧共享登录和配置不会迁入。';
   if (method === 'model.test' && !configuredModelReady(snapshot)) return '请先保存模型。';
+  if (method === 'memory.organize') {
+    const blocked = memoryOrganizationBlock(snapshot);
+    if (blocked) return blocked;
+    if (p.modelFingerprint!==snapshot?.model?.fingerprint) return '学习模型已变化，请重新核对。';
+    if (p.memoryVersion!==snapshot?.data.memoryVersion) return '记忆已更新，请重新核对。';
+    return null;
+  }
   if (method === 'connection.prepare') return externalProfileReady(snapshot) ? null : environment;
   if (method === 'connection.cancel') return canCancelFeishuConnection(snapshot) ? null : connection;
   if (['connection.start', 'connection.authorizeTools', 'connection.openBrowser', 'connection.complete', 'connection.confirmIdentity'].includes(method)) return ownedFeishuProfile(snapshot) ? null : connection;

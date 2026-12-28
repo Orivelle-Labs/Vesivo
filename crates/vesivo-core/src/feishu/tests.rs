@@ -2,6 +2,7 @@
 use super::*;
 mod preferred;
 mod profile;
+mod reactions;
 mod replacement;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -71,6 +72,7 @@ struct Mock {
     cancel_after: Mutex<String>,
     ops: Mutex<Vec<String>>,
     cli_slots: Mutex<Vec<(String, V)>>,
+    login_scopes: Mutex<Vec<V>>,
     responses: Mutex<HashMap<String, VecDeque<Result<V>>>>,
     secure: Mutex<HashMap<String, String>>,
 }
@@ -186,6 +188,12 @@ impl Host for Mock {
                 .lock()
                 .unwrap()
                 .push((name.to_owned(), p["slot"].clone()));
+            if name == "beginLogin" {
+                self.login_scopes
+                    .lock()
+                    .unwrap()
+                    .push(p["params"]["scopes"].clone());
+            }
         }
         if *self.cancel_after.lock().unwrap() == name {
             self.cancelled.store(true, SeqCst);
@@ -983,6 +991,40 @@ fn dpop_fresh_login_rechecks_only_local_status_once_and_pins_the_returned_identi
         }
     }
 }
+#[test]
+fn background_login_loss_records_the_failing_stage_and_keeps_restore_available() {
+    for (stage, label) in [
+        ("authStatus", "读取本机登录"),
+        ("userInfo", "核对本人身份"),
+        ("refresh", "检查续期结果"),
+    ] {
+        let (_dir, h, mut me) = fixture();
+        login(&mut me);
+        if stage == "refresh" {
+            let mut stale = status();
+            stale["data"]["status"] = json!("needs_refresh");
+            h.respond("authStatus", Ok(stale.clone()));
+            h.respond("authStatus", Ok(stale));
+        } else {
+            h.respond(
+                stage,
+                Ok(json!({"ok":false,"kind":"auth","message":SECRET,"status":SECRET})),
+            );
+        }
+        assert_eq!(me.assert_current_binding().unwrap_err().kind, "auth");
+        assert_eq!(me.connection["identityState"], "unverified");
+        assert_eq!(me.connection["oauthState"], "complete");
+        let history = call(&mut me, "diagnostics.list", json!({}));
+        let entry = &history["records"][0];
+        assert_eq!(entry["code"], "auth");
+        assert!(s(&entry["summary"]).contains(label), "{entry}");
+        assert!(!history.to_string().contains(SECRET));
+        call(&mut me, "connection.start", json!({"mode":"restore"}));
+        assert!(me.verified_connection());
+        assert!(me.connection["reason"].is_null());
+    }
+}
+
 #[test]
 fn dpop_incomplete_local_metadata_never_reaches_user_info_and_recovery_is_explicit() {
     for (field, value, reason, recheck) in [

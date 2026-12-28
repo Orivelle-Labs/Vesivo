@@ -1,5 +1,5 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, ReplySettings, FocusAction, FocusSettings } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, MemoryOrganizationRun, ReplySettings, FocusAction, FocusSettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
@@ -19,7 +19,7 @@ export type IncomingTraffic = {
  days: (TrafficBucket & {start:number})[]; hours: TrafficBucket[];
  activeToday:number; activeWeek:number;
 };
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun}
 export interface MessageContent {msgType:string;text?:string;richText?:string;deleted?:boolean;bodyDeleted?:boolean}
 export type MessageQuote = {unavailable:true;canRestore:boolean} | (MessageContent & {unavailable?:false;source?:string;senderName?:string});
 export interface MessageView extends MessageContent {cloudLinks?:string[];senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;messageId:string;parentId?:string;quote?:MessageQuote;chatId:string;createTimeMs:number;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean}
@@ -42,7 +42,7 @@ export type LocalTaskChange =
   | {action:'undo'; changeId:string};
 export type DiagnosticSettings = { enabled:boolean; days:1|3|7 };
 export type DiagnosticRecord = {
-  id:string; number:string; module:'飞书连接'|'记忆'|'学习'|'任务'; task:string; title:string;
+  id:string; number:string; module:'飞书连接'|'记忆'|'学习'|'任务'|'关注'; task:string; title:string;
   lead:string; text:string; result:string; warn:boolean; temporary?:true;
   code:string; date:string; at:string; zone:string; cost:string;
   fields:[string,string][]; trail:[string,string,string,'ok'|'warn'|'off'][]; summary:string;
@@ -68,7 +68,7 @@ export interface MethodMap {
   'connection.start': {mode:'create'|'restore'|'reauthorize'|'replaceApp';requireDpop?:true};
   /** Local-only retirement of this stopped, incomplete preparation; never starts another attempt. */
   'connection.archivePreparation': {attemptId:string;confirm:true};
-  'connection.authorizeTools': {capabilities:('documents'|'document_media'|'legacy_docs'|'spreadsheets'|'bases'|'cloud_files'|'presentations'|'presentation_images'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
+  'connection.authorizeTools': {capabilities:('reactions'|'documents'|'document_media'|'legacy_docs'|'spreadsheets'|'bases'|'cloud_files'|'presentations'|'presentation_images'|'wiki_nodes'|'reply'|'calendar_read'|'calendar_create'|'calendar_invite')[];confirm:true};
   'connection.openBrowser': Record<string,never>;
   'connection.complete': Record<string,never>;
   'connection.confirmIdentity': Record<string,never>;
@@ -106,6 +106,11 @@ export interface MethodMap {
   'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
+  'memory.organize': {modelFingerprint:string;memoryVersion:string};
+  'memory.resolve': {groupId:string;action:'merge';text:string}
+    | {groupId:string;action:'choose';memoryId:string}
+    | {groupId:string;action:'keep'}
+    | {action:'undo';changeId:string};
   'memory.manage': {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;

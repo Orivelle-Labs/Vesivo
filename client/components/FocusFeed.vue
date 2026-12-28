@@ -21,8 +21,15 @@ function pendingReply(x:FocusItem) {
     && row.task.source.messageIds.includes(target))?.task?.taskId;
 }
 const rule=computed(()=>focus.value?.rules.find(r=>r.chatId===props.chatId));
-const status=computed(()=>!client.snapshot?.agent.enabled || client.snapshot.runtime.paused || client.snapshot.runtime.sleeping
-  ? '代理已暂停，暂不分析新消息。' : client.globalRead?.collectionPaused ? '收信已暂停。' : '');
+const failedGroups=computed(()=>focus.value?.rules.filter(r=>r.failed>0).length);
+const status=computed(()=>{
+  if(!client.snapshot?.agent.enabled || client.snapshot.runtime.paused || client.snapshot.runtime.sleeping)
+    return '代理已暂停，暂不分析新消息。';
+  if(client.globalRead?.collectionPaused)return '收信已暂停。';
+  const r=rule.value;
+  if(r && (!r.active || r.until!=null && r.until<=client.now))return '关注已到期或授权不可用，请核对关注设置。';
+  return r?.failed && !client.canRunAgent ? '请先检查飞书和模型连接。' : '';
+});
 const day=ref(''), days=ref<string[]>([]), items=ref<FocusItem[]>([]), more=ref(false), loading=ref(false);
 const dayOptions=computed(()=>[
   {value:'',label:'动态与每日简报'},
@@ -84,15 +91,30 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
     </header>
     <div class="feed-scroll">
       <p v-if="status" class="idle-note">{{status}}</p>
-      <p v-if="rule && !rule.active" class="idle-note">关注已到期或授权不可用，请核对关注设置。</p>
-      <p v-if="rule?.failed" class="idle-note">有 {{rule.failed}} 条消息未完成分析，未自动重试。
-        <button class="plain" :disabled="!!status||!rule.active||client.busy" @click="client.call('agent.focusManage',{chatId,action:'retry'})">重试分析</button>
-      </p>
+      <div v-if="rule?.failed" class="focus-failure">
+        <div role="status" class="failure-info">
+          <strong><Icon name="warning"/>{{rule.failed}} 条消息未完成分析</strong>
+          <p v-if="rule.failure?.reason"><span v-if="rule.failed>1">最近一次 · </span>{{rule.failure.reason}}</p>
+        </div>
+        <div class="failure-actions">
+          <button class="btn" :disabled="!!status||client.busy" title="重试可能消耗模型额度"
+            @click="client.call('agent.focusManage',{chatId,action:'retry'})">重试分析</button>
+          <button v-if="rule.failure?.diagnosticId" class="plain" aria-haspopup="dialog"
+            @click="client.diagnostics={id:rule.failure.diagnosticId}">查看诊断</button>
+        </div>
+      </div>
       <p v-if="failed" class="idle-note">动态未能加载。<button class="plain" @click="load()">重新加载</button></p>
-      <div v-if="!loading&&!failed&&!items.length" class="empty">
-        <Icon name="messages"/>
-        <strong>{{focus?.rules.length?'暂无关注动态':'还没有关注群聊'}}</strong>
-        <p>{{focus?.rules.length?'有重要进展时会显示在这里。':'从左下角添加关注群，即使没有 @ 你，也能看到重要进展。'}}</p>
+      <div v-if="!loading&&!failed&&!items.length&&!rule?.failed" class="empty">
+        <template v-if="!chatId&&!day&&failedGroups">
+          <Icon name="warning"/>
+          <strong>{{failedGroups}} 个群有消息未完成分析</strong>
+          <p>选择对应的群查看分析状态。</p>
+        </template>
+        <template v-else>
+          <Icon name="messages"/>
+          <strong>{{focus?.rules.length?'暂无关注动态':'还没有关注群聊'}}</strong>
+          <p>{{focus?.rules.length?'有重要进展时会显示在这里。':'从左下角添加关注群，即使没有 @ 你，也能看到重要进展。'}}</p>
+        </template>
       </div>
       <article v-for="x in items" :key="x.itemId" :class="{muted:x.ignored}" class="focus-item">
         <div class="meta">
@@ -147,6 +169,12 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
 .feed-scroll {overflow:auto;padding:0 var(--g) 32px;flex:1;min-height:0;scrollbar-width:thin}
 .feed-scroll:has(.empty) {display:flex;flex-direction:column}
 .feed-scroll .empty {min-height:260px}
+.focus-failure {display:flex;align-items:center;flex-wrap:wrap;gap:9px 16px;margin:14px 0;padding:13px 15px;background:var(--vs-amber-tint);border-radius:10px;font-size:13px}
+.failure-info {flex:1 1 230px;min-width:0;overflow-wrap:anywhere}
+.failure-info strong {display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--focus-warning)}
+#vesivo-ui .failure-info p {margin-top:5px;color:var(--secondary);line-height:1.6}
+.failure-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#vesivo-ui .focus-failure .btn,#vesivo-ui .focus-failure .plain {color:var(--blue);height:32px}
 .focus-item {padding:22px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .focus-item.muted {opacity:.68}
 #vesivo-ui .focus-item h3 {margin:8px 0 5px;font-size:16px;font-weight:600;color:var(--ink)}

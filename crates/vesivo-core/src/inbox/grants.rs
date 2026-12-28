@@ -168,7 +168,7 @@ impl Service {
             return fail("validation", "请核对收信和起草范围。");
         }
         if self.sleeping
-            || feishu::READ_SCOPES
+            || feishu::INBOX_SCOPES
                 .iter()
                 .any(|scope| !self.has_scope(scope))
         {

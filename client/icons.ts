@@ -5,6 +5,9 @@
  */
 export const iconNodes: Record<string, Array<[string, Record<string,string|number>]>> = {
   // Custom paths.
+  merge: [["path",{"d":"M6 20v-4c0-4 6-3 6-9V3m6 17v-4c0-4-6-3-6-9m-4 0 4-4 4 4"}]],
+  undo: [["path",{"d":"M3 9h11a6 6 0 0 1 0 12h-3M8 4 3 9l5 5"}]],
+  warning: [["path",{"d":"M10.4 4a1.85 1.85 0 0 1 3.2 0l8.05 14a1.85 1.85 0 0 1-1.6 2.75H3.95A1.85 1.85 0 0 1 2.35 18ZM12 9v4.6M12 17h.01"}]],
   activity: [["path",{"d":"M2 12h5l3-8 4 16 3-8h5"}]],
   copy: [["rect",{"x":"8","y":"8","width":"13","height":"13","rx":"2"}],["path",{"d":"M15.5 5V4c0-.6-.8-1-1.7-1H5a2 2 0 0 0-2 2v9c0 .8.8 1.5 1.6 1.5H5"}]],
   download: [["path",{"d":"M12 3v12m-4-4 4 4 4-4M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"}]],

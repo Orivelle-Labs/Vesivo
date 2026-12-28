@@ -272,14 +272,14 @@ impl Service {
         )?;
         self.db.execute(
             "DELETE FROM agent_approvals WHERE account_key=? AND task_id IN (SELECT value FROM json_each(?))
-             AND (json_extract(approval_json,'$.toolName')='messages_reply'
+             AND (json_extract(approval_json,'$.toolName') IN ('messages_reply','messages_react')
                   OR NOT EXISTS (SELECT 1 FROM agent_tasks WHERE task_id=agent_approvals.task_id))",
             params![account,ids],
         )?;
         self.db.execute(
-            "UPDATE agent_operations SET arguments_json=json_remove(arguments_json,'$.text')
+            "UPDATE agent_operations SET arguments_json=json_remove(arguments_json,'$.text','$.emojiType')
              WHERE account_key=? AND task_id IN (SELECT value FROM json_each(?))
-             AND tool_name='messages_reply' AND status IN ('verified','rejected')",
+             AND tool_name IN ('messages_reply','messages_react') AND status IN ('verified','rejected')",
             params![account, ids],
         )?;
         Ok(true)

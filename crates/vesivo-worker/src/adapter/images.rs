@@ -13,6 +13,10 @@ use vesivo_core::vision;
 
 #[cfg(target_os = "macos")]
 mod image_io;
+#[cfg(any(windows, target_os = "macos"))]
+mod large_png;
+#[cfg(any(windows, target_os = "macos"))]
+mod limits;
 #[cfg(target_os = "macos")]
 pub(super) use image_io::{jpeg, pdf_bitmap};
 #[cfg(windows)]
@@ -222,15 +226,37 @@ fn downloaded(mut cmd: Command, name: &str, p: &V, plan: Plan, cancelled: &dyn F
         }
         return material.map(ok).unwrap_or_else(|| fail("unsupported"));
     }
-    #[cfg(any(windows, target_os = "macos"))]
-    let image = image_io::jpeg(&data);
     #[cfg(not(any(windows, target_os = "macos")))]
-    let image: Option<Vec<u8>> = {
-        drop(data);
-        None
+    return fail("unsupported");
+    #[cfg(any(windows, target_os = "macos"))]
+    normalized(name, p, &data, cancelled)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn normalized(name: &str, p: &V, data: &[u8], cancelled: &dyn Fn() -> bool) -> V {
+    use limits::ImageError;
+    let image = match image_io::normalize(data, vision::MAX_JPEG) {
+        Err(ImageError::Dimensions)
+            if name == "messageImage"
+                && matches!(limits::format(data), Ok(limits::Format::Png)) =>
+        {
+            large_png::preview(data, cancelled)
+                .and_then(|small| image_io::normalize(&small, vision::MAX_JPEG))
+        }
+        other => other,
     };
-    let Some(bytes) = image else {
-        return fail("unsupported");
+    let bytes = match image {
+        Ok(bytes) => bytes,
+        Err(ImageError::Cancelled) => return fail("process"),
+        Err(reason) => {
+            let mut out = fail("unsupported");
+            if name == "messageImage"
+                && let Some(code) = reason.subtype()
+            {
+                out["subtype"] = json!(code);
+            }
+            return out;
+        }
     };
     if cancelled() {
         return fail("process");

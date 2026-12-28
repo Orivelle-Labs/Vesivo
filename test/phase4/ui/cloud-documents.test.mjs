@@ -13,14 +13,17 @@ function mount(t, name, props = {}, client = {}) {
   const render = Vue.compile(descriptor.template.content);
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) };
   const ChoiceMenu = { setup: () => () => Vue.h('select') };
+  const Toggle = { props: ['modelValue', 'label', 'disabled'], emits: ['update:modelValue'], setup: props => () => Vue.h('button', {
+    role: 'switch', 'aria-label': props.label, 'aria-checked': props.modelValue, disabled: props.disabled,
+  }) };
   const component = componentScript(descriptor, {
-    vue: Vue, './Modal.vue':{default:Modal}, '../components/ChoiceMenu.vue':{default:ChoiceMenu},
+    vue: Vue, './Modal.vue':{default:Modal}, '../components/ChoiceMenu.vue':{default:ChoiceMenu}, './Toggle.vue':{default:Toggle},
     '../stores/client': {useClientStore: () => client}, '../model-state': {savedModelName: () => 'fixture'},
   });
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
   const ui = scope.run(() => component.setup(props, { expose() {} }));
-  return { ui, html: () => renderToString(Vue.createSSRApp({ components: {Modal,ChoiceMenu}, setup: () => ({...ui}), render })) };
+  return { ui, html: () => renderToString(Vue.createSSRApp({ components: {Modal,ChoiceMenu,Toggle}, setup: () => ({...ui}), render })) };
 }
 
 test('agent setting is opt-in and keeps existing scope and delivery, opening permission selection only after save', async t => {
@@ -36,18 +39,55 @@ test('agent setting is opt-in and keeps existing scope and delivery, opening per
     const f=mount(t,'AgentDialog',{},client);
     const html = await f.html();
     assert.match(html,/自动阅读云文档/);
-    assert.match(html,/id="cloud-help"[^>]*>.*开启后.*回复或重点关注规则.*新消息.*飞书云文档链接.*按权限读取.*交给模型分析/s);
-    assert.equal(/type="checkbox"[^>]*checked/.test(html),enabled);
+    assert.match(html,/id="cloud-help"[^>]*>.*开启后，青雀会从符合条件的新消息中识别飞书云文档链接，按权限读取内容并进行分析。/s);
+    assert.match(html, new RegExp('role="switch"[^>]*aria-checked="'+enabled+'"[^>]*aria-describedby="cloud-help"'));
     assert.equal(calls.length,0);
     f.ui.settings.cloudDocuments = !enabled;
     const updated = await f.html();
     if (!enabled) assert.match(updated, /涉及这些文档的回复仍需你确认。.*保存并选择权限/s);
     else assert.doesNotMatch(updated, /涉及这些文档的回复仍需你确认/);
+    assert.equal(calls.length,0);
     await f.ui.save();
     assert.deepEqual(calls[0],['agent.replies',{scope:'both',delivery:'auto',cloudDocuments:!enabled}]);
     assert.equal(calls[1],enabled ? undefined : 'permissions');
     assert.equal(client.conversationPanel,null);
   }
+});
+
+test('automatic delivery explains missing reaction access without making it a setting', async t => {
+  const client=Vue.reactive({
+    replies:{scope:'both',delivery:'auto'}, conversationPanel:{kind:'agent'},
+    missingFeishuPermissions:{reactions:true},
+    snapshot:{model:{fingerprint:'fixture'},connection:{scopeGranted:[]},agent:{replySettings:{}}},
+  });
+  const f=mount(t,'AgentDialog',{},client);
+  assert.match(await f.html(), /补充表情回应权限后，才能自动发送/);
+  assert.match(await f.html(), /表情回应始终等你确认/);
+  assert.doesNotMatch(await f.html(), /aria-label="[^"]*表情回应|im:message/);
+  client.missingFeishuPermissions.reactions=false;
+  assert.doesNotMatch(await f.html(), /补充表情回应权限/);
+  assert.match(await f.html(), /已有草稿和表情回应仍需确认/);
+  client.conversationPanel={kind:'drafts'};
+  const start=mount(t,'AgentDialog',{},client);
+  assert.match(start.ui.description.value, /你的表情回应/);
+  assert.match(start.ui.description.value, /文字回复将按范围自动发送。表情回应始终等你确认/);
+  client.missingFeishuPermissions.reactions=true;
+  assert.match(start.ui.description.value, /补充表情回应权限后，才能自动发送/);
+  assert.doesNotMatch(start.ui.description.value, /文字回复将按范围自动发送/);
+  assert.match(start.ui.description.value, /表情回应始终等你确认/);
+});
+
+test('cloud reading cannot be enabled without a model but can still be turned off unless busy', async t => {
+  const client = Vue.reactive({
+    replies:{scope:'both',delivery:'review'}, conversationPanel:{kind:'agent'}, busy:false,
+    snapshot:{connection:{scopeGranted:[]},agent:{replySettings:{}}},
+  });
+  const f=mount(t,'AgentDialog',{},client);
+  assert.match(await f.html(), /role="switch"[^>]*disabled.*请先连接模型。/s);
+  f.ui.settings.cloudDocuments = true;
+  assert.doesNotMatch(await f.html(), /role="switch"[^>]*disabled/);
+  client.busy = true;
+  assert.match(await f.html(), /role="switch"[^>]*disabled/);
 });
 
 test('source details surface incomplete reads without executing document markup or displaying duplicate sources', async t => {

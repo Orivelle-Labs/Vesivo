@@ -5,7 +5,7 @@ fn has_reply_plan(task: &V) -> bool {
     is_reply_task(task)
         || items(&task["pendingCalls"])
             .iter()
-            .any(|call| call["name"] == "messages_reply")
+            .any(|call| reply_action(s(&call["name"])))
 }
 
 fn reply_time(t: &V) -> i64 {
@@ -418,7 +418,7 @@ impl Service {
                 .collect();
             if !plans.is_empty() || cutoff.is_none() {
                 self.invalidate_matching(account, chat, |a| {
-                    (cutoff.is_none() && a["toolName"] == "messages_reply")
+                    (cutoff.is_none() && reply_action(s(&a["toolName"])))
                         || plans.contains(s(&a["taskId"]))
                 })?;
             }

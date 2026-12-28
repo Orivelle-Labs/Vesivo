@@ -1,5 +1,7 @@
 //! End-to-end inbox, persisted work and model boundary with a scripted provider.
 use super::*;
+#[path = "extraction_tests/resolution.rs"]
+mod resolution;
 
 fn mine(chat: &str, id: &str, body: &str) -> V {
     let mut m = incoming(chat, id, body);
@@ -492,6 +494,24 @@ fn deletion_revocation_pausing_and_new_grants_stop_pending_extraction() {
         assert_eq!(work(&mut v), json!([]), "{case}");
         assert_eq!((h.count(), h.writes()), (0, 0), "{case}");
     }
+}
+
+#[test]
+fn full_length_owner_approved_reply_is_one_complete_extraction_candidate() {
+    let (_dir, h, mut v) = setup();
+    v.preferences["defaultMarker"] = json!(true);
+    let body = format!("{}我明天整理日报", "汉".repeat(3993));
+    h.push(answer(&body));
+    h.feed(&mut v, incoming(PERSON, "om_long", "日报呢？"));
+    let grant = approval(&v);
+    approve(&mut v, &grant["approvalId"]);
+    h.push(daily(1));
+    flush(&mut v, &h);
+    let input = transcript(&h);
+    assert_eq!(items(&input["messages"]).len(), 1);
+    assert_eq!(input["messages"][0]["text"], body);
+    assert_eq!(work(&mut v)[0]["instruction"], body);
+    assert_eq!((h.count(), h.writes()), (2, 1));
 }
 
 #[test]

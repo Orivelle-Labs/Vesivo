@@ -77,7 +77,6 @@ pub struct ModelRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ModelImage>,
     pub tools: Vec<Tool>,
-    pub max_output_tokens: u32,
     pub timeout_ms: u64,
 }
 
@@ -305,8 +304,22 @@ pub(crate) fn id(v: &str) -> bool {
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
 }
-pub(crate) fn object(v: &Value, max: usize) -> bool {
+fn object(v: &Value, max: usize) -> bool {
     v.is_object() && v.to_string().len() <= max
+}
+pub(crate) const TOOL_ARGUMENT_BYTES: usize = 8192;
+// Only the body earns extra space. Other fields and other tools keep the
+// original limit. Core validates the character count before any action.
+pub(crate) fn valid_tool_arguments(name: &str, args: &Value) -> bool {
+    let extra = if name == "messages_reply" {
+        args["text"]
+            .as_str()
+            .map_or(0, str::len)
+            .min(4 * vesivo_core::MAX_REPLY_CHARS)
+    } else {
+        0
+    };
+    object(args, TOOL_ARGUMENT_BYTES + extra)
 }
 impl ModelRequest {
     pub fn validate(&self) -> NativeResult<()> {
@@ -329,10 +342,11 @@ impl ModelRequest {
             // JPEG base64 and validated message IDs need no JSON escaping.
             .map(|i| i.jpeg.len() + i.message_id.len() + r#"{"messageId":"","jpeg":""},"#.len())
             .sum();
+        let organizing = self.is_memory_organization();
         if ![&self.call_id, &self.task_id, &self.policy_id]
             .iter()
             .all(|v| id(v))
-            || !self.chat_id.starts_with("oc_")
+            || !organizing && (!self.chat_id.starts_with("oc_") || self.is_organization_route())
             || !id(&self.chat_id)
             || self.account_key.len() != 64
             || !self.account_key.bytes().all(|b| b.is_ascii_hexdigit())
@@ -342,11 +356,11 @@ impl ModelRequest {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
             || self.policy_version == 0
-            || !(1..=2048).contains(&self.max_output_tokens)
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
             || self.tools.is_empty()
+                && !organizing
                 && !self.is_image_observation()
                 && !self.is_cloud_observation()
                 && !self.is_task_extraction()
@@ -365,14 +379,22 @@ impl ModelRequest {
                 return Err(invalid());
             }
         }
-        let mut chars = 0;
+        let input_limit = if self.images.is_empty()
+            && matches!(self.tools.as_slice(), [tool] if tool.name == "memory_search")
+            && self.has_analysis_messages(vesivo_core::REPLY_REVIEW_PROMPT)
+        {
+            vesivo_core::REPLY_REVIEW_BYTES
+        } else {
+            24_000
+        };
+        let mut bytes = 0;
         let mut pending = HashSet::new();
         let mut call_ids = HashSet::new();
         for m in &self.messages {
-            chars += m.content.as_ref().map_or(0, String::len);
+            bytes += m.content.as_ref().map_or(0, String::len);
             if !["system", "user", "assistant", "tool"].contains(&m.role.as_str())
                 || m.tool_calls.len() > 8
-                || m.content.as_ref().is_some_and(|s| s.len() > 24000)
+                || m.content.as_ref().is_some_and(|s| s.len() > input_limit)
                 || (m.role != "assistant" && !m.tool_calls.is_empty())
                 || (m.role != "tool" && m.tool_call_id.is_some())
                 || (m.role != "assistant" && m.content.is_none())
@@ -391,17 +413,17 @@ impl ModelRequest {
                     if !id(&c.id)
                         || !call_ids.insert(c.id.clone())
                         || !tools.contains(&c.name)
-                        || !object(&c.arguments, 8192)
+                        || !valid_tool_arguments(&c.name, &c.arguments)
                     {
                         return Err(invalid());
                     }
-                    chars += c.arguments.to_string().len();
+                    bytes += c.arguments.to_string().len();
                     pending.insert(c.id.clone());
                 }
             }
         }
         if !pending.is_empty()
-            || chars > 24000
+            || bytes > input_limit
             || serde_json::to_vec(self).map_err(|_| invalid())?.len()
                 > (131072 + image_bytes).min(vision::FRAME_BYTES)
         {
@@ -409,12 +431,29 @@ impl ModelRequest {
         }
         Ok(())
     }
-    pub(crate) fn is_task_extraction(&self) -> bool {
-        self.tools.is_empty()
+    // Memory review has no chat policy or tool capabilities. Reserve all
+    // three markers so malformed frames cannot take an ordinary task route.
+    pub(crate) fn is_organization_route(&self) -> bool {
+        self.chat_id == "memory"
+            || self.policy_id == "memory.organize"
+            || self.messages.first().and_then(|m| m.content.as_deref())
+                == Some(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
+    }
+    pub(crate) fn is_memory_organization(&self) -> bool {
+        self.chat_id == "memory"
+            && self.policy_id == "memory.organize"
+            && self.policy_version == 1
+            && self.timeout_ms == 60000
             && self.images.is_empty()
-            && self.messages.len() == 2
+            && self.is_analysis(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
+    }
+    fn is_analysis(&self, prompt: &str) -> bool {
+        self.tools.is_empty() && self.has_analysis_messages(prompt)
+    }
+    fn has_analysis_messages(&self, prompt: &str) -> bool {
+        self.messages.len() == 2
             && self.messages[0].role == "system"
-            && self.messages[0].content.as_deref() == Some(vesivo_core::TASK_EXTRACTION_PROMPT)
+            && self.messages[0].content.as_deref() == Some(prompt)
             && self.messages[1].role == "user"
             && self.messages[1]
                 .content
@@ -425,21 +464,11 @@ impl ModelRequest {
                 .iter()
                 .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
     }
+    pub(crate) fn is_task_extraction(&self) -> bool {
+        self.images.is_empty() && self.is_analysis(vesivo_core::TASK_EXTRACTION_PROMPT)
+    }
     pub(crate) fn is_cloud_observation(&self) -> bool {
-        self.tools.is_empty()
-            && self.images.len() <= 1
-            && self.messages.len() == 2
-            && self.messages[0].role == "system"
-            && self.messages[0].content.as_deref() == Some(vesivo_core::cloud::OBSERVE)
-            && self.messages[1].role == "user"
-            && self.messages[1]
-                .content
-                .as_deref()
-                .is_some_and(|s| !s.is_empty())
-            && self
-                .messages
-                .iter()
-                .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
+        self.images.len() <= 1 && self.is_analysis(vesivo_core::cloud::OBSERVE)
     }
     pub(crate) fn is_image_observation(&self) -> bool {
         !self.images.is_empty()
@@ -657,6 +686,9 @@ impl ModelStore {
         current: impl Fn() -> bool,
     ) -> NativeResult<Value> {
         r.validate()?;
+        if r.is_memory_organization() && purpose != ModelPurpose::Learning {
+            return Err(invalid());
+        }
         if !r.images.is_empty()
             && !matches!(
                 self.active_protocol()?.as_str(),
@@ -1186,7 +1218,6 @@ mod tests {
                 description: "Search selected documents".into(),
                 parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}),
             }],
-            max_output_tokens: 128,
             timeout_ms: 5000,
         }
     }
@@ -2345,6 +2376,63 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[tokio::test]
+    async fn memory_organization_posts_to_the_saved_learning_model_or_default_without_tools() {
+        let reply = TEXT.replace("The selected document was found.", r#"{\"groups\":[]}"#);
+        let (endpoint, rx, thread) = server(vec![("200 OK".into(), reply); 2], Duration::ZERO);
+        let (dir, s) = store(&endpoint);
+        let notes =
+            json!({"memories":[{"index":0,"text":"先说结论。"},{"index":1,"text":"开门见山。"}]})
+                .to_string();
+        for learning in [None, Some("fixture-learning")] {
+            s.save(ModelSave {
+                models: crate::protocol::ModelRoutes {
+                    learning: learning.map(String::from),
+                    reply: Some("fixture-reply".into()),
+                    ..Default::default()
+                },
+                protocol: "openai-responses".into(),
+                model: "fixture-model".into(),
+                endpoint: endpoint.clone(),
+                api_key: None,
+            })
+            .unwrap();
+            let mut r = request(&s);
+            r.task_id = uuid::Uuid::new_v4().to_string();
+            r.chat_id = "memory".into();
+            r.policy_id = "memory.organize".into();
+            r.timeout_ms = 60000;
+            r.tools.clear();
+            r.messages = [
+                ("system", vesivo_core::MEMORY_ORGANIZATION_PROMPT),
+                ("user", notes.as_str()),
+            ]
+            .map(|(role, content)| Message {
+                role: role.into(),
+                content: Some(content.into()),
+                tool_calls: vec![],
+                tool_call_id: None,
+            })
+            .into();
+            let result = s
+                .infer_for(r, ModelPurpose::Learning, || true)
+                .await
+                .unwrap();
+            assert_eq!(result["message"]["content"], r#"{"groups":[]}"#);
+            let raw = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(raw.starts_with("POST /v1/responses "));
+            let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(
+                body,
+                json!({"model":learning.unwrap_or("fixture-model"),"stream":true,"store":false,
+                "input":[{"role":"system","content":vesivo_core::MEMORY_ORGANIZATION_PROMPT},{"role":"user","content":notes}]})
+            );
+        }
+        thread.join().unwrap();
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn vision_loopback_receives_large_inline_parts_once_without_echoing_them() {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let (endpoint, rx, thread) = server(vec![("200 OK".into(), TEXT.into())], Duration::ZERO);
@@ -2371,6 +2459,7 @@ mod tests {
         assert!(raw.starts_with("POST /v1/responses "));
         let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(body["store"], false);
+        assert!(body.get("max_output_tokens").is_none());
         let parts = &body["input"][0]["content"];
         assert_eq!(parts[0]["text"], text);
         assert_eq!(parts[1]["text"], "图片 1 · 消息 om_photo");
@@ -2410,6 +2499,12 @@ mod tests {
         let second = s.infer(r, || true).await.unwrap();
         let a = rx.recv().unwrap();
         let b = rx.recv().unwrap();
+        for request in [&a, &b] {
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert!(body.get("max_output_tokens").is_none());
+            assert!(body.get("max_tokens").is_none());
+        }
         assert!(a.starts_with("POST /v1/responses "));
         assert!(a.contains("Bearer fixture-private-key"));
         assert!(a.contains("\"model\":\"fixture-model\""));

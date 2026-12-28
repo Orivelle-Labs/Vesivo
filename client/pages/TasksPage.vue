@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { AgentTask } from '../../shared/agent';
 import type { LocalTaskChange, PersonalTaskFields, ReviewDecision } from '../../shared/ipc';
@@ -11,7 +11,6 @@ import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import TaskDetails from '../components/TaskDetails.vue';
 import TaskComposer from '../components/TaskComposer.vue';
-import TaskReview from '../components/TaskReview.vue';
 
 const client = useClientStore(), route = useRoute();
 const {items:tasks,loaded,loading,load,latestItems} = useLocalPage<AgentTask>('tasks.work','tasks','workCount',100);
@@ -35,6 +34,16 @@ const empty = computed(()=>{
   return {todo:'待办都处理完了',confirm:'暂时没有需要确认的事',done:'还没有已完成的任务'}[tab.value];
 });
 const reviewOpen = ref(false);
+const TaskReview = defineAsyncComponent({
+  loader: () => import('../components/TaskReview.vue'),
+  onError(_error, _retry, fail) {
+    if (reviewOpen.value) {
+      reviewOpen.value = false;
+      client.notify('无法加载旧任务，请重新打开任务页。');
+    }
+    fail();
+  },
+});
 const form = shallowRef<{task?:AgentTask}>();
 const confirm = shallowRef<{task:AgentTask; action:'remove'|'complete'}>();
 function changed(task?:AgentTask) {

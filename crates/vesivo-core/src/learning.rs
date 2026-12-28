@@ -32,6 +32,13 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
             && (items(&m["allowedChatIds"]).iter().any(|v| v == chat)
                 || m["scope"] == "global" && m["kind"] == "owner_preference")
     });
+    // Merged provenance may refer to other source chats. It is for the
+    // owner's local review and deletion only, never model or tool context.
+    for m in &mut memories {
+        if let Some(source) = m["source"].as_object_mut() {
+            source.remove("origins");
+        }
+    }
     memories.sort_by_key(|m| {
         (
             if m["scope"] == "global" {
@@ -43,9 +50,6 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
         )
     });
     memories
-}
-fn terse(v: &V) -> String {
-    dedup::normalize(s(v))
 }
 fn body(v: &V) -> &str {
     let t = s(v).trim();
@@ -193,6 +197,15 @@ impl Service {
         if cfg.get("weeklyHour").is_none() {
             cfg["weeklyHour"] = cfg["hour"].clone();
         }
+        // An existing local-only weekly schedule never implied permission
+        // to submit the library to a provider after a software update.
+        if yes(&cfg["enabled"])
+            && yes(&cfg["weekly"])
+            && (!cfg["organizationModel"].is_string()
+                || cfg["organizationModel"] != cfg["modelFingerprint"])
+        {
+            cfg["weeklyNeedsConfirmation"] = json!(true);
+        }
         Ok(cfg)
     }
     pub(crate) fn learning_configure(&self, p: &V) -> Result<()> {
@@ -239,7 +252,8 @@ impl Service {
                 &format!("learning:{a}"),
                 &merged(
                     p.clone(),
-                    &json!({"since":if same{n(&prev["since"])}else{self.now()},"generation":self.id()}),
+                    &json!({"since":if same{n(&prev["since"])}else{self.now()},"generation":self.id(),
+                        "organizationModel":(yes(&p["enabled"]) && yes(&p["weekly"])).then_some(&p["modelFingerprint"])}),
                 ),
             )
         })
@@ -399,9 +413,20 @@ impl Service {
         if value.is_empty() || !valid_category(category) || !refs.is_array() {
             return Ok(None);
         }
-        if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,digest(&json!({"chatId":c,"text":value}))])?||
+        let content = digest(&json!({"chatId":c,"text":value}));
+        if self.db.exists("SELECT 1 FROM agent_memory_tombstones WHERE account_key=? AND content_digest=?",params![a,content])?||
            self.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE account_key=? AND chat_id=? AND message_id IN (SELECT value FROM json_each(?))",params![a,c,refs.to_string()])?{return Ok(None)}
-        if dedup::saved_duplicate(self.memories(a)?, arg, self.now()) {
+        // The owner may have rewritten both inputs when merging. A later
+        // learning run must not re-propose either verbatim original. Existing
+        // pending proposals still use their usual confirmation path.
+        let saved = self.memories(a)?;
+        if saved.iter().any(|m| {
+            m["source"]["type"] == "merged"
+                && items(&m["source"]["origins"])
+                    .iter()
+                    .any(|o| o["contentDigest"] == content)
+        }) || dedup::saved_duplicate(saved, arg, self.now())
+        {
             return Ok(None);
         }
         let mut note = self.proposals(a,Some(c))?.into_iter()
@@ -517,49 +542,6 @@ impl Service {
         }
         m["updatedAtMs"] = json!(self.now());
         self.save_memory(&m)
-    }
-    fn weekly_maintenance(&self, a: &str, cfg: &V, week: i64) -> Result<()> {
-        let key = format!("maintenance:{a}");
-        if week < n(&cfg["since"]) || week <= n(&self.aget(&key, V::Null)?["weekly"]) {
-            return Ok(());
-        }
-        let before = self.proposal_version.borrow().clone();
-        self.atomic(|| {
-            let mut seen = HashMap::<String, V>::new();
-            for mut m in self.proposals(a, None)? {
-                if yes(&m["disabled"]) {
-                    continue;
-                }
-                if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= self.now()
-                    || self.now() - n(&m["updatedAtMs"]) > 90 * 86_400_000
-                {
-                    m["disabled"] = json!(true);
-                    self.save_proposal(&m)?;
-                    continue;
-                }
-                let index = json!([m["chatId"], m["category"], terse(&m["text"])]).to_string();
-                if let Some(prev) = seen.get_mut(&index) {
-                    let ids = distinct(&prev["source"]["messageIds"], &m["source"]["messageIds"]);
-                    prev["observations"] =
-                        json!(n(&prev["observations"]).max(1).max(ids.len() as i64));
-                    prev["source"]["messageIds"] = json!(ids);
-                    experience::merge_feedback(&mut prev["source"], &m["source"]);
-                    prev["conflict"] = json!(yes(&prev["conflict"]) || yes(&m["conflict"]));
-                    prev["updatedAtMs"] = json!(n(&prev["updatedAtMs"]).max(n(&m["updatedAtMs"])));
-                    self.save_proposal(prev)?;
-                    self.remove_proposal(a, s(&m["memoryId"]))?;
-                } else {
-                    seen.insert(index, m);
-                }
-            }
-            self.aset(&key, &json!({"weekly":week}))
-        })?;
-        // Cleanup may be the only work this week. Invalidate an open review
-        // even when there is no subsequent learning job to publish a state.
-        if *self.proposal_version.borrow() != before {
-            self.changed()?;
-        }
-        Ok(())
     }
     fn learning_grant(&self, g: &V, c: &str) -> bool {
         g["decision"] == "allowed"
@@ -712,14 +694,14 @@ impl Service {
         }
         Ok(plan)
     }
-    pub(crate) fn learning_next(&self, manual: bool) -> Result<V> {
+    pub(crate) fn learning_next(&mut self, manual: bool) -> Result<V> {
         Ok(self
             .learning_plan(manual)?
             .into_iter()
             .next()
             .unwrap_or_default())
     }
-    pub(crate) fn learning_plan(&self, manual: bool) -> Result<Vec<V>> {
+    pub(crate) fn learning_plan(&mut self, manual: bool) -> Result<Vec<V>> {
         let a = self.active_key()?;
         let cfg = self.learning_config(&a)?;
         if !yes(&cfg["enabled"]) || cfg["modelFingerprint"] != self.model["fingerprint"] {
@@ -727,9 +709,9 @@ impl Service {
         }
         let now = self.now();
         let weekday = n(&cfg["weekDay"]) as u32;
-        if !manual && yes(&cfg["weekly"]) {
+        if !manual && yes(&cfg["weekly"]) && !yes(&cfg["weeklyNeedsConfirmation"]) {
             let (_, week) = slots(now, n(&cfg["weeklyHour"]) as u32, weekday)?;
-            self.weekly_maintenance(&a, &cfg, week)?;
+            self.start_weekly_organization(&a, &cfg, week)?;
         }
         let slot = if manual {
             now

@@ -45,6 +45,7 @@ impl Service {
     pub(crate) fn external_tool(&mut self, name: &str, args: &V, ctx: &V) -> Result<V> {
         match name {
             "messages_reply" | "messages_reconcile" => self.message_tool(name, args, ctx),
+            "messages_react" | "messages_react_reconcile" => self.reaction_tool(name, args, ctx),
             "documents_search" => self.search_documents(args, ctx),
             "documents_read" => self.read_document(s(&args["documentId"]), ctx),
             "calendar_free_busy" => self.calendar_free_busy(args, ctx),
@@ -55,6 +56,11 @@ impl Service {
     }
     pub(crate) fn check_tool(&self, ctx: &V, action: Option<&str>, scopes: &[&str]) -> Result<()> {
         let verified = self.agent_recheck(ctx)?;
+        if ctx["toolName"] == "messages_react"
+            && (verified["approval"] != ctx["approval"] || !verified["automatic"].is_null())
+        {
+            return Err(safe_error("permission"));
+        }
         let policy = &ctx["policy"];
         let task = &ctx["task"];
         let current = &verified["policy"];
@@ -200,8 +206,7 @@ impl Service {
         let text = s(&args["text"]);
         let sources = &args["sourceDocumentIds"];
         if args["chatId"] != task["chatId"]
-            || text.trim().is_empty()
-            || text.len() > 10000
+            || !crate::valid_reply_text(&args["text"])
             || !sources.is_array()
         {
             return fail("permission", "回复目标或正文范围无效。");

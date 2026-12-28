@@ -3,11 +3,11 @@
   --ink:var(--vs-ink); --secondary:var(--vs-sub); --muted:var(--vs-dim); --dust:#778493;
   --line:var(--vs-line); --paper:var(--vs-paper); --soft:var(--vs-soft);
   --blue:#355c80; --button:#355c80; --strong:#294e70; --tint:#e5edf6;
-  --gold:#995f26; --green:#428775; --list:334px; --g:clamp(24px,2.5vw,44px);
+  --gold:#995f26; --focus-warning:#a44512; --green:#428775; --list:334px; --g:clamp(24px,2.5vw,44px);
 }
 :root[data-vs-theme="dark"] #vesivo-ui {
   --dust:#9da9b7; --blue:#a4c9ef; --strong:#c2d8f0; --tint:var(--vs-blue-tint);
-  --gold:var(--vs-amber); --green:#89cdb6;
+  --gold:var(--vs-amber); --focus-warning:#ffb774; --green:#89cdb6;
 }
 #vesivo-ui .vs-window {grid-template-columns:176px minmax(0,1fr)}
 #vesivo-ui .vs-sidebar {padding-inline:12px}
@@ -19,6 +19,7 @@
 #vesivo-ui .vs-connection.vc-self {border:0;border-top:1px solid var(--line);border-radius:0;padding:18px 6px 20px;background:transparent;margin:12px 0 0;gap:10px}
 #vesivo-ui .vc-self strong {font-size:13px;color:var(--ink)}
 #vesivo-ui .vc-self small {font-size:11.5px;color:var(--muted)}
+#vesivo-ui .vs-connection-warning :is(.vc-self small,.vo .digest) {color:var(--focus-warning);font-weight:550}
 #vesivo-ui .vc-self>span:nth-child(2) {min-width:0}
 #vesivo-ui .vc-self strong,#vesivo-ui .vc-self small {display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 #vesivo-ui .vc-avatar {height:var(--a);width:var(--a);flex:0 0 var(--a);border-radius:50%;overflow:hidden;display:block}
@@ -67,6 +68,7 @@
 #vesivo-ui .vc .vc-rows,#vesivo-ui .vc .history,#vesivo-ui .vc .directory,#vesivo-ui .vc .conf-body {overflow:auto;scrollbar-width:thin;scrollbar-color:#d2dae380 transparent;min-height:0}
 #vesivo-ui .vc .vc-rows {flex:1;padding:1px 11px 10px}
 #vesivo-ui .vc .vc-items {position:relative;display:flex;flex-direction:column}
+#vesivo-ui .vc .vc-items:first-child {margin-top:9px}
 #vesivo-ui .vc .section-name {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-weight:500;padding:20px 12px 9px}
 #vesivo-ui .vc .section-name.handled {padding:13px 12px 5px;min-height:48px}
 #vesivo-ui .vc .section-name .clear {font-size:12.5px;margin-left:auto;margin-right:-7px;padding:5px 7px}
@@ -90,6 +92,9 @@
 #vesivo-ui .vc .row-summary b {color:var(--strong);font-weight:550}
 #vesivo-ui .vc .row.chosen .row-name,#vesivo-ui .vc .row.chosen time {color:var(--strong)}
 #vesivo-ui .vc .row.chosen .row-summary {color:var(--strong)}
+#vesivo-ui .vc .focus-warning {display:flex;align-items:center;gap:5px;font-weight:550;color:var(--focus-warning)}
+/* The triangle's wide base sits low beside the 13px Chinese label. */
+#vesivo-ui .vc .focus-warning svg {width:15px;height:15px;stroke-width:2;transform:translateY(-1px)}
 #vesivo-ui .vc .list-foot {display:flex;align-items:center;justify-content:center;padding:14px 0 16px;gap:7px;color:var(--muted);font-size:11.5px}
 #vesivo-ui .vc .list-foot.focus-add {flex:none;padding:14px 19px 16px;border-top:1px solid var(--line)}
 #vesivo-ui .vc .focus-add .primary {width:100%;height:39px;border-radius:9px}
@@ -189,6 +194,12 @@
 #vesivo-ui .vc .draft-actions .plain:first-child {margin-left:-7px}
 #vesivo-ui .vc .draft-actions .plain {color:var(--secondary)}
 #vesivo-ui .vc .draft-actions .rewrite-action {color:var(--blue);gap:5px;margin-right:4px}
+#vesivo-ui .vc .reaction-preview {display:flex;align-items:center;gap:16px;margin:13px 0 18px}
+#vesivo-ui .vc .reaction-preview strong {flex:none;max-width:45%;overflow-wrap:anywhere;background:var(--tint);color:var(--ink);font-weight:550;font-size:18px;border-radius:12px;padding:9px 14px}
+#vesivo-ui .vc .reaction-preview div {min-width:0;border-left:2px solid var(--line);padding-left:13px}
+#vesivo-ui .vc .reaction-preview b {display:block;color:var(--secondary);font-weight:500;font-size:12.5px;overflow-wrap:anywhere}
+#vesivo-ui .vc .reaction-preview p {margin:3px 0 0;line-height:1.5;color:var(--ink);font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap;max-height:5.9em;overflow:auto}
+#vesivo-ui .vc .reaction-draft .vs-field-help {margin:0 0 12px;color:var(--gold)}
 #vesivo-ui .vc .revision-form {border-top:1px solid var(--line);padding-top:10px}
 #vesivo-ui .vc .revision-form label>span {color:var(--blue);font-weight:600;font-size:13px}
 #vesivo-ui .vc .draft.revising>textarea {height:54px;margin-block:6px}

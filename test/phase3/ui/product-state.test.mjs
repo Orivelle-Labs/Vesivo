@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskActivity, needsAttention, isTerminal, approvalFields, parseDocumentSources, withinTextLimit, tokenUsageLabels, memoryReferenceOptions } from '../../../client/agent.ts';
+import { taskActivity, needsAttention, isTerminal, approvalFields, withinTextLimit, tokenUsageLabels, memoryReferenceOptions } from '../../../client/agent.ts';
 
 test('unknown and accepted execution never present a task as completed', () => {
   assert.equal(taskActivity({ status: 'unknown', steps: [{ name: 'messages_reply', status: 'accepted' }] }), '结果待核对');
@@ -27,12 +27,6 @@ test('meeting approval exposes actual calendar, timezone and every notified part
   assert.equal(fields.find(f => f.label === '开始时间').value, '2026-11-24T10:00:00+08:00');
 });
 
-test('selected document links preserve original official source and reject guessed or credentialed origins', () => {
-  assert.deepEqual(parseDocumentSources('https://team.feishu.cn/docx/doc_alpha?share=private#position\nhttps://team.feishu.cn/docx/doc_alpha'), { doc_alpha: 'https://team.feishu.cn/docx/doc_alpha' });
-  for (const link of ['https://feishu.cn.evil.test/docx/doc_alpha', 'http://team.feishu.cn/docx/doc_alpha', 'https://secret@team.feishu.cn/docx/doc_alpha', 'https://team.feishu.cn:8443/docx/doc_alpha', 'https://team.feishu.cn/wiki/doc_alpha', 'doc_alpha']) assert.throws(() => parseDocumentSources(link));
-  assert.throws(() => parseDocumentSources('https://one.feishu.cn/docx/doc_alpha\nhttps://two.feishu.cn/docx/doc_alpha'));
-});
-
 test('GUI length checks count UTF-8 bytes, including Chinese text and emoji', () => {
   assert.equal(withinTextLimit('会'.repeat(80), 240), true);
   assert.equal(withinTextLimit('会'.repeat(81), 240), false);
@@ -40,13 +34,13 @@ test('GUI length checks count UTF-8 bytes, including Chinese text and emoji', ()
   assert.equal(withinTextLimit('a'.repeat(2000), 2000), true);
 });
 
-test('missing usage reports remain unknown while actual partial token fields are shown', () => {
-  const labels = tokenUsageLabels({ modelCalls: 1, toolCalls: 0, tokens: 0, writes: 0, unknownTokenReservations: 2048, reportedPromptTokens: 48, reportedCompletionTokens: 12 });
-  assert.ok(labels.includes('用量未完整报告'));
-  assert.ok(labels.includes('服务已报告输入 48 token'));
-  assert.ok(labels.includes('服务已报告输出 12 token'));
-  assert.ok(!labels.some(label => label.includes('token 0') || label.includes('2048')));
-  assert.ok(labels.includes('用量未完整报告'));
+test('usage labels distinguish incomplete, partially reported and known totals', () => {
+  assert.deepEqual(tokenUsageLabels({ modelCalls: 2, tokens: 0, unreportedModelCalls: 2 }),
+    ['用量未完整报告', '有 2 轮用量未报告']);
+  assert.deepEqual(tokenUsageLabels({ modelCalls: 1, tokens: 0, unknownTokenReservations: 2048,
+    reportedPromptTokens: 48, reportedCompletionTokens: 12 }),
+    ['用量未完整报告', '服务已报告输入 48 token', '服务已报告输出 12 token']);
+  assert.deepEqual(tokenUsageLabels({ modelCalls: 1, tokens: 320 }), ['已报告 token 320']);
 });
 
 test('memory editor retains inactive existing references as removable options', () => {
