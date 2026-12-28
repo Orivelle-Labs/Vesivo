@@ -715,7 +715,7 @@ impl Service {
         let ids=self.db.prepare("SELECT operation_id FROM agent_operations WHERE task_id=? AND status IN ('verified','accepted','unknown') ORDER BY created_ms,operation_id")?.query_map([id],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
         ids.iter().map(|id| self.agent_operation(id)).collect()
     }
-    pub(super) fn initial_context(&self, t: &mut V, policy: &V) -> Result<V> {
+    pub(super) fn reply_read_scope(&self, t: &V, policy: &V) -> Result<(V, V, i64)> {
         let grant = self
             .grants()?
             .into_iter()
@@ -723,6 +723,37 @@ impl Service {
             .ok_or_else(|| safe_error("permission"))?;
         let chat = self.agent_chat(s(&t["chatId"]))?;
         let earliest = self.local_read_start_ms(&chat, &grant)?;
+        Ok((grant, chat, earliest))
+    }
+    pub(super) fn context_operations(&self, t: &V, policy: &V, earliest: i64) -> Result<Vec<V>> {
+        let mut known = vec![];
+        for op in self.known_ops(s(&t["taskId"]))? {
+            if op["accountKey"] != t["accountKey"] || op["chatId"] != t["chatId"] {
+                continue;
+            }
+            let mut v = json!({"operationId":op["operationId"],"toolName":op["toolName"],"status":op["status"],"parametersSha256":op["digest"],"createdAtMs":op["createdAtMs"],"platformMessageId":op["result"]["data"]["platformMessageId"],"eventId":op["result"]["data"]["eventId"]});
+            if !yes(&t["bodyDeleted"]) && n(&op["createdAtMs"]) >= earliest {
+                let a = &op["arguments"];
+                if op["toolName"] == "messages_reply"
+                    && items(&a["sourceDocumentIds"]).iter().all(|d| {
+                        has(&policy["documentIds"], d) && has(&policy["disclosureDocumentIds"], d)
+                    })
+                {
+                    extend(&mut v, selected(a, &["text"]))
+                }
+                if op["toolName"] == "calendar_create"
+                    && policy["calendarId"].is_string()
+                    && a["calendarId"] == policy["calendarId"]
+                {
+                    extend(&mut v, selected(a, &["startTime", "endTime", "timeZone"]))
+                }
+            }
+            known.push(v);
+        }
+        Ok(known)
+    }
+    pub(super) fn initial_context(&self, t: &mut V, policy: &V) -> Result<V> {
+        let (grant, chat, earliest) = self.reply_read_scope(t, policy)?;
         let mut messages = self.list_messages(s(&t["chatId"]), None)?;
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let mut ids = t["source"]["messageIds"].clone();
@@ -876,24 +907,7 @@ impl Service {
         }
         earlier.sort_by_key(|m| n(&m["createTimeMs"]));
         context_ids(t, earlier.iter().copied());
-        let mut known = vec![];
-        for op in self.known_ops(s(&t["taskId"]))? {
-            let mut v = json!({"operationId":op["operationId"],"toolName":op["toolName"],"status":op["status"],"parametersSha256":op["digest"],"createdAtMs":op["createdAtMs"],"platformMessageId":op["result"]["data"]["platformMessageId"],"eventId":op["result"]["data"]["eventId"]});
-            if !yes(&t["bodyDeleted"]) && n(&op["createdAtMs"]) >= earliest {
-                let a = &op["arguments"];
-                if op["toolName"] == "messages_reply"
-                    && items(&a["sourceDocumentIds"]).iter().all(|d| {
-                        has(&policy["documentIds"], d) && has(&policy["disclosureDocumentIds"], d)
-                    })
-                {
-                    extend(&mut v, selected(a, &["text"]))
-                }
-                if op["toolName"] == "calendar_create" && a["calendarId"] == policy["calendarId"] {
-                    extend(&mut v, selected(a, &["startTime", "endTime", "timeZone"]))
-                }
-            }
-            known.push(v);
-        }
+        let known = self.context_operations(t, policy, earliest)?;
         let mut task = selected(
             t,
             &[

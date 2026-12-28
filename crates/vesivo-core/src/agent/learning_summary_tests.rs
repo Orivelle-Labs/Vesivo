@@ -305,6 +305,36 @@ fn conversation_summary_skips_only_misattributed_preferences() {
 }
 
 #[test]
+fn conversation_summary_source_never_labels_an_unverified_sender_as_me() {
+    for conflicting_identity in [false, true] {
+        let (dir, h, mut v) = setup();
+        let account = v.active_key().unwrap();
+        excerpt(&mut v, &h);
+        if conflicting_identity {
+            // The inbox classifies a different user's ID as a regular peer.
+            // A non-user claiming the owner's ID has ambiguous attribution.
+            assert_eq!(message_db(&dir,&v).execute("UPDATE messages SET message_json=json_set(message_json,'$.sender.type','app') WHERE message_id='om_owner'",[]).unwrap(),1);
+        } else {
+            v.db.execute("INSERT INTO agent_operations VALUES('op','t',?,?,'auto:1','messages_reply','hash',?,'unknown',NULL,'p',1,?,?)",params![account,GROUP,json!({"chatId":GROUP,"text":ORIGINAL}).to_string(),NOW,NOW]).unwrap();
+        }
+        let choice = select(&mut v);
+        let payload = v.conversation_payload(&choice["selection"]).unwrap();
+        assert_eq!(payload["messages"][1]["speaker"], "来源待核对");
+        let k = merged(knowledge(), &json!({"indices":[1]}));
+        let entries = summarize(&mut v, &h, &choice, json!({"notes":[k, preference()]}));
+        assert_eq!(items(&entries).len(), 1);
+        let view = call(
+            &mut v,
+            "memory.list",
+            json!({"section":"source","memoryId":entries[0]["memoryId"]}),
+        );
+        assert_eq!(items(&view["messages"]).len(), 1);
+        assert_eq!(view["messages"][0]["text"], ORIGINAL);
+        assert_eq!(view["messages"][0]["sender"], "来源待核对");
+    }
+}
+
+#[test]
 fn conversation_summary_validates_the_entire_reply_before_writing_any_suggestion() {
     let (_dir, h, mut v) = setup();
     let account = v.active_key().unwrap();

@@ -110,6 +110,22 @@ pub(crate) fn eligible(m: &V, chat: &str, since: i64, now: i64) -> bool {
         && n(&m["createTimeMs"]) > 0
         && matches!(s(&m["source"]), "self_unattributed" | "agent_echo" | "peer")
 }
+
+// Recheck the same attribution for selection, inference and later citations.
+// A locally observed message can arrive before its send receipt.
+pub(super) fn unverified_sender(m: &V, owner: &str, echoes: &HashSet<String>) -> bool {
+    match s(&m["source"]) {
+        "self_unattributed" => {
+            owner.is_empty()
+                || m["sender"]["id"] != owner
+                || m["sender"]["type"] != "user"
+                || echoes.contains(s(&m["messageId"]))
+        }
+        "peer" => m["sender"]["id"] == owner,
+        _ => false,
+    }
+}
+
 impl Scope {
     fn projection(&self, m: &V, echoes: &HashSet<String>) -> Option<V> {
         if !eligible(m, s(&self.chat["chatId"]), self.since, self.now) {
@@ -124,22 +140,11 @@ impl Scope {
                 "对方".to_owned()
             }
         };
-        // A message can arrive before the send receipt. Neither an unresolved
-        // echo nor a mention of the owner proves the owner's own preference.
-        let author = &m["sender"]["id"];
         let speaker = match s(&m["source"]) {
-            "self_unattributed"
-                if !self.owner.is_empty()
-                    && *author == self.owner
-                    && m["sender"]["type"] == "user"
-                    && !echoes.contains(s(&m["messageId"])) =>
-            {
-                "本人".to_owned()
-            }
-            "self_unattributed" => "来源待核对".to_owned(),
+            _ if unverified_sender(m, &self.owner, echoes) => "来源待核对".to_owned(),
+            "self_unattributed" => "本人".to_owned(),
             "agent_echo" => "代理代发".to_owned(),
-            "peer" if *author != self.owner => alias(author),
-            "peer" => "来源待核对".to_owned(),
+            "peer" => alias(&m["sender"]["id"]),
             _ => return None,
         };
         let aliases = items(&m["mentionOpenIds"])
@@ -391,7 +396,7 @@ impl Service {
             let Some(mut projected) = scope.projection(&m, &echoes) else {
                 continue;
             };
-            let name = if m["source"] == "peer" {
+            let name = if m["source"] == "peer" && !unverified_sender(&m, &scope.owner, &echoes) {
                 names
                     .get(s(&m["sender"]["id"]))
                     .map(String::as_str)

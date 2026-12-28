@@ -28,9 +28,9 @@ fn upgraded_category(note: &V) -> Result<&'static str> {
 
 impl Service {
     // An unfinished task can resume with an older prompt and cached search
-    // results. Reproject only its existing memories, leaving the conversation,
-    // pending tool plan and receipts intact. Never repeat a tool to upgrade it.
-    pub(super) fn refresh_memory_context(&self, t: &V, history: &mut V) -> Result<bool> {
+    // results. Upgrade its existing notes and tool arguments in place, keeping
+    // the original call IDs and receipts. Never replay a tool to upgrade it.
+    pub(super) fn refresh_memory_context(&self, t: &mut V, history: &mut V) -> Result<bool> {
         let system = s(&history[0]["content"]);
         if history[0]["role"] != "system"
             || history[1]["role"] != "user"
@@ -100,18 +100,51 @@ impl Service {
         // Identify memory receipts by call ID, never by fields that can also
         // occur inside an unrelated document or operation result.
         let mut calls = HashMap::new();
+        let mut outstanding = HashMap::new();
         for msg in history.as_array_mut().into_iter().flatten().skip(2) {
             if msg["role"] == "assistant" {
-                for call in items(&msg["toolCalls"]) {
+                outstanding.clear();
+                for call in msg
+                    .get_mut("toolCalls")
+                    .and_then(V::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
                     if matches!(s(&call["name"]), "memory_search" | "memory_remember") {
                         calls.insert(s(&call["id"]).to_owned(), call["name"].clone());
                     }
+                    if call["name"] == "memory_remember"
+                        && let Some(kind) = call["arguments"].get("kind")
+                    {
+                        // Both v1.2.11 kinds proposed knowledge for review. Keep
+                        // the original call to bind the pending plan below.
+                        check(
+                            one_of(kind, &["fact", "relationship"])
+                                && stable_id(&call["id"])
+                                && outstanding
+                                    .insert(s(&call["id"]).to_owned(), call.clone())
+                                    .is_none(),
+                            "storage",
+                            "无法核对旧版记忆调用。",
+                        )?;
+                        remove(&mut call["arguments"], &["kind"]);
+                        // A completed historical proposal may already have
+                        // expired. Execution rechecks the actual current time.
+                        validate_tool("memory_remember", &call["arguments"], 0)?;
+                    }
                 }
-            } else if msg["role"] == "tool"
-                && let Some(name) = calls.remove(s(&msg["toolCallId"]))
-                && let Ok(mut result) = parse(s(&msg["content"]))
-                && result["ok"] == true
-            {
+            } else if msg["role"] == "tool" {
+                let id = s(&msg["toolCallId"]);
+                outstanding.remove(id);
+                let Some(name) = calls.remove(id) else {
+                    continue;
+                };
+                let Ok(mut result) = parse(s(&msg["content"])) else {
+                    continue;
+                };
+                if result["ok"] != true {
+                    continue;
+                }
                 if name == "memory_search" && result["data"]["memories"].is_array() {
                     project(&mut result["data"]["memories"]);
                     msg["content"] = json!(result.to_string());
@@ -119,6 +152,23 @@ impl Service {
                     result["data"]["category"] = json!("knowledge");
                     msg["content"] = json!(result.to_string());
                 }
+            }
+        }
+        // Only a still unanswered, identical call from the last plan can
+        // resume. The scheduler commits the task and history atomically.
+        for call in t
+            .get_mut("pendingCalls")
+            .and_then(V::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if call["name"] == "memory_remember" && call["arguments"].get("kind").is_some() {
+                check(
+                    outstanding.remove(s(&call["id"])).as_ref() == Some(&*call),
+                    "storage",
+                    "旧版记忆计划与待执行的调用不一致。",
+                )?;
+                remove(&mut call["arguments"], &["kind"]);
             }
         }
         Ok(true)

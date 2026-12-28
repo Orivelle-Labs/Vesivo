@@ -72,7 +72,22 @@ pub(super) fn required(t: &V, p: &V, messages: &V) -> bool {
 }
 
 pub(super) fn check_data(service: &Service, t: &V, messages: &V) -> Result<V> {
-    let source = parse(s(&messages[1]["content"]))?;
+    let mut source = parse(s(&messages[1]["content"]))?;
+    // A tool result can postdate the initial context, including when a task
+    // resumes after a readback. A write only triggers a local ledger refresh.
+    // Never treat model arguments or the raw tool transcript as proof.
+    if items(messages).iter().skip(2).any(|m| {
+        m["role"] == "assistant"
+            && items(&m["toolCalls"])
+                .iter()
+                .any(|call| matches!(s(&call["name"]), "calendar_create" | "messages_reply"))
+    }) {
+        let policy = service.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
+        let (_, _, earliest) = service.reply_read_scope(t, &policy)?;
+        let mut known = service.context_operations(t, &policy, earliest)?;
+        known.retain(|op| integer(&op["createdAtMs"], earliest, service.now()));
+        source["knownOperations"] = V::Array(known);
+    }
     let mut data = selected(
         &source,
         &[

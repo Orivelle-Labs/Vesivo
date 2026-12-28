@@ -102,7 +102,7 @@ impl Service {
             }),
         };
         if let Some(conversation) = conversation {
-            self.quote_conversation(&c, after, conversation, &mut view)?;
+            self.quote_conversation(account, &c, after, conversation, &mut view)?;
         }
         Ok(view)
     }
@@ -262,6 +262,7 @@ impl Service {
 
     fn quote_conversation(
         &self,
+        account: &str,
         chat: &V,
         after: i64,
         mut conversation: Conversation,
@@ -302,6 +303,11 @@ impl Service {
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let owner = self.binding()?;
         let owner = s(&owner["userOpenId"]);
+        let echoes = if conversation.selected {
+            self.possible_reply_echoes(account, s(&chat["chatId"]), messages.iter())?
+        } else {
+            HashSet::new()
+        };
         let names = self.contact_names()?;
         let mut lines = Vec::new();
         let mut seen_sent = false;
@@ -327,6 +333,8 @@ impl Service {
                     continue;
                 }
                 ("我", body(&m["text"]))
+            } else if conversation.selected && conversation::unverified_sender(m, owner, &echoes) {
+                ("来源待核对", s(&m["text"]))
             } else if m["source"] == "peer" {
                 if !conversation.feedback.contains(&m["messageId"])
                     && conversation.incoming.as_ref().is_some_and(|incoming| {
