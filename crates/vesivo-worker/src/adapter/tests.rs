@@ -593,6 +593,40 @@ fn recalled_text_is_metadata_only_and_does_not_block_the_message_page() {
 }
 
 #[test]
+fn full_length_replies_round_trip_through_cli_stdin_and_readback() {
+    for name in ["sendText", "replyText"] {
+        for ch in ["字", "𠀀"] {
+            let mut p = send();
+            let marker = "\n\n（由 Vesivo 代回复）";
+            let text = ch.repeat(4000);
+            p["text"] = json!(format!("{text}{marker}"));
+            let plan = cli(name, &p);
+            let content = body(&plan)["content"].clone();
+            assert_eq!(
+                serde_json::from_str::<V>(s(&content)).unwrap()["text"],
+                p["text"]
+            );
+            let mut msg = raw();
+            msg["body"]["content"] = content;
+            assert_eq!(
+                envelope(name, &p, msg.clone())["data"]["message"]["text"],
+                p["text"]
+            );
+            let read = envelope(
+                "getMessage",
+                &json!({"messageId":"om_test"}),
+                json!({"items":[msg]}),
+            );
+            assert_eq!(read["data"]["message"]["text"], p["text"]);
+            for bad in [format!("{text}字"), format!("{text}{marker}{marker}")] {
+                p["text"] = json!(bad);
+                assert!(build::plan(name, &p).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn writes_are_fixed_user_commands_with_unmodified_stdin_and_verified_receipts() {
     for name in ["sendText", "replyText"] {
         let p = send();

@@ -792,7 +792,8 @@ impl Service {
                 }
             }
             if draft {
-                if items(&message["toolCalls"]).is_empty() && text(&message["content"], 4000) {
+                if items(&message["toolCalls"]).is_empty() && valid_reply_text(&message["content"])
+                {
                     message["toolCalls"] = json!([{"id":self.id(),"name":"messages_reply","arguments":{"chatId":t["chatId"],"text":message["content"],"parentMessageId":latest(&t),"sourceDocumentIds":[]}}]);
                 }
                 check(

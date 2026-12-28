@@ -34,6 +34,43 @@ fn cancelling_or_revoking_a_queued_revision_forgets_its_private_inputs() {
 }
 
 #[test]
+fn rewrite_preserves_all_four_thousand_characters_and_requires_fresh_approval() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("第一版"));
+    h.feed(&mut v, incoming(PERSON, "om_rewrite", "请核对"));
+    let original = approval(&v);
+    let edit = "汉".repeat(4000);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            rewrite(&original, &format!("{edit}字"), "调整语气")
+        )["ok"],
+        false
+    );
+    let revised = "𠀀".repeat(4000);
+    h.push(answer(&revised));
+    call(
+        &mut v,
+        "approvals.decide",
+        rewrite(&original, &edit, "调整语气"),
+    );
+    v.agent_tick().unwrap();
+    let next = approval(&v);
+    assert_ne!(next["approvalId"], original["approvalId"]);
+    assert_eq!(next["previousDraft"], edit);
+    assert_eq!(next["arguments"]["text"], revised);
+    assert_eq!(
+        parse(s(&h.requests.lock().unwrap()[1]["messages"][1]["content"])).unwrap()["previousDraft"],
+        edit
+    );
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &next["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], revised);
+}
+
+#[test]
 fn revision_uses_the_edit_without_the_signature_and_restores_it_exactly_once() {
     let (_dir, h, mut v) = setup();
     h.push(answer(&format!("初稿{MARKER}")));

@@ -129,7 +129,7 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
         "documents_read" => valid(doc_id(&a["documentId"]), "文档标识无效。"),
         "messages_reply" => valid(
             chat_id(&a["chatId"])
-                && text(&a["text"], 4000)
+                && valid_reply_text(&a["text"])
                 && (a["parentMessageId"].is_null()
                     || token(s(&a["parentMessageId"]), "om_", usize::MAX))
                 && list(&a["sourceDocumentIds"], doc_id, 10),

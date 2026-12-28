@@ -327,8 +327,14 @@ impl Service {
                 ),
             "图片与当前消息不一致，已停止处理。",
         )?;
+        let input_limit =
+            if t["review"].is_object() && messages[0]["content"] == REPLY_REVIEW_PROMPT {
+                REPLY_REVIEW_BYTES
+            } else {
+                MODEL_BYTES
+            };
         allow(
-            json!({"messages":messages,"tools":tools}).to_string().len() <= MODEL_BYTES,
+            json!({"messages":messages,"tools":tools}).to_string().len() <= input_limit,
             "必要上下文已达到本次模型传输上限，请缩小任务范围。",
         )?;
         let id = self.id();

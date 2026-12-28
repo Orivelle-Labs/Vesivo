@@ -15,6 +15,16 @@ const open = ref(false), reviewed = ref(false), now = ref(Date.now());
 const editing = ref(false), declining = ref(false), buffer = ref('');
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
 const marker = '\n\n（由 Vesivo 代回复）';
+function replyBodyError(text: string) {
+  if (!text.trim()) return '请填写回复正文。';
+  if (text.includes(marker)) return '请移除正文中的代回复标识。';
+  // String iteration counts Unicode code points without counting the read-only suffix.
+  let count = 0;
+  for (const _ of text) {
+    if (++count > 4000) return '回复正文最多 4000 个字符。';
+  }
+  return '';
+}
 const original = computed(() => String(props.approval.arguments.text ?? ''));
 const suffix = computed(() => original.value.endsWith(marker) ? marker : '');
 const body = ref(props.edit?.body ?? original.value.slice(0,original.value.length - suffix.value.length)), learn = ref(props.edit?.learn ?? true);
@@ -34,7 +44,8 @@ watch(() => props.edit, (edit, previous) => {
 }, {once:true});
 const finalText = computed(() => body.value + suffix.value);
 const edited = computed(() => isReply.value && finalText.value !== original.value);
-const invalid = computed(() => isReply.value && (!body.value.trim() || new TextEncoder().encode(finalText.value).length > 4000));
+const bodyError = computed(() => isReply.value ? replyBodyError(body.value) : '');
+const invalid = computed(() => !!bodyError.value);
 const instructionEditor = ref<HTMLTextAreaElement>();
 const rewriteButton = ref<HTMLButtonElement>();
 const tooLong = computed(() => new TextEncoder().encode(instruction.value.trim()).length > 1000);
@@ -119,9 +130,9 @@ function restoreDraft() {
 }
 const simple = computed(() => props.inline && isReply.value && !(props.approval.arguments.sourceDocumentIds as string[] | undefined)?.length && props.approval.reason === '请核对并确认这条回复。');
 const recipientName = computed(()=>chatName(String(props.approval.arguments.chatId || props.approval.chatId)));
-const invalidBuffer = computed(()=>!buffer.value.trim() || new TextEncoder().encode(buffer.value+suffix.value).length>4000);
+const bufferError = computed(() => replyBodyError(buffer.value));
 function saveDraft() {
-  if (invalidBuffer.value || !canDecide.value || client.busy) return;
+  if (bufferError.value || !canDecide.value || client.busy) return;
   body.value = buffer.value; editing.value = false;
 }
 function decline() { declining.value = true; }
@@ -147,10 +158,10 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <form class="vt-form" @submit.prevent="saveDraft">
         <label class="vs-field">消息正文<textarea class="vs-input" rows="5" v-model="buffer" /></label>
         <p v-if="suffix" class="vs-preserve-text">{{suffix}}</p>
-        <p v-if="invalidBuffer" role="alert">请填写正文，含标识最多 4000 字节。</p>
+        <p v-if="bufferError" role="alert">{{ bufferError }}</p>
         <div class="vs-form-actions">
           <button type="button" class="vs-button" @click="editing=false">取消</button>
-          <button type="submit" class="vs-button vs-primary" :disabled="invalidBuffer || !canDecide || client.busy">保存草稿</button>
+          <button type="submit" class="vs-button vs-primary" :disabled="!!bufferError || !canDecide || client.busy">保存草稿</button>
         </div>
       </form>
     </Modal>
@@ -177,7 +188,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || client.busy"/>
     <p v-else class="vs-preserve-text vc-review">{{ body }}</p>
     <p v-if="suffix" class="vs-field-help">{{ suffix }}</p>
-    <p v-if="invalid" class="vs-field-help">请填写正文，含标识最多 4000 字节。</p>
+    <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
     <div v-if="!revising && approval.previousDraft" class="revision-result" role="status">
       <span>{{redo ? '已恢复原稿' : '已按要求改写'}}</span>
       <button class="plain" type="button" :disabled="client.busy || !canDecide" @click="restoreDraft">{{redo ? '恢复改写稿' : '恢复原稿'}}</button>
@@ -228,7 +239,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
         <dd v-if="isReply && field.label === '最终发送正文'">
           <textarea v-model="body" aria-label="最终发送正文" class="vs-input" rows="5" :disabled="!canDecide || client.busy" />
           <span v-if="suffix" class="vs-preserve-text">{{ suffix }}</span>
-          <p v-if="invalid" class="vs-field-help">请填写正文，含标识最多 4000 字节。</p>
+          <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
         </dd>
         <dd v-else :class="{ 'vs-preserve-text': field.multiline }">{{ field.value || '未提供' }}</dd>
       </template>

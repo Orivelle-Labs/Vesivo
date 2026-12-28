@@ -724,7 +724,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             fields(p, &["approvalId", "decision", "replyText", "instruction"])?;
             ensure(
                 p["approvalId"].as_str().is_some_and(valid_id)
-                    && text(&p["replyText"], 4000)
+                    && vesivo_core::valid_reply_text(&p["replyText"])
                     && text(&p["instruction"], 1000),
             )?;
         }
@@ -732,7 +732,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             let mut base = p.clone();
             if let Some(o) = base.as_object_mut() {
                 if let Some(body) = o.remove("replyText") {
-                    ensure(p["decision"] == "approve" && text(&body, 4000))?;
+                    ensure(p["decision"] == "approve" && vesivo_core::valid_reply_text(&body))?;
                 }
                 if let Some(review) = o.remove("review") {
                     ensure(review.is_boolean() && p.get("replyText").is_some())?;
@@ -1321,6 +1321,23 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn approval_and_rewrite_count_reply_characters_without_the_marker() {
+        for mut p in [
+            json!({"approvalId":"a1","decision":"approve","review":true}),
+            json!({"approvalId":"a1","decision":"rewrite","instruction":"核对"}),
+        ] {
+            for ch in ["汉", "𠀀"] {
+                for suffix in ["", "\n\n（由 Vesivo 代回复）"] {
+                    let body = ch.repeat(4000);
+                    p["replyText"] = json!(format!("{body}{suffix}"));
+                    validate_request(&request("approvals.decide", p.clone())).unwrap();
+                    p["replyText"] = json!(format!("{body}字{suffix}"));
+                    assert!(validate_request(&request("approvals.decide", p.clone())).is_err());
+                }
+            }
         }
     }
     #[test]

@@ -200,8 +200,7 @@ impl Service {
         let text = s(&args["text"]);
         let sources = &args["sourceDocumentIds"];
         if args["chatId"] != task["chatId"]
-            || text.trim().is_empty()
-            || text.len() > 10000
+            || !crate::valid_reply_text(&args["text"])
             || !sources.is_array()
         {
             return fail("permission", "回复目标或正文范围无效。");
