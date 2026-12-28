@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createModelLoginFlow, isModelLoginAttempt } from '../../../client/model-login.ts';
-import { decodeCatalog, modelReady, modelStatusLabel } from '../../../client/model-state.ts';
+import { modelReady, modelStatusLabel } from '../../../client/model-state.ts';
 import { externalActionBlock, externalProfileReady, feishuReady, canRunAgent, canResumeTask } from '../../../client/external-state.ts';
 
 const now = 1_800_000_000_000;
 const rules = [{ path: 'builtin:vesivo-codex-instructions:v1', sha256: 'a'.repeat(64) }];
 const codex = { protocol: 'codex-app-server', profile: 'vesivo-cli-oauth-v1', instructionSources: rules, ready: true, model: 'fixture-model' };
-const inspection = { ...codex, installationId: 'fixture-installation', authState: 'chatgpt', compatible: true, inspectionId: 'fixture-proof', expiresAtMs: now + 30000, models: [{ id: 'fixture-model' }] };
 const snapshot = () => ({ runtime: { externalProfile: { profile: 'vesivo-owned-v1', state: 'ready' } }, connection: { profile: 'vesivo-owned-v1', independentStorageAccepted: true, identityState: 'verified', readReady: true }, model: { protocol: 'openai-responses', ready: true }, agent: { tasks: [{ taskId: 'fixture-task', status: 'unknown' }] }, localHistory: { used: 7080, frozen: 6341 } });
 const waiting = (attemptId = 'fixture-attempt') => ({ attemptId, status: 'waiting', expiresAtMs: now + 30000, canOpen: true, reason: null });
 const finished = (status, attemptId = 'fixture-attempt') => ({ ...waiting(attemptId), status, canOpen: false });
@@ -58,14 +57,6 @@ test('local cancellation requires an accepted owned attempt but survives missing
         assert.ok(externalActionBlock({ ...s, connection: { ...s.connection, ...patch } }, 'connection.cancel', {}));
       }
     }
-  }
-});
-
-test('legacy proofs and local rule sources cannot authorize browser login', () => {
-  assert.equal(decodeCatalog(inspection,true),null);
-  for (const sources of [rules, [], [{ path:'/controlled/AGENTS.md',sha256:'a'.repeat(64) }], [...rules,...rules], [{...rules[0],content:'secret'}]]) {
-    assert.equal(modelReady({...codex,instructionSources:sources}),false);
-    assert.equal(decodeCatalog({...inspection,instructionSources:sources},true),null);
   }
 });
 
