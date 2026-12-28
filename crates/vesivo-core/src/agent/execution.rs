@@ -511,6 +511,10 @@ impl Service {
             "tasks_update" => {
                 let mut target = self.current_task(s(&args["taskId"]))?;
                 allow(
+                    target["question"].is_null() && target["openQuestion"].is_null(),
+                    "这项任务仍在等待本人决定。",
+                )?;
+                allow(
                     !yes(&target["localOnly"])
                         && target["review"].is_null()
                         && target["chatId"] == chat

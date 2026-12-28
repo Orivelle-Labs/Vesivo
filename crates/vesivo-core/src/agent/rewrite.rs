@@ -3,7 +3,16 @@ use super::*;
 // The private edit and directions are needed by the scheduler only. All
 // client projections expose progress without echoing either value.
 pub(super) fn present_rewrite(t: &mut V) {
-    remove(t, &["ownerReactions", "reactionResolved"]);
+    remove(
+        t,
+        &[
+            "ownerReactions",
+            "reactionResolved",
+            "openQuestion",
+            "ownerQuestion",
+            "priorOwnerAnswers",
+        ],
+    );
     if t.get("rewrite").is_some() {
         remove(t, &["rewrite"]);
         t["rewriting"] = json!(true);
@@ -60,7 +69,10 @@ impl Service {
                 && a["policyId"] == p["policyId"]
                 && a["policyVersion"] == p["version"]
                 && a["digest"] == call_digest("messages_reply", args)
-                && n(&a["informationVersion"]).checked_add(1) == t["informationVersion"].as_i64()
+                // Every answer to a clarification advances the same private
+                // rewrite by one version. No other transition may rebind it.
+                && n(&a["informationVersion"]).checked_add(1)
+                    .and_then(|v| v.checked_add(n(&revision["answerCount"]))) == t["informationVersion"].as_i64()
                 && draft_for_review(t)
                 && reply_draft(t, p)
                 && contains(&p["actions"], "reply")

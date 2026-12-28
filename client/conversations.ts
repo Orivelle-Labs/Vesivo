@@ -159,7 +159,7 @@ export function turnSize(t?: ConversationTask) {
 export function noReplyDecision(item?: ConversationItem, note?:string) {
   const task = item?.task;
   if (note?.trim() || item?.review?.kind !== 'pending' || item.approval || item.heldDraft || task?.status !== 'waiting_owner'
-      || task.hasPendingCalls || task.pendingCalls?.length
+      || task.question?.trim() || task.hasPendingCalls || task.pendingCalls?.length
       || task.ownerReview !== 'skip' || task.informationVersion == null) return;
   return { action:'dismiss', taskId:task.taskId, version:task.informationVersion, note:'' } as const;
 }
@@ -188,11 +188,11 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
   if (t.status === 'waiting_owner' && t.ownerReview === 'broadcast') {
     return {kind:'broadcast',label:'待处理',prompt:'群里 @了所有人，需要回复吗？'};
   }
+  if (t.question?.trim()) return {kind:'question',label:canRequestDraft(t,policy)?'待你决定':'待补充',prompt:t.question.trim()};
   if (t.ownerReview === 'declined' || t.pauseSource === 'reply_declined') {
     return {kind:'redraft',label:'已放弃草稿',prompt:'已放弃这份草稿，来信仍待处理。'};
   }
   if (t.ownerReview === 'draft_failed') return {kind:'retry',label:'起草未完成',prompt:t.reason || '没有生成回复，来信已保留。'};
-  if (t.question?.trim()) return {kind:'question',label:canRequestDraft(t,policy)?'待起草':'待补充',prompt:t.question.trim()};
   if (t.status === 'waiting_owner' && (t.hasPendingCalls || t.pendingCalls?.length)) {
     if (t.pendingCalls?.some(c => !replyTool((c as {name?:string})?.name)))
       return {kind:'pending',label:'待处理',prompt:'来信仍待处理，请查看详情。'};
@@ -210,29 +210,11 @@ export function reviewLabel(item: ConversationItem) {
   return item.review?.label || '待处理';
 }
 
-// Quoted choices remain available for older decisions.
-export function decisionChoices(message = '') {
-  const match = message.match(/((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)\s*(?:和|还是|或者|或|、)\s*((?:周|星期)[一二三四五六日天](?:上午|下午|中午|晚上)?|今天|明天|后天)/)
-    ?? message.match(/(?:^|[，,。？?：:])\s*([^，,。？?：:\n]{1,12}?)\s*还是\s*([^，,。？?：:\n]{1,12})(?=[？?])/);
-  if (!match) return [];
-  const choices = [...new Set(match.slice(1).map(s => s.trim()))];
-  return choices.length === 2 && choices.every(Boolean) ? choices : [];
-}
-
+// Never infer choices from dates, keywords or quoted peer messages.
+// A question with no model options is answered in the free-text field.
 export function replyDirections(t?: ConversationTask) {
-  if (!t || t.bodyDeleted || t.ownerReview === 'owner_speaking' || ['unknown','cancelled','completed'].includes(t.status) || progressLabel(t)) return [];
-  const options = t.question && t.suggestions?.map(s => s.trim()).filter(Boolean);
-  if (options && options.length) return [...new Set(options)].slice(0, 3);
-  if (t.ownerReview === 'skip' || t.ownerReview === 'broadcast') return [];
-  const quoted = decisionChoices(t.incoming);
-  if (quoted.length) return quoted;
-  // Older messages and expired drafts may not have model suggestions.
-  const context = [t.question, t.incoming].join(' ');
-  if (/开会|会议|约个时间|哪天方便|什么时候方便/.test(context))
-    return ['先确认议题和预计用时，再核对日程', '请对方提供几个可选时段'];
-  if (/交付|上线|排期|截止|进度|验收|测试|测完/.test(context))
-    return ['先核对剩余工作和依赖，再确认时间', '说明已完成的部分和当前阻碍，暂不承诺日期'];
-  return [];
+  if (!t?.question?.trim() || t.bodyDeleted || t.ownerReview || !['waiting_owner','waiting_information'].includes(t.status)) return [];
+  return [...new Set(t.suggestions?.map(s => s.trim()).filter(Boolean))].slice(0, 3);
 }
 
 export function sameReplyDraft(old:AgentApproval, fresh:AgentApproval) {
@@ -285,7 +267,7 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
     const task = byId.get(approval.taskId);
     // Approval and task pages can refresh in different frames. A retired
     // turn must not regain an editable draft from an older approval page.
-    if (task?.bodyDeleted || task?.mergedInto || task?.handledClosed || task?.pauseSource==='takeover'
+    if ((task?.question?.trim() && replyTool(approval.toolName)) || task?.bodyDeleted || task?.mergedInto || task?.handledClosed || task?.pauseSource==='takeover'
         || task && (['cancelled','completed','unknown'].includes(task.status)
           || task.chatId !== approval.chatId
           || approval.informationVersion != null && task.informationVersion != null

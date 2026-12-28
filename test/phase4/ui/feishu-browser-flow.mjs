@@ -1011,14 +1011,14 @@ try {
   await issues.click();
   await secondOption.click();
   const noteEditor=page.getByRole('textbox',{name:'补充信息'});
-  assert.equal(await noteEditor.count(),0);
+  assert.ok(await noteEditor.isVisible());
   assert.ok(await button('先核对第二个项目的验收范围').isVisible());
-  await click('补充要点');
   assert.equal(await noteEditor.inputValue(),'');
-  await click('取消补充');
+  assert.ok(await button('起草回复').isDisabled());
   const beforeChoice=commands.filter(c=>c==='tasks.inbox').length;
   await click('先核对第二个项目的验收范围');
   assert.equal(await noteEditor.inputValue(),'先核对第二个项目的验收范围');
+  assert.ok(await button('起草回复').isEnabled());
   await noteEditor.fill('先核对验收范围，再决定是否排期');
   await click('上一项');
   await button('审阅回复').waitFor();
@@ -2039,9 +2039,16 @@ try {
   clock+=33000;messages.push(syntheticMessage({id:'om_decide',chatId:'oc_fixture',atMs:clock-1200,text:'周二上午和周三下午，哪个时间方便？'}));
   await cycle();await cycle();
   await page.locator('.askbox').getByText('你希望安排哪一天？',{exact:true}).waitFor();
-  assert.equal(await page.locator('.askbox textarea,.askbox .directions').count(),0);
+  assert.equal(await page.locator('.askbox .directions').count(),0);
+  assert.equal(await noteEditor.inputValue(),'');
+  assert.ok(await button('起草回复').isDisabled());
+  await noteEditor.fill('   ');
+  assert.ok(await button('起草回复').isDisabled());
+  await noteEditor.fill('两天都不方便');
   assert.ok(await button('起草回复').isEnabled());
-  assert.equal(await chat('林悦').locator('.tag').innerText(),'待起草');
+  await noteEditor.fill('');
+  assert.ok(await button('起草回复').isDisabled());
+  assert.equal(await chat('林悦').locator('.tag').innerText(),'待你决定');
   await page.screenshot({path:join(work,'decision.png')});
   // The frozen JS worker does not retain new messages during a timed handoff.
   // Project a persisted Rust turn and exercise both ways to resume.
@@ -2127,7 +2134,7 @@ try {
   assert.equal(await noteEditor.count(),0);
   assert.equal(await button('起草回复').count(),0);
   heldTask.ownerReview='draft_failed';
-  heldTask.reason='模型只返回了提问，没有生成回复。来信已保留。';
+  heldTask.reason='未生成回复。来信已保留，可重新起草。';
   await page.evaluate(s=>globalThis.pushState(s),heldView);
   await button('重试起草').waitFor();
   assert.ok(await button('重试起草').isEnabled());
@@ -2166,13 +2173,12 @@ try {
   await page.setViewportSize({width:960,height:700});
   await page.evaluate(s=>globalThis.pushState(s),suggested);
   const choicesBox=page.getByRole('group',{name:'建议方向'});
-  assert.equal(await choicesBox.count(),0);
-  await click('补充要点');
   await button(directions[0]).waitFor();
+  assert.equal(await choicesBox.locator('[aria-pressed=true]').count(),0);
   assert.deepEqual(await choicesBox.getByRole('button').allInnerTexts(),directions);
   assert.ok(await choicesBox.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(await noteEditor.inputValue(),'');
-  assert.ok(await button('起草回复').isEnabled());
+  assert.ok(await button('起草回复').isDisabled());
   assert.ok(await button('起草回复').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
   const visibleSource=()=>page.waitForFunction(()=>{
     const current=document.querySelector('.history .msg.current');
@@ -2194,8 +2200,10 @@ try {
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.setViewportSize({width:1248,height:900});
   await nav('概览');await click('处理来信');
-  await click('补充要点');
-  await click('周三下午');
+  assert.equal(await button('周三下午').count(),0);
+  assert.ok(await button('起草回复').isDisabled());
+  await noteEditor.fill('周三下午');
+  assert.ok(await button('起草回复').isEnabled());
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await nav('会话');await click('待处理');assert.equal(await page.getByRole('textbox',{name:'补充信息'}).inputValue(),'周三下午');
   assert.equal(sends.length,1);assert.equal(modelRequests.length,8);

@@ -536,6 +536,17 @@ impl Service {
                     continue;
                 }
                 t["lastDueAtMs"] = t["dueAtMs"].clone();
+                // Answers apply to the prior step only. Re-evaluate the next
+                // action against the original delegation and current context.
+                remove(
+                    &mut t,
+                    &[
+                        "ownerNote",
+                        "ownerQuestion",
+                        "priorOwnerAnswers",
+                        "autoRuleId",
+                    ],
+                );
                 extend(
                     &mut t,
                     json!({"dueAtMs":null,"status":"queued","trigger":"due","reason":null,"pendingCalls":[]}),
@@ -585,12 +596,14 @@ impl Service {
         result
     }
     pub(super) fn run_task(&mut self, t: V) -> Result<()> {
+        self.agent.automatic_reply = None;
         self.agent.deadline = Some(self.now() + 120000);
         let result = if !t["learning"].is_null() || !t["review"].is_null() {
             self.analysis_only(|service| service.run_steps(&t))
         } else {
             self.run_steps(&t)
         };
+        self.agent.automatic_reply = None;
         let timed_out = self.agent.deadline.take().is_some_and(|d| self.now() >= d);
         if let Err(error) = result {
             if !t["learning"].is_null() {
@@ -604,6 +617,8 @@ impl Service {
             {
                 return Ok(());
             }
+            // Retrying a failed or interrupted turn requires fresh review.
+            remove(&mut current, &["autoRuleId"]);
             if self.uncertain(s(&t["taskId"]))? {
                 extend(
                     &mut current,
@@ -655,6 +670,13 @@ impl Service {
     fn run_steps(&mut self, initial: &V) -> Result<()> {
         let mut t = initial.clone();
         let id = s(&initial["taskId"]);
+        if text(&t["question"], 1000) {
+            // A restart, policy change or generic resume is not an answer.
+            t["status"] = json!("waiting_owner");
+            remove(&mut t, &["autoRuleId"]);
+            self.save_task(&t)?;
+            return self.changed();
+        }
         let p = self.agent_base(&t, None, true)?;
         extend(
             &mut t,
@@ -760,25 +782,32 @@ impl Service {
                 "protocol",
                 "模型响应不符合工具调用协议。",
             )?;
-            if t.get("rewrite").is_some() {
-                self.finish_rewrite(&t, Some(&message))?;
-                return self.changed();
+            let checked_turn = owner_decision::required(&t, &p, &messages);
+            if checked_turn {
+                remove(&mut t, &["openQuestion"]);
             }
-            if draft || is_inbox(&t) && t["trigger"] == "message" && items(&messages).len() == 2 {
+            let delegated = owner_decision::delegated(&t) || is_inbox(&t) && t["trigger"] == "due";
+            if draft || is_inbox(&t) && t["trigger"] == "message" || delegated {
                 let choice = reply_choice(&message)?;
+                // A request to compose or revise is not an answer. This also
+                // lets the writer stop when it discovers another open choice.
+                if choice["decision"].is_string() {
+                    return self.ask_owner(&mut t, &choice);
+                }
+                check(
+                    !delegated || choice.is_null(),
+                    "protocol",
+                    "委托任务需要明确的后续操作或向本人提问。",
+                )?;
+                if t.get("rewrite").is_some() {
+                    self.finish_rewrite(&t, Some(&message))?;
+                    return self.changed();
+                }
                 if !choice.is_null() {
                     if t["renewedAtMs"].is_i64() {
-                        // A decision cannot replace an explicitly requested draft.
-                        // Keep the request and note even if the model suggests
-                        // skipping, so a later reaction poll cannot dismiss it.
-                        let reason = if yes(&choice["skip"]) || choice["reaction"].is_string() {
-                            "未生成回复。来信已保留，可重新起草。"
-                        } else {
-                            "模型只返回了提问，没有生成回复。来信已保留。"
-                        };
                         extend(
                             &mut t,
-                            json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":reason}),
+                            json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":"未生成回复。来信已保留，可重新起草。"}),
                         );
                         remove(&mut t, &["question", "suggestions", "autoRuleId"]);
                         self.save_context(id, &json!([]))?;
@@ -807,13 +836,6 @@ impl Service {
                             );
                         }
                         self.save_context(id, &json!([]))?;
-                    } else {
-                        extend(
-                            &mut t,
-                            json!({"status":"waiting_owner","question":choice["decision"],"reason":choice["decision"]}),
-                        );
-                        remove(&mut t, &["suggestions"]);
-                        extend(&mut t, selected(&choice, &["suggestions"]));
                     }
                     t["updatedAtMs"] = json!(self.now());
                     self.save_task(&t)?;
@@ -859,6 +881,17 @@ impl Service {
                             json!(format!("{}{MARKER}", s(&call["arguments"]["text"])));
                         validate_tool("messages_reply", &call["arguments"], self.now())?;
                     }
+                }
+                if checked_turn
+                    && t["autoRuleId"].is_string()
+                    && let [call] = calls.as_slice()
+                    && call["name"] == "messages_reply"
+                {
+                    self.agent.automatic_reply = Some(owner_decision::automatic_binding(
+                        &t,
+                        &p,
+                        &call["arguments"],
+                    ));
                 }
                 t["pendingCalls"] = message["toolCalls"].clone();
                 push(&mut messages, message)?;
@@ -923,6 +956,9 @@ impl Service {
                         "cloudGeneration","cloudSources","cloudDocuments",
                         "incoming",
                         "ownerNote",
+                        "openQuestion",
+                        "ownerQuestion",
+                        "priorOwnerAnswers",
                         "rewrite",
                         "question",
                         "suggestions",

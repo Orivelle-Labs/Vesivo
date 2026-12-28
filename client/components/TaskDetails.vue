@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { AgentTask, TaskMessage } from '../../shared/agent';
 import { dateLabel, isTerminal, needsAttention, stepLabels, taskActivity, tokenUsageLabels, toolLabels } from '../agent';
+import { replyDirections } from '../conversations';
 import { taskDate, taskSources, taskTitle } from '../tasks';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
@@ -13,8 +14,10 @@ import TaskMessages from './TaskMessages.vue';
 const props = defineProps<{selected:AgentTask; room:string; today:string; locked:boolean}>();
 const emit = defineEmits<{back:[];edit:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
 const client = useClientStore();
+const question = computed(()=>props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !props.selected.localOnly
+  ? props.selected.question?.trim() : undefined);
 const approvals = computed(()=>client.pendingApprovals.filter(a=>a.taskId===props.selected.taskId
-  && a.chatId===props.selected.chatId && props.selected.status==='waiting_owner' && !props.selected.bodyDeleted
+  && a.chatId===props.selected.chatId && props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !question.value
   && (a.informationVersion==null || props.selected.informationVersion==null || a.informationVersion===props.selected.informationVersion)));
 const reply = computed(()=>approvals.value.length===1 && approvals.value[0].toolName==='messages_reply' ? approvals.value[0] : null);
 const replyKey = computed(()=>[reply.value?.approvalId,reply.value?.digest,reply.value?.policyVersion].join('/'));
@@ -30,12 +33,24 @@ const paused = computed(()=>t.value.status==='paused');
 const attention = computed(()=>needsAttention(t.value.status));
 const waiting = computed(()=>!approvals.value.length && ['waiting_information','waiting_owner'].includes(t.value.status));
 const canResume = computed(()=>(!t.value.bodyDeleted || t.value.status==='unknown') && client.canResumeTask(t.value.taskId));
-const badge = computed(()=>done.value ? '已完成' : reply.value ? '待你确认发送' : approvals.value.length ? '待你确认'
+const badge = computed(()=>done.value ? '已完成' : question.value ? '待你决定' : reply.value ? '待你确认发送' : approvals.value.length ? '待你确认'
   : attention.value || paused.value ? taskActivity(t.value) : t.value.localOnly ? '我来跟进' : '青雀跟进');
 const statusIcon = computed(()=>done.value ? 'check' : attention.value ? 'decision' : paused.value ? 'pause' : t.value.localOnly ? 'hand' : 'spark');
 const pending = computed(()=>!isTerminal(t.value.status) && !t.value.bodyDeleted);
 const canEdit = computed(()=>pending.value && !t.value.review && t.value.status!=='unknown');
 const hasProgress = computed(()=>!!t.value.lastProgress && t.value.lastProgress!==t.value.instruction && !rows.value.some(m=>m.text===t.value.lastProgress));
+const note = ref(''), submitting = ref(false);
+const choices = computed(()=>replyDirections(t.value));
+const answerBlocked = computed(()=>!question.value || !note.value.trim() || t.value.informationVersion==null || locked.value
+  || submitting.value || !canResume.value || !client.snapshot?.agent.enabled || client.snapshot.runtime.paused || client.snapshot.runtime.sleeping);
+watch([()=>t.value.taskId,()=>t.value.informationVersion,question,()=>client.snapshot?.connection.sessionId],()=>{ note.value=''; });
+async function answer() {
+  if (answerBlocked.value || t.value.informationVersion==null) return;
+  submitting.value=true;
+  try {
+    await client.call('tasks.inbox',{taskId:t.value.taskId,version:t.value.informationVersion,action:'answer',note:note.value.trim()});
+  } finally { submitting.value=false; }
+}
 function stepTitle(step: AgentTask['steps'][number]) {
   return toolLabels[step.name] ?? (['model','model_call','model.complete','model_inference'].includes(step.name) ? '模型推理' : '任务步骤');
 }
@@ -97,11 +112,19 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
         <template v-if="!selected.localOnly">
           <p v-if="selected.status==='unknown'" class="vs-inline-notice">请先核对已有结果。系统不会重复发消息或创建会议。</p>
           <p v-if="reply && card && !card.enabled" class="vs-inline-notice">请先检查飞书和模型连接，并恢复自主代理后再确认发送。</p>
-          <div v-if="!reply" class="quote-head note-head"><h3>执行进度</h3>
+          <div v-if="!reply" class="quote-head note-head"><h3>{{question ? '待你决定' : '执行进度'}}</h3>
             <button v-if="canEdit" type="button" class="textbtn" :disabled="locked" @click="emit('edit')"><Icon name="edit"/>编辑任务</button>
           </div>
-          <p v-if="!reply" class="copy">{{ selected.reason || taskActivity(selected) }}</p>
-          <button v-if="waiting" class="textbtn" type="button" :disabled="locked || !canResume" @click="emit('action','resume')">
+          <p v-if="!reply" class="copy">{{ question || selected.reason || taskActivity(selected) }}</p>
+          <form v-if="question" id="task-answer" class="task-answer" @submit.prevent="answer">
+            <div v-if="choices.length" role="group" aria-label="建议方向">
+              <button v-for="choice in choices" :key="choice" type="button" class="btn" :aria-pressed="note===choice"
+                :disabled="locked || submitting" @click="note=choice">{{choice}}</button>
+            </div>
+            <textarea v-model="note" class="vs-input" aria-label="你的决定" :disabled="locked || submitting" maxlength="320"
+              rows="2" required placeholder="写下你的决定或补充信息"></textarea>
+          </form>
+          <button v-else-if="waiting" class="textbtn" type="button" :disabled="locked || !canResume" @click="emit('action','resume')">
             <Icon name="play"/>{{selected.status==='waiting_owner' ? '重新核验' : '继续跟进'}}
           </button>
           <details class="progress" :open="!reply && !!selected.steps.length">
@@ -146,7 +169,8 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
         <button v-if="!paused && selected.status!=='unknown' && selected.status!=='failed'" type="button" class="btn" :disabled="locked" @click="emit('action','pause')"><Icon name="pause"/>暂停跟进</button>
         <button v-if="!approvals.length && ['paused','failed','unknown'].includes(selected.status)" class="btn" type="button" :disabled="locked || !canResume" @click="emit('action','resume')"><Icon :name="selected.status==='unknown'?'refresh':'play'"/>{{selected.status==='unknown' ? '核对已有结果' : paused ? '恢复跟进' : '继续跟进'}}</button>
       </template>
-      <button v-if="selected.status!=='unknown' && !approvals.length" class="btn primary" type="button" :disabled="locked" @click="emit('action','complete')"><Icon name="check"/>标记完成</button>
+      <button v-if="selected.status!=='unknown' && !approvals.length" class="btn" :class="{primary:!question}" type="button" :disabled="locked" @click="emit('action','complete')"><Icon name="check"/>标记完成</button>
+      <button v-if="question" type="submit" form="task-answer" class="btn primary" :disabled="answerBlocked">提交并继续跟进</button>
     </div>
     <Modal :open="sourceOpen" :title="room" description="与这项任务关联的本机记录" wide @update:open="sourceOpen=$event">
       <div class="vt-source">

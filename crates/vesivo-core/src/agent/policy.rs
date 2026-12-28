@@ -343,7 +343,7 @@ impl Service {
             inc(&mut t, "informationVersion", 1);
             if t["rewrite"].is_object() {
                 hold_for_owner(&mut t, "scope", "会话策略已更新，请重新核对。", self.now());
-            } else if !t["ownerReview"].is_null() {
+            } else if !t["ownerReview"].is_null() || t["question"].is_string() {
                 // Replacing a grant must not revive a discarded suggestion.
                 t["status"] = json!("waiting_owner");
             } else if !t["focusDraft"].is_null() {
@@ -485,6 +485,9 @@ impl Service {
                             "suggestions",
                             "ownerReview",
                             "ownerNote",
+                            "openQuestion",
+                            "ownerQuestion",
+                            "priorOwnerAnswers",
                             "rewrite",
                             "pauseSource",
                             "renewedAtMs",

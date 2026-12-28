@@ -234,6 +234,20 @@ fn a_reaction_during_inference_prevents_an_automatic_send() {
 }
 
 #[test]
+fn a_new_reaction_cannot_answer_an_open_owner_question() {
+    let (_dir, h, mut v) = setup();
+    auto(&mut v);
+    h.decide(answer(r#"{"decision":"这次你想怎么回复？"}"#));
+    h.feed(&mut v, incoming(PERSON, "om_pending", "你觉得如何？"));
+    let t = first(&v);
+    react(&h, "om_pending", "OK");
+    poll(&h, &mut v, PERSON);
+    assert_eq!(first(&v)["question"], t["question"]);
+    assert_eq!(first(&v)["informationVersion"], t["informationVersion"]);
+    assert_eq!((h.checks(), h.count(), h.writes()), (1, 0, 0));
+}
+
+#[test]
 fn a_reaction_on_one_message_in_a_burst_does_not_resolve_the_other_question() {
     let (_dir, h, mut v) = setup();
     let mut old = incoming(PERSON, "om_unanswered", "另一张表什么时候给我？");
@@ -291,7 +305,11 @@ fn skipping_a_requested_draft_preserves_the_owner_request_across_reaction_polls(
         for (action, note) in [("redraft", ""), ("answer", "先问具体时间")] {
             let (_dir, h, mut v) = setup();
             react(&h, "om_requested", "OK");
-            h.push(answer(r#"{"decision":"哪天合适？"}"#));
+            h.push(if action == "answer" {
+                answer(r#"{"decision":"哪天合适？"}"#)
+            } else {
+                answer(r#"{"skip":true}"#)
+            });
             h.feed(&mut v, incoming(PERSON, "om_requested", "周二方便吗？"));
             let t = first(&v);
             call(

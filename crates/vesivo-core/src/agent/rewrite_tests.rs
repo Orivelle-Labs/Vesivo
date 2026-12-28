@@ -589,9 +589,64 @@ fn rewrite_binds_the_visible_edit_to_one_group_reply_and_always_requires_fresh_a
 }
 
 #[test]
+fn a_question_during_rewrite_keeps_the_private_edit_until_the_owner_answers() {
+    for from_check in [true, false] {
+        let (_root, h, mut v) = setup();
+        h.push(answer("先确认一下。"));
+        h.feed(&mut v, incoming(PERSON, "om_input", "这个方向怎么看？"));
+        let a = approval(&v);
+        let question =
+            answer(r#"{"decision":"你打算怎么回应？","suggestions":["先沟通","暂不表态"]}"#);
+        if from_check {
+            h.decide(question);
+        } else {
+            h.push(question);
+        }
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&a, "我还没看完。", "换种语气"),
+        );
+        v.agent_tick().unwrap();
+        let t = first(&v);
+        assert_eq!(t["question"], "你打算怎么回应？");
+        assert_eq!(t["status"], "waiting_owner");
+        assert!(!t.to_string().contains("换种语气"));
+        assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+        assert_eq!(
+            request(
+                &mut v,
+                "approvals.decide",
+                json!({"approvalId":a["approvalId"],"decision":"approve"})
+            )["ok"],
+            false
+        );
+        assert_eq!(h.count(), if from_check { 1 } else { 2 });
+        assert_eq!(h.writes(), 0);
+        h.decide(answer(r#"{"answered":true}"#));
+        h.push(answer("我还没看完，先不表态。"));
+        call(
+            &mut v,
+            "tasks.inbox",
+            json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":"answer","note":"暂不表态"}),
+        );
+        v.agent_tick().unwrap();
+        let edited = approval(&v);
+        assert_eq!(edited["previousDraft"], "我还没看完。");
+        assert_eq!(edited["arguments"]["text"], "我还没看完，先不表态。");
+        let req = h.requests.lock().unwrap().last().unwrap().clone();
+        let input = parse(s(&req["messages"][1]["content"])).unwrap();
+        assert_eq!(input["ownerNote"], "暂不表态");
+        assert_eq!(input["rewriteInstruction"], "换种语气");
+        assert_eq!(input["previousDraft"], "我还没看完。");
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
 fn invalid_or_retargeted_rewrites_restore_the_unsent_text_without_an_external_action() {
     for bad in [
-        answer(r#"{"decision":"问一下？"}"#),
+        answer(r#"{"decision":"问一下？","unexpected":true}"#),
         answer(r#"{"skip":true}"#),
         tool(
             "messages_reply",
