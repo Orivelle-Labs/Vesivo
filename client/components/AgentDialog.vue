@@ -75,7 +75,7 @@ async function start() {
       <p id="cloud-help" class="vs-field-help">
         <template v-if="!model?.fingerprint">请先连接模型。</template>
         <template v-else>
-          开启后，青雀会从符合回复或重点关注规则的新消息中识别飞书云文档链接，按权限读取内容并交给模型分析。<template v-if="settings.cloudDocuments && settings.delivery==='auto'">涉及这些文档的回复仍需你确认。</template>
+          开启后，青雀会从符合条件的新消息中识别飞书云文档链接，按权限读取内容并进行分析。<template v-if="settings.cloudDocuments && settings.delivery==='auto'">涉及这些文档的回复仍需你确认。</template>
         </template>
       </p>
       <p v-if="client.snapshot?.agent.taskExtraction?.warning" class="vs-inline-notice" role="status">{{ client.snapshot.agent.taskExtraction.warning }}</p>

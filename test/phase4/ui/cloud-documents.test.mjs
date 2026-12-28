@@ -36,7 +36,7 @@ test('agent setting is opt-in and keeps existing scope and delivery, opening per
     const f=mount(t,'AgentDialog',{},client);
     const html = await f.html();
     assert.match(html,/自动阅读云文档/);
-    assert.match(html,/id="cloud-help"[^>]*>.*开启后.*回复或重点关注规则.*新消息.*飞书云文档链接.*按权限读取.*交给模型分析/s);
+    assert.match(html,/id="cloud-help"[^>]*>.*开启后，青雀会从符合条件的新消息中识别飞书云文档链接，按权限读取内容并进行分析。/s);
     assert.equal(/type="checkbox"[^>]*checked/.test(html),enabled);
     assert.equal(calls.length,0);
     f.ui.settings.cloudDocuments = !enabled;
