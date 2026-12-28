@@ -2496,10 +2496,10 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     // Keep the archived fixture intact. Pin the new case-review contract
     // separately and still compare the complete tool and user payload.
     let mut expected = learn["request"].clone();
-    let prompt = include_str!("../learning.txt");
+    let prompt = LEARNING_PROMPT;
     assert_eq!(
         sha256(prompt),
-        "708b946eb06c601e618f46aa2b0ef04b4fc3c81ebed280d5e42173c90eddc232"
+        "a0ffb8b26f268c89398a8d3f240bdf42bf0ef9bf8dc94e3305bc6c05be41e049"
     );
     expected["messages"][0]["content"] = json!(prompt);
     assert_eq!(

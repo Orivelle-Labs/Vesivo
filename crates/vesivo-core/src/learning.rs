@@ -13,6 +13,10 @@ pub use batches::plan_binding;
 pub use dedup::learning_hints;
 mod review;
 
+pub const LEARNING_PROMPT: &str = concat!(
+    include_str!("learning/principles.txt"),
+    include_str!("learning.txt")
+);
 pub(crate) const MEMORY_CATEGORIES: [&str; 2] = ["preference", "knowledge"];
 // Both portions share one inference frame with the prompt and tool schema.
 pub(crate) const SAMPLE_BYTES: usize = 18_500;
@@ -1145,7 +1149,7 @@ impl Service {
             json!({"samples":samples,"existing":existing}).to_string()
         };
         Ok(
-            json!([{"role":"system","content":include_str!("learning.txt")},{"role":"user","content":data}]),
+            json!([{"role":"system","content":LEARNING_PROMPT},{"role":"user","content":data}]),
         )
     }
     pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {

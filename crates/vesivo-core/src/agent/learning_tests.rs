@@ -351,6 +351,127 @@ fn next(v: &mut Service, h: &Mock, body: &str) {
     v.agent_tick().unwrap()
 }
 
+fn contextual_learning_reply(v: &mut Service, h: &Mock, question: &str, reply: &str) {
+    enable(v);
+    h.push(answer("未发送的草稿"));
+    h.feed(v, incoming(PERSON, "om_question", question));
+    let mut owner = mine("om_owner", reply);
+    owner["parentId"] = json!("om_question");
+    h.feed(v, owner);
+    h.expect_extraction();
+    extraction_tests::flush(v, h);
+    assert_eq!(sample_texts(v), [json!(reply)]);
+}
+
+#[test]
+fn immediate_and_scheduled_learning_review_both_categories_from_one_reply_independently() {
+    let question = "报销提交前要核对什么？";
+    let rule = "报销提交前要核对发票占用。";
+    let preference = "我习惯先给结论，再列步骤。";
+    let reply = format!("{rule}{preference}");
+    let notes = [("knowledge", rule), ("preference", preference)].map(
+        |(category, text)| json!({"category":category,"text":text,"indices":[0],"conflict":false}),
+    );
+    let response = json!({"notes":notes}).to_string();
+    for (scheduled, keep) in [(false, "knowledge"), (true, "preference")] {
+        let (_dir, h, mut v) = setup();
+        let account = v.active_key().unwrap();
+        contextual_learning_reply(&mut v, &h, question, &reply);
+        let before = h.count();
+        if scheduled {
+            call(&mut v, "agent.learning", config(true, true));
+            h.advance(DAY + HOUR);
+            h.push(answer(&response));
+            v.agent_tick().unwrap();
+        } else {
+            next(&mut v, &h, &response);
+        }
+        let messages = h.requests.lock().unwrap()[before]["messages"].clone();
+        let instruction = s(&messages[0]["content"]);
+        assert!(instruction.contains("同一条样本") && instruction.contains("两类"));
+        let samples = parse(s(&messages[1]["content"])).unwrap();
+        assert_eq!(items(&samples).len(), 1);
+        assert_eq!(samples[0]["index"], 0);
+        assert_eq!(samples[0]["incoming"], question);
+        assert_eq!(samples[0]["actual"], reply);
+        assert_eq!(v.learning_view().unwrap()["last"]["count"], 1);
+        assert!(sample_texts(&mut v).is_empty());
+        let proposals = v.proposals(&account, None).unwrap();
+        assert_eq!(proposals.len(), 2);
+        assert_ne!(proposals[0]["memoryId"], proposals[1]["memoryId"]);
+        assert!(v.memories(&account).unwrap().is_empty());
+        for note in &proposals {
+            let expected = notes
+                .iter()
+                .find(|n| n["category"] == note["category"])
+                .unwrap();
+            assert_eq!(note["text"], expected["text"]);
+            assert_eq!(note["pending"], true);
+            assert_eq!(note["scope"], "chat");
+            assert_eq!(note["allowedChatIds"], json!([PERSON]));
+            assert_eq!(note["source"]["messageIds"], json!(["om_owner"]));
+            let source = call(
+                &mut v,
+                "memory.list",
+                json!({"section":"source","memoryId":note["memoryId"]}),
+            );
+            assert_eq!(source["messages"][0]["text"], question);
+            assert_eq!(source["messages"][1]["text"], reply);
+        }
+        let confirmed = proposals.iter().find(|m| m["category"] == keep).unwrap();
+        let dismissed = proposals.iter().find(|m| m["category"] != keep).unwrap();
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":confirmed["memoryId"]}),
+        );
+        assert_eq!(v.proposals(&account, None).unwrap(), [dismissed.clone()]);
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"dismiss","memoryId":dismissed["memoryId"]}),
+        );
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+        let saved = v.memories(&account).unwrap();
+        assert_eq!(saved.len(), 1);
+        for field in ["memoryId", "category", "source", "scope", "allowedChatIds"] {
+            assert_eq!(saved[0][field], confirmed[field]);
+        }
+        assert_eq!((h.count(), h.writes()), (before + 1, 0));
+    }
+}
+
+#[test]
+fn learning_counts_both_categories_towards_the_same_six_note_limit() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let rules = ["核对发票", "检查金额", "登记主体", "复核税率"];
+    let preferences = ["先给结论", "分条列出", "措辞简短"];
+    let mut notes = vec![];
+    for (category, texts) in [
+        ("knowledge", rules.as_slice()),
+        ("preference", preferences.as_slice()),
+    ] {
+        for text in texts {
+            notes.push(json!({"category":category,"text":text,"indices":[0],"conflict":false}));
+        }
+    }
+    let reply = format!(
+        "报销前须{}。我习惯{}。",
+        rules.join("、"),
+        preferences.join("、")
+    );
+    contextual_learning_reply(&mut v, &h, "报销该怎么处理？", &reply);
+    next(&mut v, &h, &json!({"notes":notes}).to_string());
+    assert!(s(&v.agent_snapshot().unwrap()["learning"]["error"]).contains("超过 6 条"));
+    assert!(v.proposals(&account, None).unwrap().is_empty());
+    assert_eq!(sample_texts(&mut v), [json!(reply)]);
+    next(&mut v, &h, &json!({"notes":&notes[..6]}).to_string());
+    assert_eq!(v.proposals(&account, None).unwrap().len(), 6);
+    assert!(sample_texts(&mut v).is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
 #[test]
 fn retention_keeps_one_link_to_a_selected_cached_quote_only_until_review() {
     for action in ["dismiss", "confirm"] {
@@ -2573,8 +2694,8 @@ fn learning_preserves_identical_text_in_both_categories_without_sharing_other_ch
     let request = h.requests.lock().unwrap()[0].clone();
     let instruction = s(&request["messages"][0]["content"]);
     assert!(instruction.contains("同类内排重"));
-    assert!(instruction.contains("knowledge 是知识库"));
-    assert!(instruction.contains("preference 是个人偏好"));
+    assert!(instruction.contains("knowledge（知识库）"));
+    assert!(instruction.contains("preference（个人偏好）"));
     let data = parse(s(&request["messages"][1]["content"])).unwrap();
     assert_eq!(
         data["existing"],

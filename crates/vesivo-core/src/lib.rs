@@ -40,7 +40,7 @@ pub use learning::conversation::{
     valid_summary_selection,
 };
 pub use learning::{
-    LEARNING_BATCH_LIMIT, learning_hints, plan_binding as learning_plan_binding,
+    LEARNING_BATCH_LIMIT, LEARNING_PROMPT, learning_hints, plan_binding as learning_plan_binding,
     valid_category as valid_memory_category,
 };
 pub use request::{internal_method, protective_control};
