@@ -38,10 +38,7 @@ fn normalized(messages: &[V], data: &V, now: i64) -> Option<V> {
         let mut types = Vec::new();
         for r in rows {
             let symbol = s(&r["emojiType"]);
-            if !(1..=64).contains(&symbol.len())
-                || !symbol
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            if !reaction_type(&r["emojiType"])
                 || !integer(&r["actionTimeMs"], n(&m["createTimeMs"]), now)
             {
                 return None;

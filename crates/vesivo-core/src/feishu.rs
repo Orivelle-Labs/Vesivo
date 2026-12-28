@@ -43,6 +43,7 @@ const MESSAGE_READ: &str = "im:message";
 const DIRECT_READ: &str = "im:message.p2p_msg:get_as_user";
 const GROUP_READ: &str = "im:message.group_msg:get_as_user";
 pub(crate) const REACTION_READ: &str = "im:message.reactions:read";
+pub(crate) const REACTION_WRITE: &str = "im:message.reactions:write_only";
 // Sign-in always asks for reaction access. Existing message collection can
 // still work when an older grant is missing only that context.
 pub(crate) const INBOX_SCOPES: &[&str] = &[CHAT_READ, MESSAGE_READ, DIRECT_READ, GROUP_READ];
@@ -209,13 +210,28 @@ fn retained_scopes(granted: &V) -> Vec<String> {
         .collect::<Vec<_>>();
     for scope in items(granted).iter().map(s) {
         if (TOOL_SCOPES.iter().any(|(_, a)| a.contains(&scope))
-            || matches!(scope, "calendar:calendar" | "calendar:calendar:readonly"))
+            || matches!(
+                scope,
+                "calendar:calendar" | "calendar:calendar:readonly" | REACTION_WRITE
+            ))
             && !out.iter().any(|x| x == scope)
         {
             out.push(scope.to_string());
         }
     }
     out
+}
+#[test]
+fn reaction_write_permission_is_only_preserved_when_already_granted() {
+    let ask = json!(["reactions"]);
+    let first = tool_scopes(&json!([]), &ask).unwrap();
+    assert_eq!(first, READ_SCOPES);
+    let expanded = tool_scopes(
+        &json!([REACTION_WRITE, REACTION_READ, REACTION_WRITE]),
+        &ask,
+    )
+    .unwrap();
+    assert_eq!(expanded, [READ_SCOPES, &[REACTION_WRITE]].concat());
 }
 fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
     let mut out = retained_scopes(granted);
@@ -322,7 +338,7 @@ impl Service {
             && !matches!(name, "beginLogin" | "completeLogin")
         {
             return Ok(
-                json!({"ok":false,"kind":"protocol","resultUnknown":matches!(name,"sendText"|"replyText"|"createEvent"|"inviteAttendees")}),
+                json!({"ok":false,"kind":"protocol","resultUnknown":matches!(name,"sendText"|"replyText"|"addMessageReaction"|"createEvent"|"inviteAttendees")}),
             );
         }
         Ok(r)
@@ -336,7 +352,7 @@ impl Service {
             | "cloudTables" | "cloudFields" | "cloudRecords" | "cloudView" | "cloudSlides"
             | "cloudSlidePicture" | "cloudFile" | "cloudBlocks" | "cloudMedia" | "cloudWiki"
             | "documentMeta" | "documentBody" | "getMessage" | "messageImage" | "sendText"
-            | "replyText" | "authStatus" => self.cli(name, p),
+            | "replyText" | "addMessageReaction" | "authStatus" => self.cli(name, p),
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {

@@ -206,6 +206,7 @@ try {
   let conflictOnResume = false;
   let queuedDraft;
   let focusRecovery;
+  let reactionReview;
   let reauthorizations=0;
   const reactionScope='im:message.reactions:read';
   const dismissals = [];
@@ -233,6 +234,7 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    if (reactionReview && ['snapshot','approvals.decide','tasks.inbox'].includes(request.method)) return local(reactionReview(request));
     // The archived JS service predates reactions. Project the native grant
     // without changing its saved scopes or opening a real authorization URL.
     if (request.method==='connection.authorizeTools' && request.params.capabilities.includes('reactions')) {
@@ -1358,6 +1360,84 @@ try {
   assert.equal(sends.length,1);
   await nav('概览');
   await page.locator('.vo').waitFor();
+  // The sealed JS service has no reaction writes. Exercise a native approval
+  // projection and capture only the explicit decisions sent by Vue.
+  {
+    const state=structuredClone(groupNotice);
+    const task=state.agent.tasks.find(t=>t.taskId===notice.taskId);
+    const a=state.agent.approvals.find(a=>a.taskId===task.taskId && a.status==='pending');
+    const args={chatId:task.chatId,parentMessageId:'om_reaction',emojiType:'OK'};
+    Object.assign(a,{approvalId:'reaction-old',toolName:'messages_react',incoming:'可以呀',arguments:args,
+      callId:'reaction-call',expiresAtMs:Date.now()+600000});
+    Object.assign(task,{incoming:a.incoming,mentionsAll:false,source:{type:'message',messageIds:[args.parentMessageId]},
+      pendingCalls:[{name:a.toolName,id:a.callId,arguments:args}]});
+    state.connection.scopeGranted.push(reactionScope);
+    state.agent.replySettings={scope:'both',delivery:'auto'};
+    const decisions=[];
+    reactionReview=({method,params})=>{
+      if (method==='snapshot') return state;
+      assert.equal(method,'approvals.decide');
+      decisions.push(params);
+      if (params.decision==='recheck') {
+        assert.deepEqual(params,{approvalId:'reaction-old',decision:'recheck'});
+        Object.assign(a,{approvalId:'reaction-new',status:'pending',canRecheck:false,expiresAtMs:Date.now()+600000});
+      } else {
+        assert.deepEqual(params,{approvalId:'reaction-new',decision:'approve'});
+        a.status='approved';
+        Object.assign(task,{status:'completed',reason:null,pendingCalls:[],steps:[{name:'messages_react',status:'completed'}]});
+      }
+      return state;
+    };
+    await page.evaluate(s=>globalThis.pushState(s),state);
+    await button('审阅回应').waitFor();
+    assert.equal(await inbox.locator('.proposal p').innerText(),'👌 OK');
+    await click('审阅回应');
+    const add=dialog.getByRole('button',{name:'确认添加',exact:true});
+    await add.waitFor();
+    assert.match(await dialog.innerText(),/建议表情回应.*👌 OK.*可以呀/s);
+    assert.equal(await dialog.locator('textarea,input').count(),0);
+    assert.equal(await dialog.getByRole('button',{name:'改用文字'}).isEnabled(),true);
+    await page.mouse.move(0,0);
+    await screenshot('reaction-review');
+    await add.press('Control+Enter');
+    assert.deepEqual(decisions,[]);
+    Object.assign(a,{status:'expired',canRecheck:true,expiresAtMs:Date.now()-1});
+    await page.evaluate(s=>globalThis.pushState(s),state);
+    await button('重新核对').waitFor();
+    assert.equal(await add.count(),0);
+    await click('重新核对');
+    await add.waitFor();
+    assert.deepEqual(decisions,[{approvalId:'reaction-old',decision:'recheck'}]);
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    await nav('会话');
+    await button('确认添加').waitFor();
+    assert.match(await page.locator('.vc-thread .reaction-preview').innerText(),/👌 OK.*可以呀/s);
+    assert.equal(await page.getByRole('textbox',{name:'回复草稿'}).count(),0);
+    const limited=structuredClone(state);
+    Object.assign(limited.connection,{oauthState:'partial',scopeMissing:[reactionScope],
+      scopeGranted:limited.connection.scopeGranted.filter(scope=>scope!==reactionScope)});
+    await page.evaluate(s=>globalThis.pushState(s),limited);
+    await button('补充授权').waitFor();
+    assert.equal(await button('确认添加').isDisabled(),true);
+    const beforeRepair=commands.filter(c=>c.startsWith('connection.')).length;
+    await click('补充授权');
+    await dialog.getByRole('button',{name:'前往飞书授权'}).waitFor();
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(commands.filter(c=>c.startsWith('connection.')).length,beforeRepair);
+    assert.deepEqual(decisions,[{approvalId:'reaction-old',decision:'recheck'}]);
+    await page.evaluate(s=>globalThis.pushState(s),state);
+    await button('补充授权').waitFor({state:'hidden'});
+    await click('确认添加');
+    await button('确认添加').waitFor({state:'hidden'});
+    assert.deepEqual(decisions,[{approvalId:'reaction-old',decision:'recheck'},{approvalId:'reaction-new',decision:'approve'}]);
+    assert.equal(modelRequests.length,6);
+    assert.equal(sends.length,1);
+    await nav('概览');
+    await page.locator('.vo').waitFor();
+    reactionReview=undefined;
+  }
   viewAttached=true;
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);

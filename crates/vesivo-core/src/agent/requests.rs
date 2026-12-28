@@ -768,7 +768,7 @@ impl Service {
                 t["source"]["type"] == "message"
                     && items(&t["pendingCalls"])
                         .iter()
-                        .all(|call| call["name"] == "messages_reply")
+                        .all(|call| reply_action(s(&call["name"])))
                     && (one_of(
                         &t["status"],
                         &["waiting_owner", "waiting_information", "failed"],
@@ -810,14 +810,13 @@ impl Service {
         inc(&mut t, "informationVersion", 1);
         remove(
             &mut t,
-            &[
-                "question",
-                "suggestions",
-                "autoRuleId",
-                "rewrite",
-                "ownerReactions",
-            ],
+            &["question", "suggestions", "autoRuleId", "rewrite"],
         );
+        // Dismissing a turn may confirm that the owner's *actual* reaction
+        // was sufficient. A suggested symbol exists only in the retired call.
+        if action != "dismiss" {
+            remove(&mut t, &["ownerReactions"]);
+        }
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
         self.save_context(id, &json!([]))?;
         self.save_task(&t)

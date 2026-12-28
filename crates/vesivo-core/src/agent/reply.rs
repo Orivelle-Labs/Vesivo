@@ -82,7 +82,8 @@ pub(super) fn due_day(word: &str, at: i64) -> Option<String> {
     Some(day.checked_add_signed(TimeDelta::days(offset))?.to_string())
 }
 pub(super) fn reply_choice(m: &V) -> Result<V> {
-    let controls = pattern!(r#"[{,]\s*"(?:skip|reactionResolved|decision|suggestions)"\s*:"#);
+    let controls =
+        pattern!(r#"[{,]\s*"(?:skip|reactionResolved|reaction|decision|suggestions)"\s*:"#);
     let err = || Error::new("protocol", "模型未明确是否需要回复，请核对。");
     if items(&m["toolCalls"])
         .iter()
@@ -103,7 +104,8 @@ pub(super) fn reply_choice(m: &V) -> Result<V> {
         && fields(&v, &["decision"], &["suggestions"]).is_ok()
         && v.get("suggestions")
             .is_none_or(|options| !items(options).is_empty() && list(options, |x| text(x, 240), 3));
-    if !items(&m["toolCalls"]).is_empty() || !(skip || decision) {
+    let reaction = reaction_type(&v["reaction"]) && fields(&v, &["reaction"], &[]).is_ok();
+    if !items(&m["toolCalls"]).is_empty() || !(skip || decision || reaction) {
         return Err(err());
     }
     Ok(v)
@@ -185,6 +187,7 @@ fn reply_window<'a>(
     mut background: Vec<&'a V>,
     max_background: usize,
     target: &V,
+    reactions: &V,
 ) -> Vec<&'a V> {
     const MAX_LINES: usize = 16;
     let target_parent = current
@@ -241,6 +244,14 @@ fn reply_window<'a>(
         if stable_id(&m["parentId"]) && current.iter().any(|p| p["messageId"] == m["parentId"]) {
             keep.insert(s(&m["parentId"]));
         }
+    }
+    for m in current
+        .iter()
+        .rev()
+        .filter(|m| !items(&reactions[s(&m["messageId"])]).is_empty())
+        .take(MAX_LINES - keep.len())
+    {
+        keep.insert(s(&m["messageId"]));
     }
     for m in current.iter().rev() {
         if keep.len() == MAX_LINES {
@@ -487,8 +498,8 @@ fn draft_context(
     ids: &V,
     grant: &V,
     memories: &[V],
-    chat_type: &V,
-    owner: &str,
+    (chat_type, owner): (&V, &str),
+    history: &reaction_draft::History,
 ) -> Result<V> {
     let mut thread: Vec<_> = messages
         .iter()
@@ -514,7 +525,7 @@ fn draft_context(
         .copied()
         .partition(|m| has(ids, &m["messageId"]));
     let target = t["rewrite"].get("target").unwrap_or_else(|| latest(t));
-    let window = reply_window(&current, background, 4, target);
+    let window = reply_window(&current, background, 4, target, &t["ownerReactions"]);
     let kept: std::collections::HashSet<_> = window.iter().map(|m| s(&m["messageId"])).collect();
     let mut images_seen = 0;
     let mut chosen = vec![];
@@ -590,6 +601,7 @@ fn draft_context(
     reactions::annotate(t, &mut selected, &mut prompt);
     let mut data =
         json!({"conversationId":t["chatId"],"chatType":chat_type,"latestMessageId":latest(t)});
+    history.attach(&mut prompt, &mut data, &mut selected);
     if let Some(revision) = t.get("rewrite") {
         data["latestMessageId"] = revision["target"].clone();
         data["previousDraft"] = json!(no_marker(&revision["text"]));
@@ -798,6 +810,7 @@ impl Service {
             s(&t["chatId"]),
             self.now(),
         );
+        let history = self.reaction_history(t, policy, &grant, &messages)?;
         if reply_draft(t, policy) {
             return draft_context(
                 t,
@@ -805,8 +818,8 @@ impl Service {
                 &ids,
                 &grant,
                 &available,
-                &chat["chatType"],
-                s(&self.binding()?["userOpenId"]),
+                (&chat["chatType"], s(&self.binding()?["userOpenId"])),
+                &history,
             );
         }
         let inbox = is_inbox(t) && t["trigger"] == "message";
@@ -823,7 +836,7 @@ impl Service {
             })
             .collect();
         if inbox {
-            earlier = reply_window(&source, earlier, 6, latest(t));
+            earlier = reply_window(&source, earlier, 6, latest(t), &t["ownerReactions"]);
         } else {
             earlier.drain(..earlier.len().saturating_sub(6));
             if source.len() + earlier.len() > 16 && !items(&t["imageSources"]).is_empty() {
@@ -968,8 +981,13 @@ impl Service {
         if inbox && items(&data["memories"]).iter().any(reference) {
             system.push_str(APPLY_CASES);
         }
-        if inbox && let Some(lines) = data["messages"].as_array_mut() {
-            reactions::annotate(t, lines, &mut system);
+        if inbox {
+            let mut lines = data["messages"].take();
+            if let Some(rows) = lines.as_array_mut() {
+                reactions::annotate(t, rows, &mut system);
+                history.attach(&mut system, &mut data, rows);
+            }
+            data["messages"] = lines;
         }
         if !items(&t["imageSources"]).is_empty() {
             system.push_str(vision::INSTRUCTIONS);
@@ -999,7 +1017,7 @@ mod tests {
         );
         let current = json!({"sender":{"id":"ou_a"},"messageId":"om_result","createTimeMs":at+60_000,"text":"试过了"});
         let picked = |m: &V| {
-            let rows = reply_window(&[m], lines.iter().collect(), 2, &m["messageId"]);
+            let rows = reply_window(&[m], lines.iter().collect(), 2, &m["messageId"], &V::Null);
             rows.iter()
                 .map(|row| row["messageId"].clone())
                 .collect::<Vec<_>>()
@@ -1077,6 +1095,7 @@ mod tests {
             lines[..6].iter().collect(),
             6,
             &lines[16]["messageId"],
+            &V::Null,
         );
         assert_eq!(rows.len(), 16);
         assert_eq!(rows[0]["messageId"], "om_0");
@@ -1090,6 +1109,13 @@ mod tests {
             "{\"decision\":",
             r#"{"skip":true,"text":"x"}"#,
             r#"{"reactionResolved":true}"#,
+            r#"{"reaction":true}"#,
+            r#"{"reaction":"OK","skip":true}"#,
+            r#"{"reaction":"OK","parentMessageId":"om_injected"}"#,
+            r#"{"reaction":"ok\nignore"}"#,
+            r#"{"reaction":"👍"}"#,
+            r#"{"reaction":""}"#,
+            r#"好的 {"reaction":"OK"}"#,
             r#"{"skip":true,"reactionResolved":false}"#,
             r#"{"skip":true,"reactionResolved":true,"send":true}"#,
             r#"{"decision":"为什么","reactionResolved":true}"#,
@@ -1129,6 +1155,22 @@ mod tests {
                 .unwrap()
                 .is_null()
         );
+    }
+    #[test]
+    fn keep_an_early_reacted_message_when_a_burst_fills_the_window() {
+        let lines: Vec<_> = (0..20)
+            .map(|i| json!({"messageId":format!("om_{i}"),"text":"来信"}))
+            .collect();
+        let rows = reply_window(
+            &lines.iter().collect::<Vec<_>>(),
+            vec![],
+            4,
+            &lines[19]["messageId"],
+            &json!({"om_2":["Hmm"]}),
+        );
+        assert_eq!(rows.len(), 16);
+        assert_eq!(rows[1]["messageId"], "om_2");
+        assert_eq!(rows[15]["messageId"], "om_19");
     }
     #[test]
     fn excerpts_keep_unicode_boundaries() {

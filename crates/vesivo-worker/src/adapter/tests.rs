@@ -342,6 +342,155 @@ fn read_status_is_user_only_bounded_and_keeps_unknown_ids_unknown() {
         "protocol"
     );
 }
+fn reaction_addition(dry: bool) -> V {
+    json!({"messageId":"om_synthetic","userOpenId":"ou_me","emojiType":"OK_2-x","dryRun":dry})
+}
+
+#[test]
+fn reaction_addition_is_one_fixed_user_write_without_identity_or_query_parameters() {
+    let name = "addMessageReaction";
+    let p = reaction_addition(false);
+    let plan = cli(name, &p);
+    assert!(plan.write && !plan.dry);
+    assert_eq!(
+        plan.args,
+        [
+            "api",
+            "POST",
+            "/open-apis/im/v1/messages/om_synthetic/reactions",
+            "--as",
+            "user",
+            "--format",
+            "json",
+            "--data",
+            "-"
+        ]
+    );
+    assert_eq!(
+        body(&plan),
+        json!({"reaction_type":{"emoji_type":"OK_2-x"}})
+    );
+    for key in p.as_object().unwrap().keys() {
+        let mut bad = p.clone();
+        bad.as_object_mut().unwrap().remove(key);
+        assert!(build::plan(name, &bad).is_none(), "{key}");
+    }
+    for (key, value) in [
+        ("messageId", json!("om_../x")),
+        ("messageId", json!(format!("om_{}", "a".repeat(158)))),
+        ("userOpenId", json!("ou_")),
+        ("userOpenId", json!(format!("ou_{}", "a".repeat(158)))),
+        ("emojiType", json!("")),
+        ("emojiType", json!("👍")),
+        ("emojiType", json!("OK ")),
+        ("emojiType", json!("a".repeat(65))),
+        ("dryRun", json!("true")),
+        ("dryRun", V::Null),
+        ("params", json!({})),
+    ] {
+        let mut bad = p.clone();
+        bad[key] = value;
+        assert!(build::plan(name, &bad).is_none(), "{bad}");
+    }
+    let mut boundary = p;
+    boundary["emojiType"] = json!("a".repeat(64));
+    assert!(build::plan(name, &boundary).is_some());
+    let scopes = json!({"scopes":["im:message.reactions:write_only"]});
+    assert_eq!(cli("beginLogin", &scopes).args[5], scopes["scopes"][0]);
+}
+
+#[test]
+fn reaction_addition_preview_requires_the_exact_user_request() {
+    let name = "addMessageReaction";
+    let p = reaction_addition(true);
+    let plan = cli(name, &p);
+    assert!(plan.write && plan.dry);
+    let mut expected = cli(name, &reaction_addition(false));
+    expected.args.push("--dry-run".into());
+    assert_eq!(plan.args, expected.args);
+    assert_eq!(body(&plan), body(&expected));
+    let api = json!({"method":"POST","url":plan.args[2],"body":body(&plan)});
+    let data = json!({"api":[api],"context":{"app_id":"cli_synthetic"}});
+    let preview = |data: V| {
+        parse(
+            name,
+            &p,
+            json!({"ok":true,"identity":"user","dry_run":true,"data":data}),
+            "",
+            0,
+        )
+    };
+    let mut raw = data.clone();
+    raw["context"]["user_open_id"] = json!("ou_me");
+    raw["diagnostic"] = json!("PRIVATE");
+    assert_eq!(
+        preview(raw),
+        json!({"ok":true,"kind":"success","identity":"user","data":{"preview":data},"meta":{"dryRun":true}})
+    );
+    assert_eq!(envelope(name, &p, data), stopped("protocol", false));
+    assert_eq!(
+        preview(json!({"api":[api,api]})),
+        stopped("protocol", false)
+    );
+    for (field, value) in [
+        ("params", json!({"user_id_type":"open_id"})),
+        ("method", json!("GET")),
+        ("url", json!("/open-apis/im/v1/messages/om_other/reactions")),
+        ("body", json!({"reaction_type":{"emoji_type":"OTHER"}})),
+    ] {
+        let mut bad = api.clone();
+        bad[field] = value;
+        assert_eq!(preview(json!({"api":[bad]})), stopped("protocol", false));
+    }
+}
+
+#[test]
+fn reaction_addition_verifies_the_owner_and_emoji_before_confirming_a_write() {
+    let name = "addMessageReaction";
+    let p = reaction_addition(false);
+    let receipt = json!({"reaction_id":"ZCaCIjUBVVWSrm5L-3ZTw_xxx",
+        "operator":{"operator_type":"user","operator_id":"ou_me"},
+        "action_time":"1730000000123","reaction_type":{"emoji_type":"OK_2-x"},"other":"PRIVATE"});
+    let expected = ok(
+        json!({"messageId":"om_synthetic","emojiType":"OK_2-x","actionTimeMs":1730000000123u64}),
+    );
+    assert_eq!(envelope(name, &p, receipt.clone()), expected);
+    let mut numeric = receipt.clone();
+    numeric["action_time"] = json!(1730000000123u64);
+    assert_eq!(envelope(name, &p, numeric), expected);
+    for (path, value) in [
+        ("/reaction_id", V::Null),
+        ("/reaction_id", json!("")),
+        ("/reaction_id", json!("bad\nid")),
+        ("/reaction_id", json!("x".repeat(4097))),
+        ("/operator/operator_type", json!("app")),
+        ("/operator/operator_id", json!("ou_other")),
+        ("/action_time", json!("0")),
+        ("/action_time", json!(-1)),
+        ("/action_time", json!("1.5")),
+        ("/action_time", json!("9007199254740992")),
+        ("/reaction_type/emoji_type", json!("ok_2-x")),
+    ] {
+        let mut bad = receipt.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert_eq!(envelope(name, &p, bad), stopped("protocol", true), "{path}");
+    }
+    let mut wrong_message = receipt.clone();
+    wrong_message["message_id"] = json!("om_other");
+    assert_eq!(envelope(name, &p, wrong_message), stopped("protocol", true));
+    for raw in [
+        json!({"ok":true,"identity":"bot","data":receipt}),
+        json!({"ok":true,"identity":"user","dry_run":true,"data":receipt}),
+        json!({"ok":true,"identity":"user","data":{}}),
+    ] {
+        assert_eq!(parse(name, &p, raw, "", 0), stopped("protocol", true));
+    }
+    assert_eq!(
+        parse::handle(name, &p, &cli(name, &p), Err(Fault::Interrupted)),
+        stopped("unknown", true)
+    );
+}
+
 #[test]
 fn reactions_are_one_fixed_read_only_batch_without_an_operator_or_emoji_filter() {
     let name = "messageReactions";

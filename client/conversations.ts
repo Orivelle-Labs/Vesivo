@@ -20,6 +20,25 @@ export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?
 type DraftText = { body: string; learn: boolean };
 export type ReplyEdit = DraftText & { redo?: DraftText; instruction?: string };
 
+export function reactionFor(item: ConversationItem) {
+  const a = item.approval ?? item.heldDraft;
+  return a?.toolName === 'messages_react' ? a : undefined;
+}
+
+// Display only. The original Feishu identifier stays bound to the approval.
+export function reactionLabel(type: unknown) {
+  switch (type) {
+    case 'OK': return '👌 OK';
+    case 'THUMBSUP': return '👍 点赞';
+    case 'SMILE': return '🙂 微笑';
+    default: return typeof type === 'string' ? type : '';
+  }
+}
+
+function replyTool(name: unknown) {
+  return name === 'messages_reply' || name === 'messages_react';
+}
+
 export function unreadCount(chat: Chat) {
   if (chat.muted || chat.activity?.kind !== 'message') return 0;
   return chat.activity.unreadCount ?? 0;
@@ -35,6 +54,8 @@ function handledReason(task: ConversationTask) {
   if (task.reason === '本人确认无需处理') return '无需回复';
   if (task.reason) return task.reason;
   if (task.pauseSource === 'takeover') return '已接管';
+  if (task.status === 'completed' && task.steps?.some(step => step.status === 'completed'
+      && (step.name === 'messages_react' || step.name === 'messages_react_reconcile'))) return '已回应';
   if (task.status === 'completed' && task.steps?.some(step => step.name === 'messages_reply'
       && (step.result as {status?:string} | undefined)?.status === 'verified')) return '已回复';
   return task.status === 'cancelled' ? '已取消' : '已完成';
@@ -93,7 +114,7 @@ function attachmentProgress(t?: ConversationTask) {
 // exact decision version or approval digest, never this presentation key.
 export function reviewIdentity(item: ConversationItem) {
   const t = item.task;
-  if (!t || !conversationTask(t) || item.approval && item.approval.toolName !== 'messages_reply') return item.key;
+  if (!t || !conversationTask(t) || item.approval && !replyTool(item.approval.toolName)) return item.key;
   return JSON.stringify([item.chatId, t.taskId, t.source?.messageIds?.at(-1)]);
 }
 
@@ -124,7 +145,7 @@ export function progressLabel(t?: ConversationTask) {
 
 export function canRequestDraft(t?: ConversationTask, policy?: AgentPolicy) {
   if (!t || !conversationTask(t) || !['waiting_owner','waiting_information','failed'].includes(t.status) && t.pauseSource!=='reply_declined'
-    || t.pendingCalls?.some(call=>(call as {name?:string})?.name!=='messages_reply')) return false;
+    || t.pendingCalls?.some(call=>!replyTool((call as {name?:string})?.name))) return false;
   return !!policy?.draftOnly || t.businessKey.startsWith('focus-reply:')
     || !!policy?.actions?.includes('reply');
 }
@@ -173,7 +194,7 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
   if (t.ownerReview === 'draft_failed') return {kind:'retry',label:'起草未完成',prompt:t.reason || '没有生成回复，来信已保留。'};
   if (t.question?.trim()) return {kind:'question',label:canRequestDraft(t,policy)?'待起草':'待补充',prompt:t.question.trim()};
   if (t.status === 'waiting_owner' && (t.hasPendingCalls || t.pendingCalls?.length)) {
-    if (t.pendingCalls?.some(c => (c as {name?:string})?.name !== 'messages_reply'))
+    if (t.pendingCalls?.some(c => !replyTool((c as {name?:string})?.name)))
       return {kind:'pending',label:'待处理',prompt:'来信仍待处理，请查看详情。'};
     return {kind:'redraft',label:'待处理',prompt:'暂无可用草稿，来信仍待处理。'};
   }
@@ -184,6 +205,7 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
 }
 
 export function reviewLabel(item: ConversationItem) {
+  if (reactionFor(item)) return '待回应';
   if (item.approval) return item.approval.toolName === 'messages_reply' ? '待回复' : '待审批';
   return item.review?.label || '待处理';
 }
@@ -224,21 +246,27 @@ export function pendingApproval(a:AgentApproval, now:number) {
   return a.status === 'pending' && a.expiresAtMs > now;
 }
 
-function heldReply(a:AgentApproval, t:ConversationTask, chat:Chat | undefined, policy:AgentPolicy | undefined, now:number) {
-  if (a.toolName !== 'messages_reply' || !a.callId || !a.digest || !a.approvalId
-    || !(a.status==='pending' || a.status==='expired' && a.canRecheck)
-    || !(a.expiresAtMs > 0 && a.expiresAtMs <= now)
+function boundReply(a:AgentApproval, t:ConversationTask, chat:Chat | undefined, policy:AgentPolicy | undefined, now:number) {
+  if (!replyTool(a.toolName) || !a.callId || !a.digest || !a.approvalId
     || t.status!=='waiting_owner' || t.ownerReview || t.source?.type!=='message'
     || t.informationVersion==null || a.informationVersion!==t.informationVersion
-    || a.chatId!==t.chatId || a.arguments?.chatId!==t.chatId || typeof a.arguments.text!=='string'
+    || a.chatId!==t.chatId || a.arguments?.chatId!==t.chatId
     || !chat?.selected || !chat.selectable || chat.paused || chat.takenOver || chat.decision!=='allowed'
     || chat.expiresAtMs!=null && chat.expiresAtMs<=now
     || !policy?.enabled || policy.takenOver || policy.readBlocked || policy.policyId!==a.policyId
     || policy.version!==a.policyVersion || policy.expiresAtMs!=null && policy.expiresAtMs<=now) return false;
   const target = a.arguments.parentMessageId ?? t.source.messageIds.at(-1);
   if (typeof target!=='string' || !t.source.messageIds.includes(target)) return false;
-  const call = t.pendingCalls?.[0] as {id?:string; name?:string} | undefined;
-  return t.pendingCalls ? t.pendingCalls.length===1 && call?.name==='messages_reply' && call.id===a.callId
+  const call = t.pendingCalls?.[0] as {id?:string; name?:string; arguments?:Record<string,unknown>} | undefined;
+  if (a.toolName === 'messages_react') {
+    const args = a.arguments;
+    if (!t.businessKey?.startsWith('inbox:') || !policy.actions?.includes('reply') || t.source.messageIds.length!==1
+      || !target || args.parentMessageId!==target || !(a.incoming || t.incoming)?.trim()
+      || Object.keys(args).length!==3 || typeof args.emojiType!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(args.emojiType)) return false;
+    if (call?.arguments && (call.arguments.chatId!==args.chatId || call.arguments.parentMessageId!==target
+      || call.arguments.emojiType!==args.emojiType)) return false;
+  } else if (typeof a.arguments.text!=='string') return false;
+  return t.pendingCalls ? t.pendingCalls.length===1 && call?.name===a.toolName && call.id===a.callId
     : !!t.hasPendingCalls;
 }
 
@@ -262,13 +290,17 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
           || task.chatId !== approval.chatId
           || approval.informationVersion != null && task.informationVersion != null
             && approval.informationVersion !== task.informationVersion)) continue;
-    if (!pendingApproval(approval, now)) {
-      if (task && heldReply(approval, task, byChatId.get(task.chatId), byChatPolicy.get(task.chatId), now))
+    const pending = pendingApproval(approval, now);
+    if ((!pending || approval.toolName === 'messages_react') && (!task ||
+        !boundReply(approval, task, byChatId.get(task.chatId), byChatPolicy.get(task.chatId), now))) continue;
+    if (!pending) {
+      if (task && (approval.status==='pending' || approval.status==='expired' && approval.canRecheck)
+          && approval.expiresAtMs > 0 && approval.expiresAtMs <= now)
         held.set(task.taskId,approval);
       continue;
     }
     reviewing.add(approval.taskId);
-    const reply = approval.toolName === 'messages_reply';
+    const reply = replyTool(approval.toolName);
     (reply ? replies : decisions).push({
       key: approvalKey(approval),
       chatId: approval.chatId, task, approval, time: task?.updatedAtMs || 0,
@@ -288,7 +320,9 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
       decisions.push({
         key: approvalKey(draft), chatId:task.chatId, task, time:task.updatedAtMs, heldDraft:draft,
         summary:draft.incoming || task.incoming || '待核对回复',
-        review:{kind:'recheck',label:'待回复',prompt:'已保留草稿，发送前请重新核对。'},
+        review:draft.toolName === 'messages_react'
+          ? {kind:'recheck',label:'待回应',prompt:'表情建议已过期，请重新核对。'}
+          : {kind:'recheck',label:'待回复',prompt:'已保留草稿，发送前请重新核对。'},
       });
       continue;
     }
