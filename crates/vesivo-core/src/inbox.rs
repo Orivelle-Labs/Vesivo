@@ -52,6 +52,26 @@ fn integer(v: &V, min: i64, max: i64) -> bool {
     v.as_i64()
         .is_some_and(|i| i >= min && i <= max.min(9_007_199_254_740_991))
 }
+// Intersect the platform timestamp with the possible time of the action.
+// Only second-resolution values have an upper bound, never beyond that second.
+pub(crate) fn reaction_time(
+    row: &V,
+    from: i64,
+    until: i64,
+) -> Option<std::ops::RangeInclusive<i64>> {
+    let raw = &row["actionTimeMs"];
+    if !integer(raw, 1, until) {
+        return None;
+    }
+    let at = n(raw);
+    let last = match row.get("actionTimeMaxMs") {
+        None => at,
+        Some(max) if at % 1000 == 0 && integer(max, at, at + 999) => n(max),
+        _ => return None,
+    };
+    let range = at.max(from)..=last.min(until);
+    (!range.is_empty()).then_some(range)
+}
 pub(crate) fn platform_id(value: &V, prefix: &str) -> bool {
     s(value).strip_prefix(prefix).is_some_and(|v| {
         !v.is_empty()

@@ -39,7 +39,7 @@ fn normalized(messages: &[V], data: &V, now: i64) -> Option<V> {
         for r in rows {
             let symbol = s(&r["emojiType"]);
             if !reaction_type(&r["emojiType"])
-                || !integer(&r["actionTimeMs"], n(&m["createTimeMs"]), now)
+                || inbox::reaction_time(r, n(&m["createTimeMs"]), now).is_none()
             {
                 return None;
             }

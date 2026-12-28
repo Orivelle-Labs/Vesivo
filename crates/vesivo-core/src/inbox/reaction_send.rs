@@ -1,6 +1,7 @@
 //! A reaction has no platform idempotency key. Only the coordinator can claim
 //! an operation for dispatch. Every later check is a read of that same message.
 use super::*;
+use std::ops::RangeInclusive;
 
 fn emoji(value: &V) -> bool {
     let symbol = s(value);
@@ -66,7 +67,7 @@ fn receipt(op: &V, status: &str, kind: &str) -> V {
 
 #[derive(Debug, PartialEq)]
 enum Dispatch<'a> {
-    Accepted(i64),
+    Accepted(RangeInclusive<i64>),
     Rejected(&'a str),
     Unknown,
 }
@@ -89,25 +90,34 @@ fn dispatch_result<'a>(op: &V, result: &'a V, now: i64) -> Dispatch<'a> {
         || result["identity"] != "user"
         || data["messageId"] != op["arguments"]["parentMessageId"]
         || data["emojiType"] != op["arguments"]["emojiType"]
-        || !integer(&data["actionTimeMs"], n(&op["createdAtMs"]), now)
     {
         return Dispatch::Unknown;
     }
-    Dispatch::Accepted(n(&data["actionTimeMs"]))
+    reaction_time(data, n(&op["createdAtMs"]), now).map_or(Dispatch::Unknown, Dispatch::Accepted)
 }
 
-fn matches_readback(rows: &V, op: &V, exact: Option<i64>, now: i64) -> bool {
+fn matches_readback(rows: &V, op: &V, accepted: Option<RangeInclusive<i64>>, now: i64) -> bool {
     let Some(rows) = rows.as_array() else {
         return false;
     };
     let mut found = false;
     for row in rows {
-        if !emoji(&row["emojiType"]) || !integer(&row["actionTimeMs"], 1, now) {
+        let Some(observed) = reaction_time(row, 1, now) else {
+            return false;
+        };
+        if !emoji(&row["emojiType"]) {
             return false;
         }
         if row["emojiType"] == op["arguments"]["emojiType"] {
-            let at = n(&row["actionTimeMs"]);
-            if found || at < n(&op["createdAtMs"]) || exact.is_some_and(|time| at != time) {
+            // Both timestamps must describe the same instant. Without a
+            // receipt, a partial second cannot prove the write came first.
+            let matches = match &accepted {
+                Some(window) => {
+                    observed.start() <= window.end() && window.start() <= observed.end()
+                }
+                None => *observed.start() >= n(&op["createdAtMs"]),
+            };
+            if found || !matches {
                 return false;
             }
             found = true;
@@ -214,7 +224,7 @@ impl Service {
         if !existing.is_empty() {
             if !existing.iter().all(|r| {
                 emoji(&r["emojiType"])
-                    && integer(&r["actionTimeMs"], n(&source["createTimeMs"]), self.now())
+                    && reaction_time(r, n(&source["createTimeMs"]), self.now()).is_some()
             }) {
                 return Err(safe_error("protocol"));
             }
@@ -230,12 +240,17 @@ impl Service {
         Ok(Some((op, request)))
     }
 
-    fn verify_reaction(&mut self, op: &V, ctx: &V, exact: Option<i64>) -> Result<bool> {
+    fn verify_reaction(
+        &mut self,
+        op: &V,
+        ctx: &V,
+        accepted: Option<RangeInclusive<i64>>,
+    ) -> Result<bool> {
         let mid = s(&op["arguments"]["parentMessageId"]);
         let rows =
             self.read_reply_reactions(s(&ctx["policy"]["readGrantId"]), s(&op["chatId"]), &[mid])?;
         self.reaction_operation(ctx, ctx["toolName"] == "messages_react_reconcile")?;
-        Ok(matches_readback(&rows[mid], op, exact, self.now()))
+        Ok(matches_readback(&rows[mid], op, accepted, self.now()))
     }
 
     pub(crate) fn reaction_tool(&mut self, name: &str, args: &V, ctx: &V) -> Result<V> {
@@ -247,16 +262,16 @@ impl Service {
             self.reaction_source(ctx)?;
             // A later addition of the same emoji is a different action. Only
             // a write with no platform receipt can use the operation window.
-            let exact = if op["status"] == "accepted" {
-                let at = &op["result"]["data"]["actionTimeMs"];
-                if !integer(at, n(&op["createdAtMs"]), self.now()) {
+            let accepted = if op["status"] == "accepted" {
+                let data = &op["result"]["data"];
+                let Some(window) = reaction_time(data, n(&op["createdAtMs"]), self.now()) else {
                     return Ok(receipt(&op, "unknown", "unknown"));
-                }
-                Some(n(at))
+                };
+                Some(window)
             } else {
                 None
             };
-            return Ok(if self.verify_reaction(&op, ctx, exact)? {
+            return Ok(if self.verify_reaction(&op, ctx, accepted)? {
                 receipt(&op, "verified", "success")
             } else {
                 receipt(&op, "unknown", "unknown")
@@ -283,12 +298,22 @@ impl Service {
         Ok(match dispatch_result(&op, &result, self.now()) {
             Dispatch::Rejected(kind) => receipt(&op, "rejected", kind),
             Dispatch::Unknown => receipt(&op, "unknown", "unknown"),
-            Dispatch::Accepted(at) => {
-                if self.verify_reaction(&op, ctx, Some(at)).unwrap_or(false) {
+            Dispatch::Accepted(window) => {
+                let latest = *window.end();
+                if self
+                    .verify_reaction(&op, ctx, Some(window))
+                    .unwrap_or(false)
+                {
                     receipt(&op, "verified", "success")
                 } else {
                     let mut pending = receipt(&op, "accepted", "unknown");
-                    pending["data"]["actionTimeMs"] = json!(at);
+                    let data = &result["data"];
+                    pending["data"]["actionTimeMs"] = data["actionTimeMs"].clone();
+                    // Retrying a read must never widen the original receipt
+                    // to include a later re-addition in the same second.
+                    if data.get("actionTimeMaxMs").is_some() {
+                        pending["data"]["actionTimeMaxMs"] = json!(latest);
+                    }
                     pending
                 }
             }
@@ -345,7 +370,7 @@ mod tests {
             "emojiType":"OK","actionTimeMs":1100}});
         assert_eq!(
             dispatch_result(&op, &accepted, 1200),
-            Dispatch::Accepted(1100)
+            Dispatch::Accepted(1100..=1100)
         );
         let denied = json!({"ok":false,"kind":"permission","resultUnknown":false});
         assert_eq!(
@@ -376,14 +401,42 @@ mod tests {
     }
 
     #[test]
+    fn reaction_precision_only_allows_the_original_second_and_intersecting_times() {
+        let op = json!({"createdAtMs":1_216,"arguments":{"emojiType":"OK"}});
+        let second = json!({"emojiType":"OK","actionTimeMs":1000,"actionTimeMaxMs":1999});
+        let ms = |at| json!({"emojiType":"OK","actionTimeMs":at});
+        let window = reaction_time(&second, 1216, 1500).unwrap();
+        assert_eq!(window, 1216..=1500);
+        assert!(reaction_time(&ms(1000), 1216, 1500).is_none());
+        assert!(reaction_time(&second, 2000, 3000).is_none());
+        assert!(reaction_time(&second, 1, 999).is_none());
+        for bad in [
+            json!({"actionTimeMs":1001,"actionTimeMaxMs":1999}),
+            json!({"actionTimeMs":1000,"actionTimeMaxMs":2000}),
+            json!({"actionTimeMs":1000,"actionTimeMaxMs":999}),
+            json!({"actionTimeMs":1000,"actionTimeMaxMs":"1999"}),
+        ] {
+            assert!(reaction_time(&bad, 1, 3000).is_none());
+        }
+        let check = |row, receipt| matches_readback(&json!([row]), &op, receipt, 2500);
+        assert!(check(second.clone(), Some(1300..=1300)));
+        assert!(!check(second.clone(), None));
+        assert!(!check(second, Some(2000..=2000)));
+        assert!(check(ms(1300), Some(window.clone())));
+        assert!(!check(ms(1215), Some(window.clone())));
+        assert!(!check(ms(1501), Some(window)));
+        assert!(!check(ms(1301), Some(1300..=1300)));
+    }
+
+    #[test]
     fn reaction_readback_binds_exact_receipt_or_the_original_operation_for_reconciliation() {
         let op = json!({"operationId":"op","createdAtMs":1000,"chatId":"oc_chat",
             "arguments":{"emojiType":"OK","parentMessageId":"om_peer"}});
         let row = json!({"emojiType":"OK","actionTimeMs":1100});
         let rows = json!([row]);
-        assert!(matches_readback(&rows, &op, Some(1100), 1200));
+        assert!(matches_readback(&rows, &op, Some(1100..=1100), 1200));
         assert!(matches_readback(&rows, &op, None, 1200));
-        assert!(!matches_readback(&rows, &op, Some(1101), 1200));
+        assert!(!matches_readback(&rows, &op, Some(1101..=1101), 1200));
         for bad in [
             V::Null,
             json!([]),
