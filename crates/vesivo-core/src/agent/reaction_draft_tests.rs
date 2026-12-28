@@ -464,7 +464,7 @@ fn a_follow_up_or_an_explicit_text_request_cannot_receive_a_single_reaction_inst
 #[test]
 fn a_failed_or_unconfirmed_platform_write_does_not_count_as_a_verified_reaction() {
     for rejected in [false, true] {
-        let (_dir, h, mut v) = setup();
+        let (dir, h, mut v) = setup();
         let a = propose(&h, &mut v);
         *h.reaction_result.lock().unwrap() = if rejected {
             json!({"ok":false,"kind":"permission"})
@@ -490,7 +490,15 @@ fn a_failed_or_unconfirmed_platform_write_does_not_count_as_a_verified_reaction(
             }
         );
         if !rejected {
-            for (emoji, at) in [(SYMBOL, h.now() - 1), ("Other", h.now())] {
+            let original = h.now();
+            drop(v);
+            v = restore(&dir, &h);
+            h.advance(1000);
+            for (emoji, at) in [
+                (SYMBOL, original - 1),
+                ("Other", original),
+                (SYMBOL, h.now()),
+            ] {
                 h.reactions.lock().unwrap()[MSG] = json!([{"emojiType":emoji,"actionTimeMs":at}]);
                 call(
                     &mut v,
@@ -499,6 +507,14 @@ fn a_failed_or_unconfirmed_platform_write_does_not_count_as_a_verified_reaction(
                 );
                 assert_eq!(v.agent_task(id).unwrap()["status"], "unknown");
             }
+            h.reactions.lock().unwrap()[MSG] =
+                json!([{"emojiType":SYMBOL,"actionTimeMs":original}]);
+            call(
+                &mut v,
+                "tasks.control",
+                json!({"taskId":id,"action":"resume"}),
+            );
+            assert_eq!(v.agent_task(id).unwrap()["status"], "completed");
         }
         assert_eq!(
             request(&mut v, "approvals.decide", confirm(&a))["ok"],
