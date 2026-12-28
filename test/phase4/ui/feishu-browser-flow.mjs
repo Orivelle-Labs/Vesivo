@@ -563,7 +563,7 @@ try {
   await page.goto('https://vesivo.test/');
   await click('开始连接');
   await button('前往飞书授权').waitFor();
-  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(await dialog.locator('input[type="checkbox"], .login-security').count(),0);
   assert.match(await dialog.innerText(),/继续即同意在本机独立保存飞书登录凭据/);
   await screenshot('start');
   await click('前往飞书授权');
@@ -594,8 +594,24 @@ try {
     assert.equal(await button('前往飞书授权').count(),0);
     await screenshot('dpop-'+dpopFailure);
   }
+  assert.equal(await button('重新申请授权').count(),1);
+  // A failed first login can reuse the configured app, even if an earlier
+  // version had requested a strict grant. The worker owns the next policy.
+  const retryView=structuredClone(authView);
+  Object.assign(retryView.connection,{dpopFailure:'issuance',bearerRecovery:'single',dpopMode:'required',
+    diagnosticId:randomUUID(),reason:'飞书仅返回普通凭据（Bearer）。'});
+  await page.evaluate(s=>globalThis.pushState(s),retryView);
+  await button('稍后再说').waitFor();
+  assert.equal(await dialog.locator('.cbody h2').innerText(),'飞书授权未完成');
+  assert.equal(await dialog.getByRole('alert').innerText(),'请重新授权以连接飞书。');
+  assert.deepEqual(await dialog.locator('.cbody button').allInnerTexts(),['前往飞书授权','稍后再说']);
+  assert.equal(await dialog.locator('details,input').count(),0);
+  await screenshot('feishu-reauthorize');
+  await click('稍后再说'); await dialog.waitFor({state:'hidden'});
+  assert.equal(pages.length,2);
+  await page.locator('.vs-connection').click(); await button('稍后再说').waitFor();
   assert.equal(commands.filter(c=>c==='connection.start').length,beforeDpop);
-  await click('重新申请授权'); await until(() => polls === 2);
+  await click('前往飞书授权'); await until(() => polls === 2);
   assert.equal(reauthorizations,1);
   assert.equal(service.connection.attemptId,authView.connection.attemptId);
   assert.deepEqual(pages,['open.feishu.cn','accounts.feishu.cn','accounts.feishu.cn']);
@@ -2359,6 +2375,8 @@ try {
   await click('收起');assert.deepEqual(await dimensions(),geometry);
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
+  // Re-enabling motion restarts vs-arrive. Measure the card once its parent stops translating.
+  await page.locator('.vs-content > .memory').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
   await toggleGroup(preferences,true);
   await toggleGroup(preferences,false);
   await page.getByRole('searchbox',{name:'搜索记忆'}).fill('知识记录 0');
