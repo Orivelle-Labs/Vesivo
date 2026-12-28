@@ -71,6 +71,12 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
     if (held && p.taskId==='meeting') { changed(); await held.promise; }
     const msg={messageId:'om_'+t.taskId,chatId:t.chatId,createTimeMs:at(10,25),source:'self_unattributed',text:t.instruction};
     const peer={messageId:'om_peer',chatId:t.chatId,createTimeMs:at(10,23),source:'peer',senderName:'林悦',text:'今天下班前能把本周的进展和下周计划发到群里吗？'};
+    if (t.taskId==='meeting' && t.source.messageIds.includes('om_done')) {
+      return result({...t,sourceMessages:[
+        {...peer,senderName:'陈清',text:'会议室预订信息有变，能帮忙核对一下吗？'},msg,
+        {...msg,messageId:'om_done',createTimeMs:at(10,26),text:'这个已更新了'},
+      ]});
+    }
     return {ok:true,requestId,revision,data:{...t,sourceMessages:t.taskId==='report'?[peer,msg]:[msg]}};
   }
   assert.equal(expectedRevision,state.revision);
@@ -97,6 +103,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
         assert.equal(p.version,t.localVersion);receipt.taskId=t.taskId;
         if (p.action==='edit') Object.assign(t,{title:p.title,note:p.note,dueDay:p.dueDay,dueAtMs:p.dueAtMs});
         else t.status=({complete:'completed',remove:'cancelled',reopen:'waiting_information',pause:'paused',resume:'waiting_information'})[p.action];
+        if (p.action==='reopen') t.result=null;
       }
     }
   } else if (method==='tasks.create') {
@@ -234,6 +241,37 @@ try {
   await heading('整理并发送项目周报');
   assert.ok(!(await el('.right').innerText()).includes('核对一下会议室'));
   assert.equal(mutations.length,0);
+  // An automatic completion arrives while the personal task is selected.
+  const meeting = work.find(t=>t.taskId==='meeting');
+  await click('查看 '+meeting.title);
+  await heading(meeting.title);
+  const beforeCount = state.agent.overview.openCount;
+  const beforeWrites = mutations.length;
+  Object.assign(meeting,{status:'completed',source:{type:'owner_gui',messageIds:['om_meeting','om_done']},
+    lastProgress:'这个已更新了',result:{summary:'根据你在飞书的回复标记完成。',evidence:{source:'owner_message',messageIds:['om_done'],atMs:at(10,26)}},
+    localVersion:'c'.repeat(64),updatedAtMs:Date.now()});
+  state.agent.workVersion++;
+  await push();
+  await button('查看 '+meeting.title).waitFor({state:'detached'});
+  assert.equal(await el('.vs-nav-item.is-active .vs-nav-count').innerText(),String(beforeCount-1));
+  await tab('done');
+  await click('查看 '+meeting.title);
+  await el('.right .msg').filter({hasText:'完成依据'}).getByText('这个已更新了',{exact:true}).waitFor();
+  await el('.right .msg').filter({hasText:'我的原话'}).getByText(meeting.instruction,{exact:true}).waitFor();
+  await el('.right .props').getByText('今天 10:26 完成',{exact:true}).waitFor();
+  assert.equal(mutations.length,beforeWrites);
+  await search.fill('会议室');
+  await shot('completed-from-reply');
+  await search.fill('');
+  await click('重新打开',el('.foot'));
+  await heading(meeting.title);
+  assert.equal(await el('[data-tab="todo"]').getAttribute('aria-pressed'),'true');
+  assert.equal(mutations.at(-1).action,'reopen');
+  assert.equal(mutations.at(-1).taskId,meeting.taskId);
+  await el('.right').getByText('这个已更新了',{exact:true}).waitFor();
+  assert.equal(await el('.right').getByText('完成依据',{exact:true}).count(),0);
+  await click('查看 整理并发送项目周报');
+  await heading('整理并发送项目周报');
   await click('核对旧任务 3 条');
   assert.equal(await dialog.locator('.vt-options button[aria-pressed="true"]').count(),3);
   const entries=dialog.locator('.vt-entry');

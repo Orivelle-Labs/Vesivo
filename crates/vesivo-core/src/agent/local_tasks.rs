@@ -239,7 +239,7 @@ impl Service {
             "edit" => {
                 extend(t, selected(p, &["title", "note", "dueAtMs", "dueDay"]));
                 // Owner edits must survive subsequent model observations.
-                remove(t, &["extractionGeneration"]);
+                remove(t, &["extractionGeneration", "extractionObject"]);
             }
             "complete" => {
                 let summary = "本人已确认业务完成。";
