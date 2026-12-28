@@ -71,9 +71,52 @@ fn dissimilar_phrasing_reaches_only_the_learning_model_with_automation_stopped()
         r["messages"],
         json!([
             {"role":"system","content":crate::MEMORY_ORGANIZATION_PROMPT},
-            {"role":"user","content":json!({"memories":[{"index":0,"text":right},{"index":1,"text":left}]}).to_string()}
+            {"role":"user","content":json!({"category":"preference","memories":[{"index":0,"text":right},{"index":1,"text":left}]}).to_string()}
         ])
     );
+}
+
+#[test]
+fn one_run_sends_separate_typed_batches_with_no_provenance_or_chat_metadata() {
+    let (_dir, h, mut v) = setup();
+    seed_pair(&v, "答复尽量简短。", "用短句。");
+    for (id, text) in [
+        ("a", "已验收才能发货。"),
+        ("b", "发货前须完成验收。"),
+        ("other", "另一会话的内容"),
+    ] {
+        let chat = if id == "other" { GROUP } else { PERSON };
+        let row = merged(
+            confirmed_row(&v, id, text),
+            &json!({"category":"knowledge","kind":"fact","allowedChatIds":[chat]}),
+        );
+        v.save_memory(&row).unwrap();
+    }
+    let account = v.active_key().unwrap();
+    let saved = v.memories(&account).unwrap();
+    assert_eq!(start_scan(&mut v)["memoryOrganization"]["batchCount"], 2);
+    for _ in 0..2 {
+        h.push(answer(r#"{"groups":[]}"#));
+        v.agent_tick().unwrap();
+    }
+    assert_eq!(completed(&v)["memoryOrganization"]["groups"], 0);
+    assert_eq!(v.memories(&account).unwrap(), saved);
+    assert_eq!(h.writes(), 0);
+    let requests = h.requests.lock().unwrap();
+    let bodies: Vec<_> = requests
+        .iter()
+        .map(|r| parse(s(&r["messages"][1]["content"])).unwrap())
+        .collect();
+    assert_eq!(bodies.len(), 2);
+    for (category, first, second) in [
+        ("knowledge", "发货前须完成验收。", "已验收才能发货。"),
+        ("preference", "用短句。", "答复尽量简短。"),
+    ] {
+        let expected = json!({"category":category,"memories":[
+            {"index":0,"text":first},{"index":1,"text":second}
+        ]});
+        assert!(bodies.contains(&expected), "{bodies:?}");
+    }
 }
 
 #[test]
@@ -176,6 +219,8 @@ fn invalid_results_cannot_replace_previous_suggestions_or_expose_model_text() {
         invalid(json!({"indices":[-1,1]})),
         invalid(json!({"kind":"conflict"})),
         invalid(json!({"kind":"merge_now"})),
+        invalid(json!({"category":"knowledge"})),
+        answer(&json!({"category":"knowledge","groups":[item]}).to_string()),
         invalid(json!({"action":"delete"})),
         invalid(json!({"title":"  "})),
         invalid(json!({"title":"一\n二"})),

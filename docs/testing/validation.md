@@ -32,6 +32,8 @@
 
 记忆分类变更时，运行[旧库迁移测试](../../crates/vesivo-core/src/agent/learning_migration_tests.rs)和[原生升级测试](../../src-tauri/src/takeover/tests.rs)中的 `memory_upgrade_matches_the_trial_and_rolls_back_to_the_exact_old_rows`。前者按会话核对实际可引用的记忆、待确认队列、整理绑定和重复启动，后者核对升级预演、回滚和再次升级。
 
+调整模型记忆输入时，检查[学习与排重](../../crates/vesivo-core/src/agent/learning_tests.rs)、[整理](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)、[回复](../../crates/vesivo-core/src/agent/inbox_tests.rs)、[群聊关注](../../crates/vesivo-core/src/agent/focus_tests.rs)和[任务与搜索](../../crates/vesivo-core/src/agent/tests.rs)的模拟请求。跨会话用例需覆盖仅保存、指定会话、全局偏好和已失效记忆。确认原生端拒绝错类或越界输入，旧任务恢复时保留工具回执，并核对满批输入的字节上限。
+
 浏览器中的表情审批使用合成回执，发送与核验逻辑在 Rust 核心中测试。可在 `cargo test --locked --offline -p vesivo-core` 后附下表中的单个过滤条件，确认实际运行的用例和结果。
 
 | 过滤条件 | 重点 |

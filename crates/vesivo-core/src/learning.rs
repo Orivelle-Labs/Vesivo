@@ -14,6 +14,9 @@ pub use dedup::learning_hints;
 mod review;
 
 pub(crate) const MEMORY_CATEGORIES: [&str; 2] = ["preference", "knowledge"];
+// Both portions share one inference frame with the prompt and tool schema.
+pub(crate) const SAMPLE_BYTES: usize = 18_500;
+pub(crate) const HINT_BYTES: usize = 2_400;
 
 pub(crate) fn memory_kind(category: &str) -> &'static str {
     if category == "preference" {
@@ -25,12 +28,18 @@ pub(crate) fn memory_kind(category: &str) -> &'static str {
 pub fn valid_category(category: &str) -> bool {
     MEMORY_CATEGORIES.contains(&category)
 }
+/// Project an already scoped memory for the model. A shortened excerpt
+/// keeps the category of the original row, without copying its provenance.
+pub(crate) fn model_note(note: &V, text: &str) -> V {
+    json!({"category":note["category"],"text":text})
+}
 fn can_use_global(m: &V) -> bool {
     m["category"] == "preference" && m["kind"] == "owner_preference"
 }
 pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
     memories.retain(|m| {
-        m["trust"] == "owner"
+        valid_category(s(&m["category"]))
+            && m["trust"] == "owner"
             && !yes(&m["disabled"])
             && !yes(&m["pending"])
             && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > at)

@@ -600,7 +600,11 @@ impl Service {
             .collect::<Vec<_>>();
         ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         for (_, m) in ranked.into_iter().take(4) {
-            add(&mut data, "memories", json!(excerpt(&m["text"], 140)))
+            add(
+                &mut data,
+                "memories",
+                learning::model_note(m, &excerpt(&m["text"], 140)),
+            )
         }
         for x in prior.iter().filter(|x| !yes(&x["ignored"])).take(10) {
             add(

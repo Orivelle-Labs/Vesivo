@@ -1,12 +1,14 @@
 //! The same encoder is used in the coordinator and the credential-owning
-//! native process. Only temporary indices and confirmed text cross the wire.
+//! native process. Only the shared category, temporary indices and confirmed
+//! text cross the wire. The model cannot decide a note's class or scope.
 use super::*;
 use std::collections::{BTreeMap, VecDeque};
 
 pub const MEMORY_ORGANIZATION_PROMPT: &str = include_str!("prompt.txt");
-// Two blocks must fit in a single learning call, including the JSON envelope.
+// Two blocks must fit in one call. Reserve the larger of the two envelopes.
 const HALF_ROWS: usize = crate::LEARNING_BATCH_LIMIT / 2;
-const HALF_BYTES: usize = (MODEL_BYTES - MEMORY_ORGANIZATION_PROMPT.len() - 32) / 2;
+const ENVELOPE_BYTES: usize = r#"{"category":"preference","memories":[]}"#.len();
+const HALF_BYTES: usize = (MODEL_BYTES - MEMORY_ORGANIZATION_PROMPT.len() - ENVELOPE_BYTES) / 2;
 
 pub fn memory_organization_weekly_slot(now: i64, hour: u32, weekday: u32) -> Option<i64> {
     crate::learning::slots(now, hour, weekday)
@@ -51,17 +53,18 @@ pub fn memory_organization_input(
             return None;
         }
         let scope = partition(note);
-        if bucket.as_ref().is_some_and(|k| k != &scope) {
+        if bucket.as_ref().is_some_and(|(key, _)| key != &scope) {
             return None;
         }
-        bucket = Some(scope);
+        bucket = Some((scope, &note["category"]));
         inputs.push(json!({"index":i,"text":note["text"]}));
     }
-    let content = json!({"memories": inputs}).to_string();
+    let (_, category) = bucket?;
+    let content = json!({"category":category,"memories":inputs}).to_string();
     (content.len() + MEMORY_ORGANIZATION_PROMPT.len() <= MODEL_BYTES).then_some(content)
 }
 
-// Split by effective permissions only. Compare each pair of blocks once so
+// Split by category, permissions and expiry. Compare each pair of blocks so
 // that a paraphrase on the last page can match the first page. Store blocks,
 // not their Cartesian product, and materialize one input per coordinator turn.
 struct Bucket {
@@ -180,6 +183,33 @@ pub(super) fn decode(content: &str, ids: &[V], rows: &Index<'_>) -> Result<Vec<G
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_category_is_counted_in_the_exact_model_byte_limit() {
+        for (category, kind) in [("preference", "owner_preference"), ("knowledge", "fact")] {
+            let mut notes: Vec<_> = (0..12).map(|i| json!({
+                "memoryId":format!("m{i}"),"accountKey":"owner","trust":"owner",
+                "kind":kind,"category":category,"chatId":"oc_work","allowedChatIds":["oc_work"],
+                "expiresAtMs":null,"text":"x"
+            })).collect();
+            let ids: Vec<_> = notes.iter().map(|m| m["memoryId"].clone()).collect();
+            let input = |rows: &[V]| memory_organization_input("owner", rows, &ids, 1);
+            let mut remaining =
+                MODEL_BYTES - MEMORY_ORGANIZATION_PROMPT.len() - input(&notes).unwrap().len();
+            for row in &mut notes {
+                let add = remaining.min(1999);
+                row["text"] = json!("x".repeat(1 + add));
+                remaining -= add;
+            }
+            let body = input(&notes).unwrap();
+            assert_eq!(body.len() + MEMORY_ORGANIZATION_PROMPT.len(), MODEL_BYTES);
+            assert_eq!(parse(&body).unwrap()["category"], category);
+            let last = &mut notes.last_mut().unwrap()["text"];
+            assert!(s(last).len() < 2000);
+            *last = json!(format!("{}x", s(last)));
+            assert!(input(&notes).is_none());
+        }
+    }
 
     #[test]
     fn covers_every_pair_within_the_learning_and_wire_limits() {

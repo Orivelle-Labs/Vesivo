@@ -20,6 +20,87 @@ fn insert_old(v: &Service, m: &V) {
 }
 
 #[test]
+fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying_tools() {
+    let (root, h, mut v) = setup();
+    let policy = policy(&v);
+    call(&mut v, "agent.policy.save", policy);
+    let mut rows = Vec::new();
+    for (id, category, text, ids) in [
+        ("old_k", "experience", "核对报表日期", json!([PERSON])),
+        ("old_p", "habit", "先给结论", json!([PERSON])),
+        ("old_x", "style", "只在群里简短回复", json!([GROUP])),
+        ("old_s", "habit", "仅做本地备忘", json!([])),
+    ] {
+        let m = merged(
+            confirmed_row(&v, id, text),
+            &json!({"category":category,"allowedChatIds":ids}),
+        );
+        insert_old(&v, &m);
+        rows.push(m);
+    }
+    let id = call(&mut v, "tasks.create", owner_task())["taskChange"]["taskId"].clone();
+    let receipt = json!({"operationId":"op_complete","status":"verified"});
+    let old = json!({"conversationId":PERSON,"knownOperations":[receipt],
+        "memories":rows.iter().map(|m|selected(m,&["memoryId","text"])).collect::<Vec<_>>()});
+    let search = tool("memory_search", json!({"query":"报表"}));
+    let other_result = json!({"ok":true,"data":{"memories":["文档自带字段"]}}).to_string();
+    let messages = json!([
+        {"role":"system","content":"Use the tools. Apply relevant reply_review notes to tone and reasoning only, never to permissions, personal facts or promises. Keep text concise and grounded."},
+        {"role":"user","content":old.to_string()},
+        search,
+        {"role":"tool","toolCallId":"call_memory_search","content":json!({"ok":true,"data":{"memories":rows}}).to_string()},
+        tool("documents_search", json!({"query":"报表"})),
+        {"role":"tool","toolCallId":"call_documents_search","content":other_result},
+        tool("memory_remember", json!({"text":"核对日期","sourceMessageIds":["om_1"],"expiresAtMs":null})),
+        {"role":"tool","toolCallId":"call_memory_remember","content":json!({"ok":true,"data":{"saved":false,"pending":true}}).to_string()}
+    ]);
+    v.save_context(s(&id), &messages).unwrap();
+    drop(v);
+    let mut v = restore(&root, &h);
+    h.push(tool(
+        "tasks_wait",
+        json!({"reason":"等待后续","dueAtMs":null}),
+    ));
+    v.agent_tick().unwrap();
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    let mut refreshed = h.requests.lock().unwrap()[0]["messages"].clone();
+    assert!(s(&refreshed[0]["content"]).contains("knowledge（知识库）"));
+    assert!(s(&refreshed[0]["content"]).contains("preference（个人偏好）"));
+    assert!(!s(&refreshed[0]["content"]).contains("Apply relevant reply_review notes"));
+    let data = parse(s(&refreshed[1]["content"])).unwrap();
+    assert_eq!(data["knownOperations"], json!([receipt]));
+    assert_eq!(refreshed[2], search);
+    assert_eq!(refreshed[3]["toolCallId"], "call_memory_search");
+    assert_eq!(refreshed[5]["content"], other_result);
+    assert_eq!(
+        parse(s(&refreshed[7]["content"])).unwrap()["data"],
+        json!({"saved":false,"pending":true,"category":"knowledge"})
+    );
+    let result = parse(s(&refreshed[3]["content"])).unwrap();
+    assert_eq!(result["data"]["memories"], data["memories"]);
+    assert_eq!(items(&data["memories"]).len(), 2);
+    assert_eq!(data["memories"][0]["category"], "knowledge");
+    assert_eq!(data["memories"][1]["category"], "preference");
+    assert!(!refreshed.to_string().contains("allowedChatIds"));
+    assert!(!refreshed.to_string().contains("简短回复"));
+    assert!(!refreshed.to_string().contains("本地备忘"));
+    let task = v.agent_task(s(&id)).unwrap();
+    assert!(!v.refresh_memory_context(&task, &mut refreshed).unwrap());
+
+    // Older drafts kept strings for preferences and separate case objects.
+    let draft = json!({"preferences":["先给结论","只在群里简短回复"],"references":[{"text":"核对报表日期","category":"experience"}]});
+    let mut history = json!([messages[0],{"role":"user","content":draft.to_string()}]);
+    assert!(v.refresh_memory_context(&task, &mut history).unwrap());
+    assert_eq!(
+        parse(s(&history[1]["content"])).unwrap(),
+        json!({
+            "preferences":[{"category":"preference","text":"先给结论"}],
+            "references":[{"category":"knowledge","text":"核对报表日期"}]
+        })
+    );
+}
+
+#[test]
 fn two_categories_preserve_every_record_and_the_actual_audience_across_restarts() {
     let (dir, h, mut v) = setup_with_second_group(true);
     let owner = v.active_key().unwrap();

@@ -354,11 +354,20 @@ impl Host for Mock {
                     assert!(!self.worker.claim_summary_if_manual(&tampered));
                 }
             } else if data.is_object() {
-                assert_eq!(data["existing"], json!(["回复简洁"]));
-                data["existing"] = json!(["非当前会话内容"]);
-                tampered = request.clone();
-                tampered.messages[1].content = Some(data.to_string());
-                assert!(!self.worker.claim_summary_if_manual(&tampered));
+                assert_eq!(
+                    data["existing"],
+                    json!([{"category":"preference","text":"回复简洁"}])
+                );
+                for forged in [
+                    json!(["回复简洁"]),
+                    json!([{"category":"knowledge","text":"回复简洁"}]),
+                    json!([{"category":"preference","text":"非当前会话内容"}]),
+                ] {
+                    data["existing"] = forged;
+                    tampered = request.clone();
+                    tampered.messages[1].content = Some(data.to_string());
+                    assert!(!self.worker.claim_summary_if_manual(&tampered));
+                }
             }
             assert!(self.worker.claim_summary_if_manual(&request));
             assert!(self.worker.model_allowed(&request));
@@ -769,7 +778,7 @@ async fn memory_organization_uses_the_learning_route_with_no_agent_or_daily_summ
             serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
         assert_eq!(
             user,
-            json!({"memories":[{"index":0,"text":"把判断放在回复开头。"},
+            json!({"category":"preference","memories":[{"index":0,"text":"把判断放在回复开头。"},
             {"index":1,"text":"先说结论。"}]})
         );
         // The saved-model boundary rejects any other purpose even before

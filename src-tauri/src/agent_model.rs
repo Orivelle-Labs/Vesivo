@@ -2381,7 +2381,7 @@ mod tests {
         let (endpoint, rx, thread) = server(vec![("200 OK".into(), reply); 2], Duration::ZERO);
         let (dir, s) = store(&endpoint);
         let notes =
-            json!({"memories":[{"index":0,"text":"先说结论。"},{"index":1,"text":"开门见山。"}]})
+            json!({"category":"preference","memories":[{"index":0,"text":"先说结论。"},{"index":1,"text":"开门见山。"}]})
                 .to_string();
         for learning in [None, Some("fixture-learning")] {
             s.save(ModelSave {

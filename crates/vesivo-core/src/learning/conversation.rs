@@ -390,7 +390,7 @@ impl Service {
             messages.push(json!({"messageId":m["messageId"],"senderName":name,"createTimeMs":time(&m),"text":projected["text"],"hash":digest(&projected),"bytes":json!(projected.to_string()).to_string().len()-1}));
         }
         Ok(
-            json!({"chatId":chat,"grantId":scope.grant["grantId"],"scope":scope.stamp,"modelFingerprint":self.model["fingerprint"],"messages":messages,"total":total,"maxBytes":batches::SAMPLE_BYTES}),
+            json!({"chatId":chat,"grantId":scope.grant["grantId"],"scope":scope.stamp,"modelFingerprint":self.model["fingerprint"],"messages":messages,"total":total,"maxBytes":SAMPLE_BYTES}),
         )
     }
     pub(crate) fn conversation_batch(&self, selection: &V) -> Result<V> {
@@ -445,7 +445,7 @@ impl Service {
             }
             messages.push(row)
         }
-        if json!(json!(messages).to_string()).to_string().len() > batches::SAMPLE_BYTES + 3 {
+        if json!(json!(messages).to_string()).to_string().len() > SAMPLE_BYTES + 3 {
             return fail("validation", "所选文字超出单次总结上限，请减少消息。");
         }
         Ok(json!({"category":selection["category"],"messages":messages}))

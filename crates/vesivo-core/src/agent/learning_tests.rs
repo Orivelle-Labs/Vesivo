@@ -122,7 +122,12 @@ fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
     call(&mut v, "agent.learnNow", choice);
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 2);
-    let query = h.requests.lock().unwrap().last().unwrap()["messages"][1]["content"].clone();
+    let messages = h.requests.lock().unwrap().last().unwrap()["messages"].clone();
+    let instruction = s(&messages[0]["content"]);
+    assert!(instruction.contains("knowledge（知识库）"));
+    assert!(instruction.contains("不要推断 preference（个人偏好）"));
+    let query = messages[1]["content"].clone();
+    assert_eq!(parse(s(&query)).unwrap()["category"], "knowledge");
     assert!(s(&query).contains("卡住") && s(&query).contains("重复锁"));
     for forbidden in [
         PEER,
@@ -882,7 +887,8 @@ fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_
     next(&mut v, &h, r#"{"notes":[]}"#);
     assert_eq!(
         parse(s(&h.requests.lock().unwrap()[3]["messages"][1]["content"])).unwrap(),
-        json!({"samples":[{"actual":"old","preferenceOnly":true,"index":0}],"existing":["由本人确认"]})
+        json!({"samples":[{"actual":"old","preferenceOnly":true,"index":0}],
+               "existing":[{"category":"knowledge","text":"由本人确认"}]})
     );
     assert!(sample_texts(&mut v).is_empty());
     assert_eq!(h.writes(), 0);
@@ -2484,6 +2490,84 @@ fn changed_notification_channel_keeps_separate_proposal_sources() {
 }
 
 #[test]
+fn typed_learning_hints_fit_with_a_full_batch_including_json_escaping() {
+    let (_dir, _h, mut v) = setup();
+    // Escaped quotes and backslashes cost more in a nested JSON message.
+    for i in 0..10 {
+        let category = if i % 2 == 0 {
+            "knowledge"
+        } else {
+            "preference"
+        };
+        let text = format!("{i}{}", "\"\\\n".repeat(40));
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":PERSON,"category":category,"text":text,
+            "expiresAtMs":null,"allowedChatIds":[PERSON]}),
+        );
+    }
+    let job = json!({"accountKey":v.active_key().unwrap(),"chatId":PERSON});
+    let mut messages = v.learning_prompt(&job, &json!([])).unwrap();
+    let mut body = parse(s(&messages[1]["content"])).unwrap();
+    let existing = body["existing"].take();
+    assert!(items(&existing).len() >= 2 && items(&existing).len() < 10);
+    assert!(json!(existing.to_string()).to_string().len() <= learning::HINT_BYTES + 4);
+    // Reserve the entire sample and hint budgets, even if the last note
+    // did not fit. Count the actual envelope, prompt and current tool.
+    body["existing"] = json!([]);
+    messages[1]["content"] = json!(body.to_string());
+    let frame = json!({"messages":messages,"tools":tools(Some("memory_search"))});
+    assert!(frame.to_string().len() + learning::SAMPLE_BYTES + learning::HINT_BYTES <= MODEL_BYTES);
+}
+
+#[test]
+fn learning_preserves_identical_text_in_both_categories_without_sharing_other_chats() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    let text = "先核实再同步";
+    let save = |v: &mut Service, category: &str, text: &str, ids: V, scope: &str| {
+        call(
+            v,
+            "memory.save",
+            json!({"chatId":GROUP,"category":category,"text":text,
+            "expiresAtMs":null,"allowedChatIds":ids,"scope":scope}),
+        );
+    };
+    save(&mut v, "knowledge", text, json!([PERSON]), "chat");
+    // A shared rule cannot suppress a preference in another chat.
+    let preference = note(&v, text, "preference", &["om_new"]);
+    assert!(v.learning_propose(&preference).unwrap());
+    save(&mut v, "preference", text, json!([]), "global");
+    save(&mut v, "knowledge", text, json!([PERSON]), "chat");
+    save(
+        &mut v,
+        "preference",
+        "未授权给本会话",
+        json!([GROUP]),
+        "chat",
+    );
+    save(&mut v, "knowledge", "仅保存", json!([]), "chat");
+    h.feed(&mut v, mine("om_1", "好的"));
+    next(&mut v, &h, r#"{"notes":[]}"#);
+    let request = h.requests.lock().unwrap()[0].clone();
+    let instruction = s(&request["messages"][0]["content"]);
+    assert!(instruction.contains("同类内排重"));
+    assert!(instruction.contains("knowledge 是知识库"));
+    assert!(instruction.contains("preference 是个人偏好"));
+    let data = parse(s(&request["messages"][1]["content"])).unwrap();
+    assert_eq!(
+        data["existing"],
+        json!([
+            {"category":"knowledge","text":text},
+            {"category":"preference","text":text}
+        ])
+    );
+    assert!(!v.learning_propose(&preference).unwrap());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merged() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
@@ -2503,7 +2587,10 @@ fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merg
         r#"{"notes":[{"category":"preference","text":"喜欢简短回复，先给出结论","conflict":false,"indices":[0]}]}"#,
     );
     let input = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
-    assert_eq!(input["existing"], json!([saved]));
+    assert_eq!(
+        input["existing"],
+        json!([{"category":"preference","text":saved}])
+    );
     assert_eq!(input["samples"][0]["actual"], "好的");
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert!(v.proposals(&account, None).unwrap().is_empty());
