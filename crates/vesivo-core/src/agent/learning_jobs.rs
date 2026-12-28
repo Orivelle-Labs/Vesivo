@@ -44,7 +44,7 @@ impl Service {
                 "原文已变化，请重新选择。",
             )?;
             self.learning_step(Stage::Validate);
-            self.conversation_finish(&current, &reply)?;
+            self.conversation_finish(&current, &data, &reply)?;
             self.learning_step(Stage::Commit);
             return self.progress();
         }

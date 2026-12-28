@@ -125,7 +125,7 @@
 #vesivo-ui .vs-dialog:has(.summary-panel) {width:min(600px,calc(100% - 32px));padding:23px 26px}
 #vesivo-ui .summary-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:18px;font-size:13px}
 #vesivo-ui .summary-panel small {display:block;font-weight:400;color:var(--secondary);font-size:11.5px;line-height:1.7}
-#vesivo-ui .summary-panel :is(.summary-tools,.summary-dates,.summary-caption,footer) {display:flex;gap:8px;align-items:center}
+#vesivo-ui .summary-panel :is(.summary-tools,.summary-dates,footer) {display:flex;gap:8px;align-items:center}
 #vesivo-ui .summary-panel .summary-tools button {display:inline-flex;align-items:center;gap:6px;padding:6px 10px;color:var(--secondary);font-size:13px;border-radius:7px}
 #vesivo-ui .summary-panel .summary-tools {flex-wrap:wrap}
 #vesivo-ui .summary-tools .summary-tabs {display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--vs-canvas);border:1px solid var(--line)}
@@ -151,16 +151,15 @@
 #vesivo-ui .summary-rows b {margin-left:6px;font-weight:500;color:var(--blue)}
 #vesivo-ui .summary-panel p {font-size:12px;line-height:1.65}
 #vesivo-ui .summary-panel .warning {color:var(--vs-amber)}
-#vesivo-ui .summary-panel .summary-caption {font-weight:550;flex-wrap:wrap}
-#vesivo-ui .summary-panel .summary-caption .choose {width:94px;height:33px;font-size:13px}
-#vesivo-ui .summary-panel .summary-caption small {margin-left:4px;font-size:12px}
+#vesivo-ui .summary-panel .summary-caption {flex-wrap:wrap}
+#vesivo-ui .summary-panel .summary-caption .choose {width:104px;padding-inline:11px}
 #vesivo-ui .summary-panel textarea {min-height:180px;height:28dvh;padding:14px 16px;resize:vertical;font-size:14px;line-height:1.85}
 #vesivo-ui .summary-panel summary {color:var(--blue)}
 #vesivo-ui .summary-panel details[open] summary {margin-bottom:8px}
 #vesivo-ui .summary-panel .summary-wait {display:grid;justify-items:center;gap:10px;padding:38px 0}
 #vesivo-ui .summary-wait .ic {color:var(--blue);width:30px;height:30px}
 #vesivo-ui .summary-panel footer {border-top:1px solid var(--line);padding-top:16px;color:var(--secondary)}
-#vesivo-ui .summary-panel footer button {width:auto;height:35px;font-size:13px;padding-inline:14px;border-radius:8px}
+#vesivo-ui .summary-panel footer :is(.choose,.vs-button,.memory-scope) {width:auto;height:35px;font-size:13px;padding-inline:14px;border-radius:8px}
 
 #vesivo-ui .vc .history {flex:1;padding:0 var(--g) 20px;display:flex;flex-direction:column;gap:22px}
 #vesivo-ui .vc .date {text-align:center;font-size:12px;color:var(--muted);font-weight:400;display:flex;align-items:center;justify-content:center;gap:12px;margin-top:23px}

@@ -20,6 +20,64 @@ fn insert_old(v: &Service, m: &V) {
 }
 
 #[test]
+fn conversation_summary_reopens_a_single_legacy_draft_with_its_original_scope_and_citations() {
+    let (root, h, mut v) = setup();
+    h.feed(&mut v, incoming(GROUP, "om_first", "导入时报告列名错误"));
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_fix", "按模板修正表头后导入成功"),
+    );
+    let preview = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    let choice = chosen(&preview, &[0, 1]);
+    h.push(knowledge_summary(
+        &json!({"problem":"导入报错","conditions":"列名错误","action":"按模板修正表头","result":"导入成功"}),
+        &[0, 1],
+    ));
+    call(&mut v, "agent.learnNow", choice);
+    v.agent_tick().unwrap();
+    let account = v.active_key().unwrap();
+    let old = v.proposals(&account, None).unwrap().remove(0);
+    let id = &old["memoryId"];
+    // Older tasks stored a category in the selection and a single ID in the receipt.
+    let mut task = v.agent_task(s(&old["source"]["taskId"])).unwrap();
+    task["learning"]["selection"]["category"] = json!("knowledge");
+    task["result"] = json!({"memoryId":id});
+    v.save_task(&task).unwrap();
+    let calls = h.count();
+    drop(v);
+
+    let mut v = restore(&root, &h);
+    let snapshot = v.agent_snapshot().unwrap();
+    assert_eq!(
+        snapshot["learning"]["conversation"]["proposals"],
+        json!([{"category":"knowledge","memoryId":id,"indices":[0,1]}])
+    );
+    let source = call(
+        &mut v,
+        "memory.list",
+        json!({"section":"source","memoryId":id}),
+    );
+    assert_eq!(items(&source["messages"]).len(), 2, "{source}");
+    assert_eq!(v.proposals(&account, None).unwrap(), vec![old.clone()]);
+    assert!(v.memories(&account).unwrap().is_empty());
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"action":"confirm","memoryId":id}),
+    );
+    let saved = v.memories(&account).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["category"], "knowledge");
+    assert_eq!(saved[0]["text"], old["text"]);
+    assert_eq!(saved[0]["allowedChatIds"], json!([GROUP]));
+    assert_eq!((h.count(), h.writes()), (calls, 0));
+}
+
+#[test]
 fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying_tools() {
     let (root, h, mut v) = setup();
     let policy = policy(&v);

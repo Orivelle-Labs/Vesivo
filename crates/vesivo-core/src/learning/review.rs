@@ -56,7 +56,7 @@ impl Service {
         }
 
         let src = &note["source"];
-        let Some(origin) = self.proposal_origin(account, chat, src)? else {
+        let Some(origin) = self.proposal_origin(account, chat, &note)? else {
             return Ok(view);
         };
         let grant_id = match &origin {
@@ -107,7 +107,8 @@ impl Service {
         Ok(view)
     }
 
-    fn proposal_origin(&self, account: &str, chat: &str, src: &V) -> Result<Option<Origin>> {
+    fn proposal_origin(&self, account: &str, chat: &str, note: &V) -> Result<Option<Origin>> {
+        let src = &note["source"];
         // A merged summary can refer to several turns. Prefer the most recent
         // referenced conversation over task outcomes, never adjacent messages.
         Ok(match s(&src["type"]) {
@@ -144,8 +145,8 @@ impl Service {
                     && t["status"] == "completed"
                     && !yes(&t["bodyDeleted"])
                     && t["learning"]["selection"].is_object()
-                    && t["source"]["messageIds"] == src["messageIds"])
-                    .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
+                    && conversation::summary_cites(&t, note))
+                .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
             }
             "message" => Some(Origin::Messages(self.policy(account, chat)?)),
             _ => None,
