@@ -12,6 +12,20 @@ pub use store::valid_diagnostic_request;
 #[cfg(test)]
 mod tests;
 
+/// Private model-call metadata. These values never become a task reason or
+/// a field in the user-facing diagnostic report.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModelProtocolDiagnostic {
+    #[serde(rename = "model_response_incomplete")]
+    ResponseIncomplete,
+    #[serde(rename = "model_tool_call_id_missing")]
+    ToolCallIdMissing,
+    #[serde(rename = "model_tool_arguments_invalid")]
+    ToolArgumentsInvalid,
+    #[serde(rename = "model_usage_inconsistent")]
+    UsageInconsistent,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Operation {
     Authorize,

@@ -58,6 +58,10 @@ impl Service {
         }
         Ok(prefs)
     }
+    pub(crate) fn diagnostic_logging_enabled(&self) -> bool {
+        self.diagnostic_preferences()
+            .is_ok_and(|prefs| prefs.enabled)
+    }
     // The private index separates confirmed owners from the pre-login history.
     // No owner, session or scope identifier is part of a record or export.
     fn diagnostic_scope(&self, verified_key: Option<&str>) -> Result<String> {

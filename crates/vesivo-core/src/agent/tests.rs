@@ -2397,11 +2397,82 @@ fn cancelled_model_accepts_one_closed_local_diagnostic_and_never_resumes_executi
 }
 
 #[test]
+fn protocol_failure_codes_are_private_and_follow_diagnostic_settings() {
+    for (index, code) in [
+        "model_response_incomplete",
+        "model_tool_call_id_missing",
+        "model_tool_arguments_invalid",
+        "model_usage_inconsistent",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_dir, h, mut v) = setup();
+        let mut failure = json!({"ok":false,"error":{"kind":"protocol","message":"private raw data","protocolDiagnostic":code}});
+        let mut accounting = json!({"known":false});
+        if index % 2 == 0 {
+            failure["apiLocalDiagnostic"] =
+                json!({"stage":"response_headers_received","termination":"returned_error"});
+        } else {
+            v.model["protocol"] = json!("chatgpt");
+            accounting["protocol"] = json!("chatgpt");
+        }
+        let mut usage = accounting.clone();
+        usage["diagnosticCode"] = json!(code);
+        if let Some(stage) = failure.get("apiLocalDiagnostic") {
+            usage["apiLocalDiagnostic"] = stage.clone();
+        }
+        h.push(failure);
+        h.feed(&mut v, incoming(PERSON, "om_protocol", "请确认"));
+        let t = first(&v);
+        assert_eq!(t["status"], "waiting_owner");
+        assert_eq!(t["reason"], safe_reason("protocol"));
+        assert_eq!(t["steps"][0]["status"], "failed");
+        assert_eq!(t["pendingCalls"], json!([]));
+        assert_eq!(t["usage"]["unreportedModelCalls"], 1);
+        assert_eq!(
+            model_call_row(&v),
+            json!({"status":"failed","usage":usage,"reserved":0})
+        );
+        let logs = call(&mut v, "diagnostics.list", json!({}));
+        let visible = json!([v.agent_snapshot().unwrap(), logs]).to_string();
+        assert!(!visible.contains(code) && !visible.contains("private raw data"));
+        if index % 2 == 0 {
+            call(
+                &mut v,
+                "diagnostics.clear",
+                json!({"version":logs["version"],"confirm":true}),
+            );
+        } else {
+            h.advance(7 * DAY);
+            v.cleanup_diagnostics();
+        }
+        assert_eq!(
+            model_call_row(&v),
+            json!({"status":"failed","usage":accounting,"reserved":0})
+        );
+        assert_eq!((h.count(), h.writes()), (1, 0));
+    }
+    let (_dir, h, mut v) = setup();
+    let logs = call(&mut v, "diagnostics.list", json!({}));
+    call(
+        &mut v,
+        "diagnostics.configure",
+        json!({"version":logs["version"],"days":1,"enabled":false}),
+    );
+    h.push(json!({"ok":false,"error":{"kind":"protocol","message":"private raw data","protocolDiagnostic":"model_response_incomplete"}}));
+    h.feed(&mut v, incoming(PERSON, "om_logging_off", "请确认"));
+    assert!(model_call_row(&v)["usage"].get("diagnosticCode").is_none());
+    assert_eq!(first(&v)["reason"], safe_reason("protocol"));
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provider_fields() {
     for (reply, code) in [
         (
             json!({"ok":true,"message":answer("拒绝执行"),"usage":{"promptTokens":9,"completionTokens":4,"totalTokens":10}}),
-            "",
+            "model_usage_inconsistent",
         ),
         (
             json!({"ok":false,"error":{"kind":"unsupported","message":"模型服务返回 HTTP 422，本轮请求未完成。","httpDiagnostic":{"httpStatus":422,"errorCode":"model_unavailable","parameter":"model"}}}),
@@ -2441,7 +2512,7 @@ fn incompatible_usage_or_model_failures_never_enable_a_tool_or_store_raw_provide
         if reply["ok"] == true {
             assert_eq!(
                 row["usage"],
-                json!({"promptTokens":9,"completionTokens":4,"known":false})
+                json!({"promptTokens":9,"completionTokens":4,"known":false,"diagnosticCode":"model_usage_inconsistent"})
             );
             assert_eq!(t["usage"]["reportedPromptTokens"], 9);
             assert_eq!(t["usage"]["reportedCompletionTokens"], 4);

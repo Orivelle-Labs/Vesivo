@@ -16,7 +16,7 @@ pub use agent::{
     valid_local_task_change, valid_memory_resolution, valid_reply_text,
 };
 mod diagnostics;
-pub use diagnostics::valid_diagnostic_request;
+pub use diagnostics::{ModelProtocolDiagnostic, valid_diagnostic_request};
 pub mod cloud;
 mod feishu;
 pub mod platform;

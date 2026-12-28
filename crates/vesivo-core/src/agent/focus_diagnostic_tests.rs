@@ -235,6 +235,22 @@ fn missing_diagnostic_never_blocks_manual_recovery_or_leaves_a_dead_link() {
 }
 
 #[test]
+fn private_protocol_detail_is_absent_from_focus_report_and_export() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    h.push(json!({"ok":false,"error":{"kind":"protocol","message":"fixture private error","protocolDiagnostic":"model_response_incomplete"}}));
+    h.feed(&mut v, incoming(GROUP, "om_protocol", "P0"));
+    assert_eq!(
+        model_call_row(&v)["usage"]["diagnosticCode"],
+        "model_response_incomplete"
+    );
+    let report = linked_failure(&mut v, "关注分析", "protocol").to_string();
+    assert!(!report.contains("model_response_incomplete"));
+    assert!(!report.contains("fixture private error"));
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn incomplete_model_usage_is_distinct_from_missing_chat_permission() {
     let (_dir, h, mut v) = setup();
     watch(&mut v, GROUP);
