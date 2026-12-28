@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MessageView, MethodMap } from '../../shared/ipc';
 import FocusDialog from '../components/FocusDialog.vue';
-import FocusFeed from '../components/FocusFeed.vue';
 import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import ConversationSummary from '../components/ConversationSummary.vue';
@@ -20,6 +19,10 @@ import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 
 const client = useClientStore();
+const FocusFeed = defineAsyncComponent({
+  loader: () => import('../components/FocusFeed.vue'),
+  errorComponent: () => h('p', { class:'empty', role:'alert' }, '关注页未能加载，请重新打开会话页。'),
+});
 const guardTurnClick = useTurnClickGuard();
 const tabs: ConversationTab[] = ['待处理', '关注', '已处理'];
 const tab = ref<ConversationTab>('待处理');
@@ -300,8 +303,8 @@ async function saveTask() {
           {{ name }}<span v-if="counts[name]" class="vs-nav-count">{{badge(counts[name])}}</span>
         </button>
       </div>
-      <div v-if="tab==='关注'" class="vc-rows">
-        <button class="row" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''">
+      <div v-if="tab==='关注'" class="vc-rows focus-groups">
+        <button class="row focus-all" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''">
           <Icon name="messages"/><span class="row-name">全部关注</span>
         </button>
         <button v-for="r in watched" :key="r.chatId" class="row" :class="{chosen:r.chatId===focusGroup}" :aria-pressed="r.chatId===focusGroup" @click="focusGroup=r.chatId">

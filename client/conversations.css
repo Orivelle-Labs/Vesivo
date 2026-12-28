@@ -92,6 +92,9 @@
 #vesivo-ui .vc .row-summary b {color:var(--strong);font-weight:550}
 #vesivo-ui .vc .row.chosen .row-name,#vesivo-ui .vc .row.chosen time {color:var(--strong)}
 #vesivo-ui .vc .row.chosen .row-summary {color:var(--strong)}
+#vesivo-ui .vc .focus-groups {padding-top:8px}
+#vesivo-ui .vc .row.focus-all {min-height:53px;padding-block:9px}
+#vesivo-ui .vc .focus-all svg {width:40px;height:19px;color:var(--blue)}
 #vesivo-ui .vc .focus-warning {display:flex;align-items:center;gap:5px;font-weight:550;color:var(--focus-warning)}
 /* The triangle's wide base sits low beside the 13px Chinese label. */
 #vesivo-ui .vc .focus-warning svg {width:15px;height:15px;stroke-width:2;transform:translateY(-1px)}
