@@ -50,10 +50,8 @@ pub(crate) fn wire(r: &ModelRequest, model: &str, plan: bool) -> Value {
             input.push(item);
         }
     }
+    // Let both services set the output budget, which can include reasoning tokens.
     let mut body = json!({"model":model,"input":input,"stream":true,"store":false});
-    if !plan {
-        body["max_output_tokens"] = json!(r.max_output_tokens);
-    }
     if !r.tools.is_empty() {
         let functions:Vec<_>=r.tools.iter().map(|t|json!({"type":"function","name":t.name,"parameters":t.parameters,"description":t.description,"strict":false})).collect();
         body["tools"] = if plan {
@@ -293,7 +291,6 @@ mod tests {
                 result,
             ],
             tools: vec![tool],
-            max_output_tokens: 500,
             timeout_ms: 5000,
         }
     }
@@ -368,7 +365,7 @@ mod tests {
         assert_eq!(plan["store"], false);
         assert!(plan.get("max_output_tokens").is_none());
         let api = wire(&r, "test", false);
-        assert_eq!(api["max_output_tokens"], 500);
+        assert!(api.get("max_output_tokens").is_none());
         assert_eq!(api["tools"][0]["type"], "function");
         let mut p = json!({"status":"completed","output":[{"type":"function_call","name":"memory_search","namespace":"vesivo","arguments":"{}","call_id":"call_2"}],"usage":{"input_tokens":12,"output_tokens":4,"total_tokens":16}});
         let normalized = normalize(&r, &p, true).unwrap();
@@ -392,5 +389,42 @@ mod tests {
         );
         assert!(event("[DONE]").is_err());
         assert!(event(r#"{"type":"response.failed"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn streamed_reasoning_counts_toward_usage_and_only_completed_tools_are_released() {
+        let r = request();
+        let call = json!({"type":"function_call","name":"memory_search","call_id":"call_2","arguments":"{}"});
+        let stream = |status: &str, details: Value| {
+            let item = json!({"type":"response.output_item.done","item":call});
+            let terminal = json!({"type":format!("response.{status}"),"response":{
+                "status":status,"incomplete_details":details,
+                "output":[{"type":"reasoning","content":[{"type":"reasoning_text","text":"private fixture"}]},call],
+                "usage":{"input_tokens":100,"output_tokens":4096,"total_tokens":4196,
+                         "output_tokens_details":{"reasoning_tokens":4050}}
+            }});
+            tauri::http::Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(format!("data: {item}\n\ndata: {terminal}\n\n"))
+                .unwrap()
+                .into()
+        };
+        let deadline = std::sync::atomic::AtomicBool::new(false);
+        let value = read(&r, stream("completed", Value::Null), false, &deadline)
+            .await
+            .unwrap();
+        assert_eq!(value["usage"]["completionTokens"], 4096);
+        assert_eq!(value["usage"]["totalTokens"], 4196);
+        assert_eq!(value["message"]["toolCalls"][0]["id"], "call_2");
+        assert!(!value.to_string().contains("private fixture"));
+
+        let truncated = stream("incomplete", json!({"reason":"max_output_tokens"}));
+        assert_eq!(
+            read(&r, truncated, false, &deadline)
+                .await
+                .unwrap_err()
+                .kind,
+            "protocol"
+        );
     }
 }

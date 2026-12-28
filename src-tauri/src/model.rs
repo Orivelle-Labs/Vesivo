@@ -388,7 +388,7 @@ impl ModelStore {
         let plan = protocol == "chatgpt";
         let ready = matches!(protocol.as_str(), "openai-responses" | "chatgpt");
         let names = self.display_names()?;
-        Ok(self.saved()?.map(|s|json!({"protocol":protocol,"endpoint":s.endpoint,"model":s.model,"models":models,"displayNames":names,"keyConfigured":!plan,"keyHint":if plan {None} else {Some("已安全保存")},"ready":ready,"hardOutputTokenLimit":!plan,"requiresReportedUsage":plan,"fingerprint":fingerprint})).unwrap_or(Value::Null))
+        Ok(self.saved()?.map(|s|json!({"protocol":protocol,"endpoint":s.endpoint,"model":s.model,"models":models,"displayNames":names,"keyConfigured":!plan,"keyHint":if plan {None} else {Some("已安全保存")},"ready":ready,"hardOutputTokenLimit":false,"requiresReportedUsage":plan,"fingerprint":fingerprint})).unwrap_or(Value::Null))
     }
     pub fn internal_metadata(&self) -> NativeResult<Value> {
         let m = self.metadata()?;
@@ -1141,7 +1141,6 @@ impl ModelStore {
                 tool_call_id: None,
             }],
             tools: vec![],
-            max_output_tokens: 128,
             timeout_ms: 45000,
         };
         let result = self.infer_fixed_test(request).await?;
@@ -1433,6 +1432,11 @@ pub(crate) mod tests {
         let before = s.metadata().unwrap();
         assert_eq!(before["protocol"], "openai-responses");
         assert_eq!(before["endpoint"], "https://fixture.invalid/v1");
+        assert_eq!(before["hardOutputTokenLimit"], false);
+        assert_eq!(
+            s.internal_metadata().unwrap()["hardOutputTokenLimit"],
+            false
+        );
         assert_eq!(
             s.internal_metadata().unwrap()["protocol"],
             "openai-responses"
@@ -1745,7 +1749,7 @@ pub(crate) mod tests {
         let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(
             body,
-            json!({"model":"test-model","input":[{"role":"user","content":"Reply OK."}],"max_output_tokens":128,"stream":true,"store":false})
+            json!({"model":"test-model","input":[{"role":"user","content":"Reply OK."}],"stream":true,"store":false})
         );
         let (r, _) = fixture("302 Found", "{}", "Location: http://127.0.0.1:1/steal\r\n").await;
         assert_eq!(r.unwrap_err().kind, "unsupported");

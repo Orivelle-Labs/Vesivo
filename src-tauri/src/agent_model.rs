@@ -77,7 +77,6 @@ pub struct ModelRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ModelImage>,
     pub tools: Vec<Tool>,
-    pub max_output_tokens: u32,
     pub timeout_ms: u64,
 }
 
@@ -343,7 +342,6 @@ impl ModelRequest {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
             || self.policy_version == 0
-            || !(1..=2048).contains(&self.max_output_tokens)
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
@@ -423,7 +421,6 @@ impl ModelRequest {
         self.chat_id == "memory"
             && self.policy_id == "memory.organize"
             && self.policy_version == 1
-            && self.max_output_tokens == 2048
             && self.timeout_ms == 60000
             && self.images.is_empty()
             && self.is_analysis(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
@@ -1197,7 +1194,6 @@ mod tests {
                 description: "Search selected documents".into(),
                 parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}),
             }],
-            max_output_tokens: 128,
             timeout_ms: 5000,
         }
     }
@@ -2380,7 +2376,6 @@ mod tests {
             r.task_id = uuid::Uuid::new_v4().to_string();
             r.chat_id = "memory".into();
             r.policy_id = "memory.organize".into();
-            r.max_output_tokens = 2048;
             r.timeout_ms = 60000;
             r.tools.clear();
             r.messages = [
@@ -2404,7 +2399,7 @@ mod tests {
             let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
             assert_eq!(
                 body,
-                json!({"model":learning.unwrap_or("fixture-model"),"stream":true,"store":false,"max_output_tokens":2048,
+                json!({"model":learning.unwrap_or("fixture-model"),"stream":true,"store":false,
                 "input":[{"role":"system","content":vesivo_core::MEMORY_ORGANIZATION_PROMPT},{"role":"user","content":notes}]})
             );
         }
@@ -2440,6 +2435,7 @@ mod tests {
         assert!(raw.starts_with("POST /v1/responses "));
         let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(body["store"], false);
+        assert!(body.get("max_output_tokens").is_none());
         let parts = &body["input"][0]["content"];
         assert_eq!(parts[0]["text"], text);
         assert_eq!(parts[1]["text"], "图片 1 · 消息 om_photo");
@@ -2479,6 +2475,12 @@ mod tests {
         let second = s.infer(r, || true).await.unwrap();
         let a = rx.recv().unwrap();
         let b = rx.recv().unwrap();
+        for request in [&a, &b] {
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert!(body.get("max_output_tokens").is_none());
+            assert!(body.get("max_tokens").is_none());
+        }
         assert!(a.starts_with("POST /v1/responses "));
         assert!(a.contains("Bearer fixture-private-key"));
         assert!(a.contains("\"model\":\"fixture-model\""));

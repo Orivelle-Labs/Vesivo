@@ -9,7 +9,7 @@ import { upgradeFixtureContext } from './upgrade-fixture.mjs';
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const digest = value => createHash('sha256').update(value).digest();
 export function validateCredentialProbe({ method, path, authorization, body }, { key, model }) {
-  const expected = { model, input: [{ role: 'user', content: 'Reply OK.' }], max_output_tokens: 128, stream: true, store: false };
+  const expected = { model, input: [{ role: 'user', content: 'Reply OK.' }], stream: true, store: false };
   const authenticated = typeof authorization === 'string' && timingSafeEqual(digest(authorization), digest('Bearer ' + key));
   return { ok: method === 'POST' && path === '/v1/responses' && authenticated && JSON.stringify(canonical(body)) === JSON.stringify(canonical(expected)), authenticated };
 }

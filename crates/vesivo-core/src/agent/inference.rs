@@ -367,7 +367,7 @@ impl Service {
         let remaining = self.agent.deadline.map(|d| d - self.now()).unwrap_or(60000);
         let mut request = merged(
             base.clone(),
-            &json!({"messages":messages,"tools":tools,"maxOutputTokens":2048,"timeoutMs":remaining.min(60000)}),
+            &json!({"messages":messages,"tools":tools,"timeoutMs":remaining.min(60000)}),
         );
         if !images.is_empty() {
             request["images"] = V::Array(images.to_vec());

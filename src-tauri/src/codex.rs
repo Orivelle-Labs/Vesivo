@@ -2559,7 +2559,7 @@ mod tests {
             "accountKey":"synthetic-account", "chatId":"synthetic-chat",
             "policyId":"synthetic-policy", "policyVersion":1,
             "modelFingerprint":"synthetic-fingerprint", "messages":[],
-            "tools":[], "maxOutputTokens":1, "timeoutMs":1
+            "tools":[], "timeoutMs":1
         }))
         .unwrap();
         let error = runtime
@@ -2596,7 +2596,7 @@ mod tests {
             "accountKey":"synthetic-account", "chatId":"synthetic-chat",
             "policyId":"synthetic-policy", "policyVersion":1,
             "modelFingerprint":"synthetic-fingerprint", "messages":[],
-            "tools":[], "maxOutputTokens":1, "timeoutMs":1
+            "tools":[], "timeoutMs":1
         }))
         .unwrap();
         let expected = runtime.prepare_home().unwrap_err();
