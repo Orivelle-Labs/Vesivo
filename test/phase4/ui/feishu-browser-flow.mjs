@@ -2354,6 +2354,8 @@ try {
   await page.screenshot({path:join(work,'focus-owner.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await focusMenu.waitFor({state:'hidden'});
+  // Reka restores focus to the trigger on the next task after menu unmount.
+  await moreFocus.and(page.locator(':focus')).waitFor();
   assert.ok(await moreFocus.evaluate(el=>document.activeElement===el));
   await showOwnerReplies(true);
   await button('起草回复').waitFor();
