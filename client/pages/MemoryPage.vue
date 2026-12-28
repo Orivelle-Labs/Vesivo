@@ -3,9 +3,7 @@ import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
-import MemoryTypeTag from '../components/MemoryTypeTag.vue';
-import { availableMemoryChats, memorySections, memoryTypes, memoryOptions, category, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
-import type { MemoryGroup, MemoryFilters } from '../memory';
+import { availableMemoryChats, memorySections, memoryOptions, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -29,7 +27,7 @@ const MemoryDetail = defineAsyncComponent({
 const sourceChats = computed(() => availableMemoryChats(client.selectedChats, client.now));
 const { items, loaded, loading, latestItems } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
 const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading, latestItems: latestProposals } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
-const expanded = ref<MemoryGroup>(), reviewing = ref<MemoryGroup>();
+const expanded = ref<MemoryCategory>(), reviewing = ref<MemoryCategory>();
 const MemoryReview = defineAsyncComponent({
   loader: () => import('../components/MemoryReview.vue'),
   onError(_error, _retry, fail) {
@@ -40,14 +38,13 @@ const MemoryReview = defineAsyncComponent({
     fail();
   },
 });
-const filters = ref<MemoryFilters>({});
 const chatNames = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
-const sections = computed(() => memorySections(items.value, proposals.value, filters.value, query.value, chatNames.value));
+const sections = computed(() => memorySections(items.value, proposals.value, query.value, chatNames.value));
 watch([sections,reviewsLoaded],()=>{
-  if(reviewsLoaded.value&&!sections.value.some(g=>g.id===reviewing.value&&g.pending.length)) reviewing.value=undefined;
+  if(reviewsLoaded.value&&!sections.value.some(g=>g.value===reviewing.value&&g.pending.length)) reviewing.value=undefined;
 });
 watch(query,()=>{expanded.value=reviewing.value=undefined;});
-function expand(id:MemoryGroup) {
+function expand(id:MemoryCategory) {
   expanded.value=expanded.value===id?undefined:id;
   reviewing.value=undefined;
 }
@@ -80,7 +77,7 @@ function edit(memory?: AgentMemory) {
   editingId.value = memory?.memoryId ?? '';
   text.value = memory?.text ?? '';
   chatId.value = memory?.chatId ?? sourceChats.value[0]?.chatId ?? '';
-  editCategory.value = memory ? category(memory) : 'knowledge';
+  editCategory.value = memory?.category ?? expanded.value ?? 'knowledge';
   scope.value = memory ? copyScope(memory) : chatScope(chatId.value);
   expires.value = memory?.expiresAtMs ? localDateInput(memory.expiresAtMs) : '';
   editorOpen.value = true;
@@ -98,7 +95,7 @@ function clearEditor() {
   scope.value = chatScope('');
 }
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,()=>client.snapshot?.connection.identityState], ()=>{
-  clearEditor(); detailId.value=query.value=''; expanded.value=reviewing.value=undefined; filters.value={};
+  clearEditor(); detailId.value=query.value=''; expanded.value=reviewing.value=undefined;
 });
 watch(() => client.snapshot?.data.bodyCount, (count, previous) => { if (typeof count === 'number' && typeof previous === 'number' && count < previous) clearEditor(); });
 async function save() {
@@ -145,35 +142,30 @@ async function remove() {
     <div class="sbar"><label><Icon name="search"/><input v-model="query" type="search" aria-label="搜索记忆" placeholder="搜索记忆"/></label></div>
     <p v-if="!loaded || !reviewsLoaded" class="vs-field-help" role="status">{{ loading||reviewsLoading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看记忆。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p>
     <div class="grid" :class="{single:expanded}">
-      <section v-for="group in sections" :key="group.id" :inert="!!expanded && expanded!==group.id"
-        class="card group" :class="{expanded:expanded===group.id}" :data-memory-group="group.id" :aria-label="group.label">
+      <section v-for="group in sections" :key="group.value" :inert="!!expanded && expanded!==group.value"
+        class="card group" :class="{expanded:expanded===group.value}" :data-memory-type="group.value" :aria-label="group.label">
         <header>
           <i><Icon :name="group.icon"/></i><h3>{{group.label}}</h3><small :aria-label="'已保存 '+group.total+' 条'">{{group.total}}</small>
-          <button v-if="group.pending.length" class="review-toggle" :aria-expanded="reviewing===group.id"
-            :aria-label="group.label+'待确认 '+group.pending.length" @click="reviewing=reviewing===group.id?undefined:group.id">
+          <button v-if="group.pending.length" class="review-toggle" :aria-expanded="reviewing===group.value"
+            :aria-label="group.label+'待确认 '+group.pending.length" @click="reviewing=reviewing===group.value?undefined:group.value">
             <Icon name="clock"/>待确认<b>{{group.pending.length}}</b>
           </button>
         </header>
-        <MemoryReview v-if="reviewing===group.id&&group.pending.length" :items="group.pending"
+        <MemoryReview v-if="reviewing===group.value&&group.pending.length" :items="group.pending"
           :ready="reviewsLoaded && !reviewsLoading" :latest-proposals="latestProposals" @close="reviewing=undefined"/>
-        <div v-show="reviewing!==group.id" class="memory-filters" role="group" :aria-label="group.label+'类型'">
-          <button :aria-pressed="!filters[group.id]" @click="filters[group.id]=undefined">全部</button>
-          <button v-for="type in group.types" :key="type" :aria-pressed="filters[group.id]===type"
-            @click="filters[group.id]=type">{{memoryTypes[type].label}}</button>
-        </div>
-        <div v-show="reviewing!==group.id" :key="(filters[group.id]??'')+':'+query" class="saved-notes" tabindex="0" :aria-label="group.label+'记忆'">
+        <div v-show="reviewing!==group.value" :key="query" class="saved-notes" tabindex="0" :aria-label="group.label+'记忆'">
           <article v-for="m in group.saved" :key="m.memoryId" class="memrow" @click="detailId=m.memoryId">
             <div>
               <p class="vs-preserve-text">{{m.text}}</p>
-              <small><MemoryTypeTag :type="category(m)"/><b>·</b>{{status(m)}}<b>·</b>{{shortDate(m.updatedAtMs)}}更新</small>
+              <small>{{status(m)}}<b>·</b>{{shortDate(m.updatedAtMs)}}更新</small>
             </div>
-            <button class="quietBtn" :aria-label="'查看'+memoryTypes[category(m)].label"><Icon name="moreh"/></button>
+            <button class="quietBtn" :aria-label="'查看'+group.label+'记忆详情'"><Icon name="moreh"/></button>
           </article>
           <div v-if="loaded&&!group.saved.length" class="quiet"><Icon :name="group.icon"/>{{query.trim()?'无匹配记忆':'暂无记忆'}}</div>
         </div>
-        <button v-if="group.saved.length>2||expanded===group.id" v-show="reviewing!==group.id"
-          class="text expand" :aria-expanded="expanded===group.id" @click="expand(group.id)">
-          <template v-if="expanded===group.id"><Icon name="back"/>收起</template>
+        <button v-if="group.saved.length>2||expanded===group.value" v-show="reviewing!==group.value"
+          class="text expand" :aria-expanded="expanded===group.value" @click="expand(group.value)">
+          <template v-if="expanded===group.value"><Icon name="back"/>收起</template>
           <template v-else>查看全部 {{group.saved.length}} 条<Icon name="right"/></template>
         </button>
       </section>

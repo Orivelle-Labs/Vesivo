@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Chat, SummaryFilter, SummaryPreview, SummarySelection } from '../../shared/ipc';
-import type { AgentMemory } from '../../shared/agent';
+import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { withinTextLimit } from '../agent';
-import { chatScope, scopeParams } from '../memory';
+import { chatScope, memoryOptions, proposalScope, scopeParams } from '../memory';
 import { savedModelName } from '../model-state';
 import { sourceDate } from '../composables/useMemorySource';
 import MemoryScopePicker from './MemoryScopePicker.vue';
@@ -29,8 +29,7 @@ const finding = computed(()=>tab.value==='find' && !foundId.value);
 const keywords = computed(()=>query.value.trim());
 const queryTooLong = computed(()=>!!keywords.value && !withinTextLimit(keywords.value,160));
 const canSearch = computed(()=>!queryTooLong.value && (!!keywords.value || useDates.value));
-const categories = [{value:'experience',label:'经验'},{value:'knowledge',label:'知识'}] as const;
-const category = ref<(typeof categories)[number]['value']>('experience');
+const category = ref<MemoryCategory>('knowledge');
 const preview = shallowRef<SummaryPreview>();
 const checked = ref<string[]>([]);
 const rows = computed(() => preview.value?.messages ?? []);
@@ -111,7 +110,7 @@ async function generate(){
   const p=preview.value;
   if(!p || !canSelect.value || !selected.value.length || large.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
   const id=crypto.randomUUID();
-  const selection:SummarySelection={id,chatId,category:'auto',scope:p.scope,grantId:p.grantId,
+  const selection:SummarySelection={id,chatId,category:'knowledge',scope:p.scope,grantId:p.grantId,
     samples:selected.value.map(m=>({id:m.messageId,hash:m.hash}))};
   error.value='';phase.value='running';
   const ok=await client.call('agent.learnNow',{modelFingerprint:p.modelFingerprint,selection});
@@ -130,11 +129,11 @@ watch([requestId,()=>learning.value?.running],async ([id,running])=>{
   const memoryId=result.memoryId;
   const data=await client.call('memory.list',{section:'proposal',memoryId},{isCurrent:()=>!closed && available.value}) as AgentMemory|undefined;
   if(closed)return;
-  if(data?.memoryId!==memoryId || data.chatId!==chatId || (data.category!=='experience' && data.category!=='knowledge') || !data.pending || data.disabled
+  if(data?.memoryId!==memoryId || data.chatId!==chatId || data.category!=='knowledge' || !data.pending || data.disabled
     || data.source.type!=='conversation_summary' || JSON.stringify(data.source.messageIds)!==JSON.stringify(selected.value.map(m=>m.messageId))){
     phase.value='stopped'; error.value='请到「记忆」查看这条建议的最新状态。'; return;
   }
-  note.value=data;category.value=data.category;draft.value=data.text;phase.value='review';
+  note.value=data;category.value=data.category;scope.value=proposalScope(data);draft.value=data.text;phase.value='review';
 });
 
 async function decide(action:'confirm'|'dismiss'){
@@ -202,8 +201,8 @@ async function decide(action:'confirm'|'dismiss'){
       <template v-if="phase==='review'">
         <div class="summary-caption">
           <label for="summary-kind">记忆类型</label>
-          <ChoiceMenu id="summary-kind" v-model="category" label="记忆类型" :options="categories" :disabled="busy"/>
-          <small>{{category==='experience'?'这次如何处理、结果如何':'哪些规则适用、有哪些例外'}}</small>
+          <ChoiceMenu id="summary-kind" v-model="category" label="记忆类型" :options="memoryOptions" :disabled="busy"/>
+          <small>{{category==='knowledge'?'可复用的知识和处理方法':'我希望如何做事和表达'}}</small>
         </div>
         <textarea class="vs-input" v-model="draft" rows="8" aria-label="记忆内容" :disabled="busy"></textarea>
         <p v-if="!editable" class="warning">请输入有效内容，最多 2,000 字节。</p>

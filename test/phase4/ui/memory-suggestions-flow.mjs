@@ -5,10 +5,10 @@ import { join } from 'node:path';
 // receipts here. Rust covers the model request, storage, revalidation and undo.
 export function memorySuggestionsFixture(page,work,accountKey,now) {
   const original=[
-    ['style','回复先给结论，再用一两句话说明原因。'],
-    ['style','把结论放在回复开头，理由用一两句话带过。'],
-    ['habit','开会前一天，把议题发到群里。'],
-    ['habit','会前在议题里标出需要大家一起决定的事项。'],
+    ['preference','回复先给结论，再用一两句话说明原因。'],
+    ['preference','把结论放在回复开头，理由用一两句话带过。'],
+    ['preference','开会前一天，把议题发到群里。'],
+    ['preference','会前在议题里标出需要大家一起决定的事项。'],
     ['knowledge','设计评审安排在每周三 15:00。'],
     ['knowledge','每周四 15:00 开设计评审会。'],
   ].map(([category,text],i)=>({

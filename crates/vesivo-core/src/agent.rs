@@ -35,6 +35,7 @@ use image_batches::{ImageJob, ImageStep};
 mod learning_jobs;
 pub use learning_jobs::REPLY_REVIEW_PROMPT;
 mod local_tasks;
+mod memory_migration;
 mod organization;
 use local_tasks::legacy_candidate;
 pub use local_tasks::valid_local_task_change;

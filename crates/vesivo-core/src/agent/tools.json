@@ -236,13 +236,6 @@
           "description": "Necessary fact",
           "maxLength": 2000
         },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "fact",
-            "relationship"
-          ]
-        },
         "sourceMessageIds": {
           "type": "array",
           "items": {
@@ -260,7 +253,6 @@
       },
       "required": [
         "text",
-        "kind",
         "sourceMessageIds",
         "expiresAtMs"
       ],

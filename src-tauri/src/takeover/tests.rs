@@ -109,6 +109,59 @@ fn backup(data: &Path, tx: Uuid) -> PathBuf {
     target
 }
 #[test]
+fn memory_upgrade_matches_the_trial_and_rolls_back_to_the_exact_old_rows() {
+    let dir = scratch();
+    let data = &dir.0;
+    let original = complete(data, "1.2.11");
+    let saved = json!({"memoryId":"note","accountKey":"owner","chatId":"oc_a","trust":"owner",
+        "category":"experience","kind":"owner_preference","scope":"chat","allowedChatIds":["oc_b","oc_a"],
+        "text":"先核对记录","source":{"type":"scheduled","messageIds":["om_one"]},"expiresAtMs":null});
+    let pending = json!({"memoryId":"draft","accountKey":"owner","chatId":"oc_a","trust":"third_party",
+        "category":"style","kind":"owner_preference","scope":"chat","allowedChatIds":[],
+        "pending":true,"text":"先讲结论","source":{"type":"reply_review","messageIds":["om_two"]}});
+    let db = rw(data, "client");
+    db.execute(
+        "INSERT INTO agent_memories VALUES ('note','owner','oc_a',?,0)",
+        [saved.to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_memory_proposals VALUES ('draft','owner','oc_a',?)",
+        [pending.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let rows = || {
+        let db = rw(data, "client");
+        ["agent_memories", "agent_memory_proposals"].map(|table| {
+            db.query_row(&format!("SELECT memory_json FROM {table}"), [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+        })
+    };
+    let before = rows();
+    let tx = Uuid::new_v4();
+    backup(data, tx);
+    let boot = local_begin(data, "1.2.12", Some(tx)).unwrap();
+    assert_eq!(rows(), before);
+    catalog::trial(data).unwrap();
+    boot.checked().unwrap();
+    let migrated = rows();
+    let mut knowledge = saved;
+    knowledge["category"] = json!("knowledge");
+    knowledge["kind"] = json!("fact");
+    let mut preference = pending;
+    preference["category"] = json!("preference");
+    assert_eq!(migrated, [knowledge.to_string(), preference.to_string()]);
+    rollback(data, "1.2.12", Some(tx)).unwrap();
+    assert_eq!(rows(), before);
+    assert_eq!(read_registration(data), Some(original));
+    complete(data, "1.2.12");
+    assert_eq!(rows(), migrated);
+}
+
+#[test]
 fn upgrade_recovers_an_interrupted_focus_batch_without_changing_the_trial_seal() {
     let dir = scratch();
     let data = &dir.0;

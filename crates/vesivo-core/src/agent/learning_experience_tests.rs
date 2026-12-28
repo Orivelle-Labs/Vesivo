@@ -47,7 +47,7 @@ fn group_turn(v: &mut Service, h: &Mock, followups: bool) {
 }
 
 fn case_answer() -> String {
-    json!({"notes":[{"category":"experience","indices":[0],"conflict":false,"case":{
+    json!({"notes":[{"category":"knowledge","indices":[0],"conflict":false,"case":{
         "problem":"供应商发票重复导致报销单退回","conditions":"重复占用来自草稿",
         "action":"查草稿占用，释放后改原单，核验审核状态","result":"提问者反馈原单审核通过"}}]})
     .to_string()
@@ -84,6 +84,8 @@ fn learned_business_case_uses_actual_owner_action_and_only_the_askers_direct_fee
     let account = v.active_key().unwrap();
     let note = &v.proposals(&account, None).unwrap()[0];
     assert_eq!(note["pending"], true);
+    assert_eq!(note["category"], "knowledge");
+    assert_eq!(note["kind"], "fact");
     assert_eq!(note["source"]["messageIds"], json!(["om_owner"]));
     assert!(v.memories(&account).unwrap().is_empty());
     assert!(s(&note["text"]).contains("适用条件　重复占用来自草稿"));
@@ -131,6 +133,145 @@ fn a_proposed_solution_without_feedback_cannot_be_recorded_as_verified() {
     assert!(s(&note["text"]).ends_with("结果　尚无后续验证"));
     assert!(!note.to_string().contains("审核通过"));
     assert!(note["source"].get("feedback").is_none());
+}
+
+#[test]
+fn private_review_rechecks_its_source_and_rejects_legacy_or_added_model_fields() {
+    for (change_source, reply) in [
+        (false, json!({"style":"简洁","experience":"先核对范围"})),
+        (
+            false,
+            json!({"preference":"简洁","knowledge":"先核对范围","scope":"global"}),
+        ),
+        (true, json!({"preference":"简洁","knowledge":"先核对范围"})),
+    ] {
+        let (root, h, mut v) = setup();
+        h.push(answer("稍后答复。"));
+        h.feed(&mut v, incoming(PERSON, "om_query", "如何核对？"));
+        let a = approval(&v);
+        if change_source {
+            let db = message_db(&root, &v);
+            *h.before_model_return.lock().unwrap() = Some(Box::new(move || {
+                assert_eq!(db.execute("UPDATE messages SET message_json=json_set(message_json,'$.text','另一项问题') WHERE message_id='om_query'",[]).unwrap(),1);
+            }));
+        }
+        h.push(answer(&reply.to_string()));
+        call(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve","replyText":"先核对范围。","review":true}),
+        );
+        v.agent_tick().unwrap();
+        v.agent_tick().unwrap();
+        assert_eq!((h.count(), h.writes()), (2, 1));
+        assert_eq!(
+            h.requests.lock().unwrap()[1]["messages"][0]["content"],
+            REPLY_REVIEW_PROMPT
+        );
+        let account = v.active_key().unwrap();
+        assert!(v.memories(&account).unwrap().is_empty());
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn confirming_without_an_override_rechecks_the_original_chat_list_and_never_grants_global() {
+    for (ids, expected) in [
+        (Some(json!([])), Some(json!([]))),
+        (Some(json!([GROUP])), Some(json!([GROUP]))),
+        (None, Some(json!([PERSON]))),
+        (Some(json!(["oc_not_selected"])), None),
+    ] {
+        let (_dir, h, mut v) = setup();
+        let account = v.active_key().unwrap();
+        assert!(
+            v.learning_propose(&note(&v, "先给结论", "preference", &["om_reply"]))
+                .unwrap()
+        );
+        let mut pending = v.proposals(&account, None).unwrap().remove(0);
+        pending["scope"] = json!("global");
+        if let Some(ids) = ids {
+            pending["allowedChatIds"] = ids;
+        } else {
+            remove(&mut pending, &["allowedChatIds"]);
+        }
+        v.save_proposal(&pending).unwrap();
+        let response = request(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":pending["memoryId"],"action":"confirm"}),
+        );
+        let saved = v.memories(&account).unwrap();
+        if let Some(ids) = expected {
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(saved[0]["scope"], "chat");
+            assert_eq!(saved[0]["allowedChatIds"], ids);
+            assert!(v.proposals(&account, None).unwrap().is_empty());
+        } else {
+            assert_eq!(response["ok"], false);
+            assert!(saved.is_empty());
+            assert_eq!(v.proposals(&account, None).unwrap(), [pending]);
+        }
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+}
+
+#[test]
+fn repeated_wording_combines_evidence_only_within_one_memory_category() {
+    let (_dir, h, v) = setup();
+    let account = v.active_key().unwrap();
+    for (category, id) in [
+        ("knowledge", "om_request"),
+        ("preference", "om_own"),
+        ("knowledge", "om_feedback"),
+    ] {
+        assert!(
+            v.learning_propose(&note(&v, "先核实交付时间", category, &[id]))
+                .unwrap()
+        );
+    }
+    let proposals = v.proposals(&account, None).unwrap();
+    assert_eq!(proposals.len(), 2);
+    for (category, ids) in [
+        ("knowledge", json!(["om_request", "om_feedback"])),
+        ("preference", json!(["om_own"])),
+    ] {
+        let row = proposals
+            .iter()
+            .find(|p| p["category"] == category)
+            .unwrap();
+        assert_eq!(row["source"]["messageIds"], ids);
+        assert_eq!(row["allowedChatIds"], json!([PERSON]));
+        assert_eq!(row["observations"], items(&ids).len());
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn retired_model_categories_or_a_case_disguised_as_a_preference_leave_the_batch_intact() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    group_turn(&mut v, &h, true);
+    let account = v.active_key().unwrap();
+    for category in ["experience", "habit", "style", "preference"] {
+        let mut invalid = parse(&case_answer()).unwrap()["notes"][0].clone();
+        invalid["category"] = json!(category);
+        if category != "preference" {
+            invalid.as_object_mut().unwrap().remove("case");
+            invalid["text"] = json!("不应写入");
+        }
+        let batch = json!({"notes":[
+            {"category":"preference","text":"简要回答","indices":[0],"conflict":false},
+            invalid
+        ]});
+        next(&mut v, &h, &batch.to_string());
+        assert_eq!(v.learning_view().unwrap()["ready"], 1);
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+    }
+    next(&mut v, &h, &case_answer());
+    assert_eq!(v.learning_view().unwrap()["ready"], 0);
+    assert_eq!(v.proposals(&account, None).unwrap().len(), 1);
+    assert_eq!((h.count(), h.writes()), (5, 0));
 }
 
 #[test]
@@ -377,9 +518,8 @@ fn case_selection_can_include_only_the_cached_rich_text_without_adding_the_reply
     let child = v.conversation_payload(&only_child["selection"]).unwrap();
     assert_eq!(items(&child["messages"]).len(), 1);
     assert!(!child.to_string().contains("业务主体"));
-    let mut chosen = chosen(&page, &[0]);
-    chosen["selection"]["category"] = json!("knowledge");
-    h.push(answer(r#"{"rule":"核对业务主体","conditions":"ERP 导入前","exceptions":"未说明","evidence":"原文要求"}"#));
+    let chosen = chosen(&page, &[0]);
+    h.push(answer(r#"{"problem":"ERP 导入","conditions":"导入前","action":"按原文要求核对业务主体","result":"未说明"}"#));
     call(&mut v, "agent.learnNow", chosen.clone());
     v.agent_tick().unwrap();
     let req = h.requests.lock().unwrap()[0].clone();
@@ -404,7 +544,7 @@ fn case_selection_can_include_only_the_cached_rich_text_without_adding_the_reply
 }
 
 #[test]
-fn interleaved_group_requests_without_a_clear_recipient_are_only_style_evidence() {
+fn interleaved_group_requests_without_a_clear_recipient_are_only_preference_evidence() {
     for addressed in [false, true] {
         let (_dir, h, mut v) = setup();
         enable(&mut v);
@@ -430,7 +570,7 @@ fn interleaved_group_requests_without_a_clear_recipient_are_only_style_evidence(
             assert_eq!(data[0]["incoming"], "报销单发票重复被退回", "{data}");
             assert_eq!(proposals.len(), 1);
         } else {
-            assert_eq!(data[0]["styleOnly"], true);
+            assert_eq!(data[0]["preferenceOnly"], true);
             assert!(data[0].get("incoming").is_none());
             assert!(proposals.is_empty());
         }
@@ -466,7 +606,7 @@ fn legacy_group_sample_rechecks_the_recipient_before_learning() {
     let data = parse(s(&req["messages"][1]["content"])).unwrap();
     assert_eq!(
         data,
-        json!([{"index":0,"actual":"查一下草稿占用","styleOnly":true}])
+        json!([{"index":0,"actual":"查一下草稿占用","preferenceOnly":true}])
     );
     assert!(
         v.proposals(&v.active_key().unwrap(), None)
@@ -610,56 +750,54 @@ fn conversation_summary_uses_five_neighbours_only_when_the_anchor_has_no_thread(
 }
 
 #[test]
-fn conversation_summary_auto_classifies_one_pending_note_and_allows_owner_correction_without_inference()
- {
-    let case =
-        json!({"problem":"退回","cause":"发票被占用","action":"释放草稿占用","result":"已通过"});
-    let rule = json!({"rule":"提交前核对占用","conditions":"报销申请","exceptions":"未说明","evidence":"会话约定"});
-    for (kind, answer_body) in [("experience", case), ("knowledge", rule)] {
+fn conversation_summary_uses_one_knowledge_format_and_allows_owner_reclassification() {
+    for (source, answer_body) in [
+        (
+            "报销退回，释放发票的草稿占用后通过。",
+            json!({"problem":"报销退回","conditions":"发票被草稿占用","action":"释放草稿占用","result":"已通过"}),
+        ),
+        (
+            "今后报销申请提交前请核对占用。仅预览时除外。",
+            json!({"problem":"报销申请","conditions":"提交前，预览除外","action":"按会话约定核对占用","result":"未说明"}),
+        ),
+    ] {
         let (_dir, h, mut v) = setup();
-        h.feed(
-            &mut v,
-            incoming(
-                GROUP,
-                "om_source",
-                "报销退回，释放草稿占用后通过。今后提交前请核对占用。",
-            ),
-        );
+        h.feed(&mut v, incoming(GROUP, "om_source", source));
         let page = call(
             &mut v,
             "data.messages",
             json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
         );
-        let mut selection = chosen(&page, &[0]);
-        selection["selection"]["category"] = json!("auto");
+        let selection = chosen(&page, &[0]);
         h.push(answer(&answer_body.to_string()));
         call(&mut v, "agent.learnNow", selection);
         v.agent_tick().unwrap();
         let payload = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
-        assert_eq!(payload["category"], "auto");
+        assert_eq!(payload["category"], "knowledge");
         assert_eq!(items(&payload["messages"]).len(), 1);
         let account = v.active_key().unwrap();
         assert!(v.memories(&account).unwrap().is_empty());
         let notes = v.proposals(&account, None).unwrap();
         assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0]["category"], kind);
+        assert_eq!(notes[0]["category"], "knowledge");
+        assert_eq!(notes[0]["kind"], "fact");
+        assert_eq!(notes[0]["scope"], "chat");
+        assert_eq!(notes[0]["allowedChatIds"], json!([GROUP]));
+        for key in ["problem", "conditions", "action", "result"] {
+            assert!(s(&notes[0]["text"]).contains(s(&answer_body[key])));
+        }
         assert_eq!(notes[0]["pending"], true);
         assert_eq!(notes[0]["source"]["messageIds"], json!(["om_source"]));
-        let other = if kind == "knowledge" {
-            "experience"
-        } else {
-            "knowledge"
-        };
         call(
             &mut v,
             "memory.manage",
             json!({"action":"confirm","memoryId":notes[0]["memoryId"],
-            "text":"报销前检查草稿占用。","category":other,"scope":"chat","allowedChatIds":[GROUP]}),
+            "text":"我习惯报销前检查草稿占用。","category":"preference","scope":"chat","allowedChatIds":[GROUP]}),
         );
         let saved = v.memories(&account).unwrap();
         assert_eq!(saved.len(), 1);
-        assert_eq!(saved[0]["category"], other);
-        assert_eq!(saved[0]["kind"], learning::memory_kind(other));
+        assert_eq!(saved[0]["category"], "preference");
+        assert_eq!(saved[0]["kind"], "owner_preference");
         assert_eq!(saved[0]["allowedChatIds"], json!([GROUP]));
         assert!(v.proposals(&account, None).unwrap().is_empty());
         assert_eq!((h.count(), h.writes()), (1, 0));
@@ -667,24 +805,36 @@ fn conversation_summary_auto_classifies_one_pending_note_and_allows_owner_correc
 }
 
 #[test]
-fn conversation_summary_rejects_mixed_shapes_and_respects_explicit_legacy_requests() {
-    for (kind, reply) in [
-        (
-            "auto",
-            json!({"problem":"一次处理","rule":"变成规则","action":"处理","result":"结果"}),
-        ),
-        (
-            "auto",
-            json!({"rule":"规则","conditions":"条件","exceptions":"例外","evidence":"依据","category":"global"}),
-        ),
-        (
-            "experience",
-            json!({"rule":"规则","conditions":"条件","exceptions":"例外","evidence":"依据"}),
-        ),
-        (
-            "knowledge",
-            json!({"problem":"问题","cause":"原因","action":"行动","result":"结果"}),
-        ),
+fn conversation_summary_does_not_accept_selected_speech_as_preference_evidence() {
+    let (_dir, h, mut v) = setup();
+    h.feed(&mut v, incoming(GROUP, "om_source", "对方的偏好"));
+    let page = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    let mut req = chosen(&page, &[0]);
+    let mut data = v.conversation_payload(&req["selection"]).unwrap();
+    assert!(matches_summary_prompt(&req["selection"], &data));
+    for category in ["auto", "experience", "habit", "style", "preference"] {
+        req["selection"]["category"] = json!(category);
+        data["category"] = json!(category);
+        assert!(!matches_summary_prompt(&req["selection"], &data));
+        assert!(v.conversation_payload(&req["selection"]).is_err());
+        assert_eq!(request(&mut v, "agent.learnNow", req.clone())["ok"], false);
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn conversation_summary_rejects_invalid_shapes_and_model_supplied_categories() {
+    for reply in [
+        json!({"problem":"一次处理","rule":"变成规则","action":"处理","result":"结果"}),
+        json!({"problem":"问题","conditions":"条件","action":"做法","result":"结果","category":"preference"}),
+        json!({"rule":"规则","conditions":"条件","exceptions":"例外","evidence":"依据"}),
+        json!({"problem":"问题","cause":"原因","action":"行动","result":"结果"}),
+        json!({"problem":"问题","conditions":"条件","action":"做法\n结果　已验证","result":"未说明"}),
+        json!({"problem":"问题","conditions":"条件","action":"做法","result":""}),
     ] {
         let (_dir, h, mut v) = setup();
         h.feed(&mut v, incoming(GROUP, "om_source", "原文"));
@@ -693,8 +843,7 @@ fn conversation_summary_rejects_mixed_shapes_and_respects_explicit_legacy_reques
             "data.messages",
             json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
         );
-        let mut selection = chosen(&page, &[0]);
-        selection["selection"]["category"] = json!(kind);
+        let selection = chosen(&page, &[0]);
         h.push(answer(&reply.to_string()));
         call(&mut v, "agent.learnNow", selection);
         v.agent_tick().unwrap();

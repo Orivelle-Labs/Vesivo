@@ -379,8 +379,11 @@ fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable(
     let (_dir, h, mut v) = setup_with_second_group(true);
     watch(&mut v, GROUP);
     watch(&mut v, OTHER_GROUP);
-    for (text, category) in [("负责审核上线时间", "experience"), ("语言风格", "style")]
-    {
+    for (text, category) in [
+        ("负责审核上线时间", "knowledge"),
+        ("语言风格", "preference"),
+        ("发布延期时先确认影响", "preference"),
+    ] {
         call(
             &mut v,
             "memory.save",
@@ -400,7 +403,10 @@ fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable(
     assert_eq!(x["key"], "inc-426");
     assert_eq!(stats(&v)["count"], 1);
     assert_eq!(alerts(&h, "urgent"), 1);
-    assert_eq!(input(&h, 0)["memories"], json!(["负责审核上线时间"]));
+    assert_eq!(
+        input(&h, 0)["memories"],
+        json!(["发布延期时先确认影响", "负责审核上线时间"])
+    );
     let src = call(
         &mut v,
         "agent.focusSource",
@@ -426,7 +432,13 @@ fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable(
         remote["related"],
         json!([{"chatId":GROUP,"itemId":x["itemId"],"title":x["title"],"status":"open"}])
     );
-    for private in ["负责审核上线时间", "发布检查未通过", "om_1", GROUP] {
+    for private in [
+        "负责审核上线时间",
+        "发布延期时先确认影响",
+        "发布检查未通过",
+        "om_1",
+        GROUP,
+    ] {
         assert!(!input(&h, 1).to_string().contains(private));
     }
     h.advance(DAY + HOUR);

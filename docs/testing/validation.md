@@ -30,6 +30,8 @@
 
 ### 回复和待办的业务回归
 
+记忆分类变更时，运行[旧库迁移测试](../../crates/vesivo-core/src/agent/learning_migration_tests.rs)和[原生升级测试](../../src-tauri/src/takeover/tests.rs)中的 `memory_upgrade_matches_the_trial_and_rolls_back_to_the_exact_old_rows`。前者按会话核对实际可引用的记忆、待确认队列、整理绑定和重复启动，后者核对升级预演、回滚和再次升级。
+
 浏览器中的表情审批使用合成回执，发送与核验逻辑在 Rust 核心中测试。可在 `cargo test --locked --offline -p vesivo-core` 后附下表中的单个过滤条件，确认实际运行的用例和结果。
 
 | 过滤条件 | 重点 |

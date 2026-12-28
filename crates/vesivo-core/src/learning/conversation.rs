@@ -65,7 +65,7 @@ pub fn valid_summary_selection(v: &V) -> bool {
         && s(&v["chatId"]).starts_with("oc_")
         && stable_id(&v["grantId"])
         && hash(&v["scope"])
-        && matches!(s(&v["category"]), "auto" | "knowledge" | "experience")
+        && v["category"] == "knowledge"
         && (1..=LEARNING_BATCH_LIMIT).contains(&items(&v["samples"]).len())
         && items(&v["samples"]).iter().all(|r| {
             exact(r, &["id", "hash"])
@@ -78,7 +78,8 @@ pub fn valid_summary_selection(v: &V) -> bool {
 // of the core's SQLite read. No background hints, extra messages or tool data.
 pub fn matches_summary_prompt(selection: &V, data: &V) -> bool {
     let refs = items(&selection["samples"]);
-    exact(data, &["category", "messages"])
+    selection["category"] == "knowledge"
+        && exact(data, &["category", "messages"])
         && data["category"] == selection["category"]
         && refs.len() == items(&data["messages"]).len()
         && !refs.is_empty()
@@ -420,6 +421,9 @@ impl Service {
         Ok(json!({"binding":digest(selection)}))
     }
     pub(crate) fn conversation_payload(&self, selection: &V) -> Result<V> {
+        if selection["category"] != "knowledge" {
+            return fail("validation", "请重新选择用于总结的文字消息。");
+        }
         let chat = s(&selection["chatId"]);
         let scope = self.summary_access(chat)?;
         let ids: Vec<_> = items(&selection["samples"])
@@ -448,7 +452,8 @@ impl Service {
     }
     pub(crate) fn conversation_finish(&self, job: &V, reply: &V) -> Result<()> {
         let invalid = || Error::new("protocol", "模型未返回可核对的会话总结，请调整选择后重试。");
-        if reply["role"] != "assistant"
+        if job["learning"]["selection"]["category"] != "knowledge"
+            || reply["role"] != "assistant"
             || !nonempty_text(&reply["content"], 5000)
             || reply
                 .get("toolCalls")
@@ -457,54 +462,18 @@ impl Service {
             return Err(invalid());
         }
         let result = parse(s(&reply["content"])).map_err(|_| invalid())?;
-        // Auto is a one-shot request, never a stored memory category. The
-        // shape of the one returned note determines its type. Explicit
-        // older requests still have to match their approved type exactly.
-        let requested = s(&job["learning"]["selection"]["category"]);
-        let (category, fields) = if result.get("rule").is_some() {
-            (
-                "knowledge",
-                [
-                    ("rule", "规则"),
-                    ("conditions", "适用条件"),
-                    ("exceptions", "例外"),
-                    ("evidence", "依据"),
-                ],
-            )
+        // Selected excerpts may be entirely third-party speech. Only the
+        // owner can turn this knowledge draft into a preference on review.
+        let text = if result == json!({}) {
+            String::new()
         } else {
-            (
-                "experience",
-                [
-                    ("problem", "问题"),
-                    ("cause", "原因"),
-                    ("action", "做法"),
-                    ("result", "结果"),
-                ],
-            )
+            experience::knowledge_text(&result, 2000, None).ok_or_else(invalid)?
         };
-        let mut lines = vec![];
-        if result != json!({}) {
-            if (requested != "auto" && requested != category)
-                || result.as_object().is_none_or(|o| o.len() != fields.len())
-            {
-                return Err(invalid());
-            }
-            for (key, label) in fields {
-                if !nonempty_text(&result[key], 2000) {
-                    return Err(invalid());
-                }
-                lines.push(format!("{label}　{}", s(&result[key]).trim()));
-            }
-        }
-        let text = lines.join("\n");
-        if text.len() > 2000 {
-            return Err(invalid());
-        }
         self.atomic(||{
             let id=if text.is_empty(){None}else{
-                self.learning_proposal(&json!({"accountKey":job["accountKey"],"chatId":job["chatId"],"category":category,"text":text,"source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":job["source"]["messageIds"]}}))?
+                self.learning_proposal(&json!({"accountKey":job["accountKey"],"chatId":job["chatId"],"category":"knowledge","text":text,"source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":job["source"]["messageIds"]}}))?
             };
-            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有可复用的经验或知识。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
+            let reason=if id.is_some(){V::Null}else if text.is_empty(){json!("所选消息中没有可复用的知识。")}else{json!("已有相似记忆，或这段来源已被忽略或删除。")};
             self.save_task(&merged(job.clone(),&json!({"status":"completed","reason":reason,"updatedAtMs":self.now(),"result":{"memoryId":id}})))
         })
     }

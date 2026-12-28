@@ -80,7 +80,11 @@ pub(super) fn saved_duplicate(memories: Vec<V>, candidate: &V, now: i64) -> bool
 }
 
 pub(super) fn pending_duplicate(note: &V, candidate: &V) -> bool {
-    note["chatId"] == candidate["chatId"] && same(note, candidate)
+    // A context-free reply may support a preference but cannot supply
+    // evidence for a knowledge note with similar wording.
+    note["chatId"] == candidate["chatId"]
+        && note["category"] == candidate["category"]
+        && same(note, candidate)
 }
 
 #[cfg(test)]

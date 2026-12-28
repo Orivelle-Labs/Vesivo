@@ -829,7 +829,7 @@ impl Service {
     pub(crate) fn memory_scope(&self, p: &V, category: &str, old: &V) -> Result<V> {
         let ids = &p["allowedChatIds"];
         valid(list(ids, chat_id, 50), "请核对记忆的适用会话。")?;
-        let can_use_global = matches!(category, "habit" | "style");
+        let can_use_global = category == "preference";
         let scope = match p.get("scope") {
             None if old["scope"] == "global" && can_use_global => "global",
             None => "chat",
@@ -858,26 +858,23 @@ impl Service {
     fn save_owner_memory(&self, p: &V) -> Result<()> {
         fields(
             p,
-            &["chatId", "text", "expiresAtMs", "allowedChatIds"],
-            &["memoryId", "kind", "category", "scope"],
+            &[
+                "chatId",
+                "text",
+                "category",
+                "expiresAtMs",
+                "allowedChatIds",
+            ],
+            &["memoryId", "scope"],
         )?;
         let account = self.local_owner()?;
-        valid(
-            (p.get("scope").is_none() || p.get("category").is_some())
-                && p.get("category")
-                    .is_none_or(|v| valid_category(s(v)) && p.get("kind").is_none()),
-            "记忆类型无效。",
-        )?;
-        let kind = if p.get("category").is_some() {
-            memory_kind(s(&p["category"]))
-        } else {
-            s(&p["kind"])
-        };
+        let category = s(&p["category"]);
+        valid(valid_category(category), "记忆类型无效。")?;
+        let kind = memory_kind(category);
         valid(
             p.get("memoryId").is_none_or(stable_id)
                 && chat_id(&p["chatId"])
                 && text(&p["text"], 2000)
-                && ["owner_preference", "fact", "relationship"].contains(&kind)
                 && future(&p["expiresAtMs"], self.now()),
             "记忆正文、适用会话或时间无效。",
         )?;
@@ -894,14 +891,6 @@ impl Service {
             self.agent_owner()?;
             self.agent_chat(s(&p["chatId"]))?;
         }
-        let category = p["category"]
-            .as_str()
-            .or_else(|| old["category"].as_str())
-            .unwrap_or(if kind == "owner_preference" {
-                "habit"
-            } else {
-                "knowledge"
-            });
         let mut mem = merged(p.clone(), &self.memory_scope(p, category, &old)?);
         extend(
             &mut mem,
