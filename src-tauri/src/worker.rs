@@ -2596,6 +2596,18 @@ mod tests {
             worker.model_allowed(req)
         };
         assert!(allowed(&state, &r));
+        // A post-draft review cannot borrow a pre-draft check's permission,
+        // even with the same worker, task, step and user payload.
+        let mut review = r.clone();
+        review.messages[0].content = Some(vesivo_core::OWNER_FACT_REVIEW_PROMPT.into());
+        review.validate().unwrap();
+        assert!(!allowed(&state, &review));
+        let mut reviewing = state.clone();
+        reviewing["agent"]["tasks"][0]["imageRequest"]["factReview"] = json!(true);
+        assert!(allowed(&reviewing, &review));
+        assert!(!allowed(&reviewing, &r));
+        review.tools = model_fixture_request().tools;
+        assert!(review.validate().is_err());
         let mut delegated = state.clone();
         let job = &mut delegated["agent"]["tasks"][0];
         job["businessKey"] = json!("owner:fixture");
@@ -4092,8 +4104,9 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
 fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
     let sources = vesivo_core::items(&task["imageSources"]);
     let stage = &task["imageRequest"];
-    let decision = r.is_owner_decision();
-    if decision != (stage["decision"] == true) {
+    let review = r.is_owner_fact_review();
+    let decision = r.is_owner_decision() || review;
+    if decision != (stage["decision"] == true) || review != (stage["factReview"] == true) {
         return false;
     }
     if decision {
@@ -4255,7 +4268,7 @@ fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
     rule.is_string()
         && (r.is_image_observation()
             || r.is_cloud_observation()
-            || tool == "messages_reply" && r.is_owner_decision()
+            || tool == "messages_reply" && (r.is_owner_decision() || r.is_owner_fact_review())
             || r.tools.len() == 1 && r.tools[0].name == tool)
         && s["agent"]["focus"]["rules"]
             .as_array()

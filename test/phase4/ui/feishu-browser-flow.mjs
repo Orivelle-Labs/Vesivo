@@ -2197,6 +2197,31 @@ try {
   await choicesBox.waitFor();
   assert.equal(await threadHistory.evaluate(el=>el.scrollTop),0);
   await threadHistory.evaluate(el=>{el.scrollTop=el.scrollHeight});
+  // The same owner input flow must never select an answer for a missing fact.
+  const missingFact=structuredClone(suggested);
+  const factTask=missingFact.agent.tasks.find(t=>t.source.messageIds.includes('om_decide'));
+  Object.assign(factTask,{questionKind:'fact',question:'你去税务了吗？',incoming:'你是不是去税务了',
+    suggestions:['去了','没去'],informationVersion:factTask.informationVersion+1});
+  await page.evaluate(s=>globalThis.pushState(s),missingFact);
+  const factsBox=page.getByRole('group',{name:'实际情况'});
+  await factsBox.waitFor();
+  assert.equal(await factsBox.locator('[aria-pressed=true]').count(),0);
+  assert.equal(await noteEditor.inputValue(),'');
+  assert.ok(await button('起草回复').isDisabled());
+  await nav('概览');
+  await page.getByText('待你补充',{exact:true}).first().waitFor();
+  await page.screenshot({path:join(work,'owner-fact-overview.png'),animations:'disabled'});
+  await click('补充信息');
+  await dialog.getByText('你去税务了吗？',{exact:true}).waitFor();
+  await page.screenshot({path:join(work,'owner-fact-question.png'),animations:'disabled'});
+  await click('没去');
+  assert.equal(await noteEditor.inputValue(),'没去');
+  await noteEditor.fill('我还在路上');
+  assert.equal(await factsBox.locator('[aria-pressed=true]').count(),0);
+  assert.ok(await button('起草回复').isEnabled());
+  assert.equal(sends.length,1);assert.equal(modelRequests.length,8);
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await nav('会话');
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.setViewportSize({width:1248,height:900});
   await nav('概览');await click('处理来信');

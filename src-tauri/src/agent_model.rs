@@ -343,7 +343,7 @@ impl ModelRequest {
             .map(|i| i.jpeg.len() + i.message_id.len() + r#"{"messageId":"","jpeg":""},"#.len())
             .sum();
         let organizing = self.is_memory_organization();
-        let decision = self.is_owner_decision();
+        let decision = self.is_owner_decision() || self.is_owner_fact_review();
         if ![&self.call_id, &self.task_id, &self.policy_id]
             .iter()
             .all(|v| id(v))
@@ -360,8 +360,10 @@ impl ModelRequest {
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
-            || self.messages[0].content.as_deref() == Some(vesivo_core::OWNER_DECISION_PROMPT)
-                && !decision
+            || matches!(
+                self.messages[0].content.as_deref(),
+                Some(vesivo_core::OWNER_DECISION_PROMPT | vesivo_core::OWNER_FACT_REVIEW_PROMPT)
+            ) && !decision
             || self.tools.is_empty()
                 && !organizing
                 && !decision
@@ -473,6 +475,9 @@ impl ModelRequest {
     }
     pub(crate) fn is_owner_decision(&self) -> bool {
         self.is_analysis(vesivo_core::OWNER_DECISION_PROMPT)
+    }
+    pub(crate) fn is_owner_fact_review(&self) -> bool {
+        self.images.is_empty() && self.is_analysis(vesivo_core::OWNER_FACT_REVIEW_PROMPT)
     }
     pub(crate) fn is_cloud_observation(&self) -> bool {
         self.images.len() <= 1 && self.is_analysis(vesivo_core::cloud::OBSERVE)

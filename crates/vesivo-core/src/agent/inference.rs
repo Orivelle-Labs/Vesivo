@@ -8,6 +8,7 @@ pub(super) enum ImageInput<'a> {
     Cloud(&'a [V]),
     Observe { start: usize, parts: &'a [V] },
     Synthesize { covered: usize },
+    FactReview,
 }
 
 fn local_stage(v: &V) -> bool {
@@ -278,19 +279,56 @@ impl Service {
     ) -> Result<V> {
         // Inspect exactly the data available for the first reply, after any
         // attachment batches. Never re-fetch an image or a cloud document.
-        if matches!(
+        if !matches!(
             input,
             ImageInput::Complete(_) | ImageInput::Synthesize { .. }
-        ) && owner_decision::required(t, expected, messages)
+        ) || !owner_decision_turn(t)
         {
-            let check = owner_decision::check_input(t, messages)?;
-            let response = self.infer_once(t, expected, &check, only, input)?;
+            return self.infer_once(t, expected, messages, only, input, None);
+        }
+        let mut personal = yes(&t["requiresOwnerFact"]);
+        let mut context = None;
+        if owner_decision::required(t, expected, messages) {
+            let data = owner_decision::check_data(self, t, messages)?;
+            let check = image_batches::with_context(
+                json!([{"role":"system","content":OWNER_DECISION_PROMPT},{"role":"user"}]),
+                data.clone(),
+                &[],
+            )?;
+            let response = self.infer_once(t, expected, &check, only, input, None)?;
             self.agent_base(t, Some(expected), false)?;
-            if let Some(question) = owner_decision::question(t, &response) {
+            match owner_decision::assess(t, &check, &response)? {
+                owner_decision::Outcome::Ask(question) => {
+                    return Ok(json!({"role":"assistant","content":question.to_string()}));
+                }
+                owner_decision::Outcome::Proceed { personal: required } => personal = required,
+            }
+            context = Some(data);
+        }
+        let draft = reply_draft(t, expected);
+        let requirement = context.is_some().then_some(personal && !draft);
+        let message = self.infer_once(t, expected, messages, only, input, requirement)?;
+        // Audit before any tool is queued, including a later reply after a
+        // document lookup. Never put a rejected candidate in durable context.
+        let candidates = owner_facts::candidates(&message, draft)?;
+        if candidates.is_empty() {
+            return Ok(message);
+        }
+        self.agent_base(t, Some(expected), false)?;
+        let data = match context {
+            Some(data) => data,
+            None => owner_decision::check_data(self, t, messages)?,
+        };
+        for (candidate, reaction) in candidates {
+            let review = owner_facts::review_input(&data, &candidate, reaction)?;
+            let response =
+                self.infer_once(t, expected, &review, None, ImageInput::FactReview, None)?;
+            self.agent_base(t, Some(expected), false)?;
+            if let Some(question) = owner_facts::question(t, &review, &response, personal)? {
                 return Ok(json!({"role":"assistant","content":question.to_string()}));
             }
         }
-        self.infer_once(t, expected, messages, only, input)
+        Ok(message)
     }
     fn infer_once(
         &self,
@@ -299,12 +337,23 @@ impl Service {
         messages: &V,
         only: Option<&str>,
         input: ImageInput,
+        turn_requirement: Option<bool>,
     ) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
         let sources = items(&t["imageSources"]);
         let cloud = matches!(&input, ImageInput::Cloud(_));
         let decision = messages[0]["content"] == OWNER_DECISION_PROMPT;
+        let fact_review = matches!(input, ImageInput::FactReview);
         let (start, images, mut tools, staged) = match input {
+            ImageInput::FactReview => {
+                allow(
+                    messages[0]["content"] == OWNER_FACT_REVIEW_PROMPT
+                        && owner_decision_turn(t)
+                        && !yes(&p["takenOver"]),
+                    "本人事实核对范围已变化。",
+                )?;
+                (sources.len(), &[][..], vec![], true)
+            }
             ImageInput::Cloud(parts) => {
                 self.check_cloud_grant(t)?;
                 allow(
@@ -395,6 +444,16 @@ impl Service {
         self.agent_tx(|| {
             let mut pol = self.agent_base(t, Some(&p), false)?;
             let mut task = self.agent_task(task_id)?;
+            // Multi-step writers can yield to a tool or resume after a
+            // restart. Carry only the requirement, never a model verdict
+            // or quote. The first writer of each new turn replaces it.
+            if let Some(required) = turn_requirement {
+                if required {
+                    task["requiresOwnerFact"] = json!(true);
+                } else {
+                    remove(&mut task, &["requiresOwnerFact"]);
+                }
+            }
             inc(&mut pol["usage"], "modelCalls", 1);
             inc(&mut task["usage"], "modelCalls", 1);
             if !manual {
@@ -409,9 +468,11 @@ impl Service {
         })?;
         // The native model router independently checks this snapshot before
         // retrieving any credentials or starting a provider invocation.
-        if decision {
-            self.agent.image_request.replace(json!({"decision":true,"taskId":task_id,"callId":id,
-                "start":start,"count":images.len(),"inputHash":sha256(s(&messages[1]["content"]))}));
+        if decision || fact_review {
+            self.agent.image_request.replace(
+                json!({"decision":true,"factReview":fact_review,"taskId":task_id,"callId":id,
+                "start":start,"count":images.len(),"inputHash":sha256(s(&messages[1]["content"]))}),
+            );
         } else if cloud {
             self.agent.image_request.replace(json!({"cloud":true,"taskId":task_id,"callId":id,
                 "inputHash":sha256(s(&messages[1]["content"])),"imageHash":digest(&json!(images))}));

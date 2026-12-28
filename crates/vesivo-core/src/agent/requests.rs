@@ -721,7 +721,7 @@ impl Service {
                     self.save_context(id, &json!([]))?;
                 }
                 if state != "paused" {
-                    remove(&mut t, &["question", "openQuestion", "suggestions"]);
+                    remove(&mut t, &["question", "questionKind", "openQuestion", "suggestions"]);
                 }
                 self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
             }
@@ -839,7 +839,10 @@ impl Service {
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
-        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+        remove(
+            &mut t,
+            &["question", "questionKind", "suggestions", "autoRuleId"],
+        );
         if !answering {
             remove(&mut t, &["rewrite"]);
         }

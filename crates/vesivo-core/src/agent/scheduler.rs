@@ -155,6 +155,7 @@ impl Service {
                         "reason",
                         "incoming",
                         "question",
+                        "questionKind",
                         "suggestions",
                         "renewedAtMs",
                         "ownerReview",
@@ -791,7 +792,7 @@ impl Service {
                 let choice = reply_choice(&message)?;
                 // A request to compose or revise is not an answer. This also
                 // lets the writer stop when it discovers another open choice.
-                if choice["decision"].is_string() {
+                if owner_decision::is_question(&choice) {
                     return self.ask_owner(&mut t, &choice);
                 }
                 check(
@@ -809,7 +810,10 @@ impl Service {
                             &mut t,
                             json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":"未生成回复。来信已保留，可重新起草。"}),
                         );
-                        remove(&mut t, &["question", "suggestions", "autoRuleId"]);
+                        remove(
+                            &mut t,
+                            &["question", "questionKind", "suggestions", "autoRuleId"],
+                        );
                         self.save_context(id, &json!([]))?;
                     } else if let Some(emoji) = choice.get("reaction") {
                         return self.offer_reaction(&mut t, &p, &messages, emoji);
@@ -957,10 +961,12 @@ impl Service {
                         "incoming",
                         "ownerNote",
                         "openQuestion",
+                        "requiresOwnerFact",
                         "ownerQuestion",
                         "priorOwnerAnswers",
                         "rewrite",
                         "question",
+                        "questionKind",
                         "suggestions",
                         "lastProgress",
                         "note",

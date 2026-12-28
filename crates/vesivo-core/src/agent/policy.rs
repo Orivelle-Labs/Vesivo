@@ -482,6 +482,7 @@ impl Service {
                         &mut t,
                         &[
                             "question",
+                            "questionKind",
                             "suggestions",
                             "ownerReview",
                             "ownerNote",

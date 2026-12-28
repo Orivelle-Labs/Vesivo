@@ -623,7 +623,7 @@ fn a_question_during_rewrite_keeps_the_private_edit_until_the_owner_answers() {
         );
         assert_eq!(h.count(), if from_check { 1 } else { 2 });
         assert_eq!(h.writes(), 0);
-        h.decide(answer(r#"{"answered":true}"#));
+        h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
         h.push(answer("我还没看完，先不表态。"));
         call(
             &mut v,

@@ -11,6 +11,7 @@ pub(super) fn present_rewrite(t: &mut V) {
             "openQuestion",
             "ownerQuestion",
             "priorOwnerAnswers",
+            "requiresOwnerFact",
         ],
     );
     if t.get("rewrite").is_some() {

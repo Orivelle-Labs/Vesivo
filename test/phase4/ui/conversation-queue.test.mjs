@@ -410,6 +410,12 @@ test('only current model options are offered and stale approvals cannot replace 
   const question = job('release','waiting_owner',{question:'什么时候可以上线？', incoming:'有两项还没测完，怎么安排？'});
   const status=(t,draftOnly)=>conversationQueue([t],[],[],[{chatId:t.chatId,draftOnly}]).decisions[0].review.label;
   assert.equal(status(question,true),'待你决定');
+  const fact = {...question,questionKind:'fact',question:'你去税务了吗？',suggestions:['去了','没去']};
+  assert.equal(status(fact,true),'待你补充');
+  assert.deepEqual(replyDirections(fact),['去了','没去']);
+  const waiting = conversationQueue([fact],[approval('release')]);
+  assert.equal(waiting.replies.length,0);
+  assert.equal(waiting.decisions[0].review.prompt,fact.question);
   assert.equal(status(question,false),'待补充');
   assert.equal(status({...question,status:'waiting_information'},true),'待你决定');
   assert.equal(conversationQueue([question],[],[],[{chatId:question.chatId,actions:['reply']}]).decisions[0].review.label,'待你决定');

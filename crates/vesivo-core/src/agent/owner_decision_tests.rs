@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "owner_fact_tests.rs"]
+mod facts;
+
 const QUESTION: &str =
     r#"{"decision":"这次你希望怎么安排？","suggestions":["先保留原状","采用新方案","暂不决定"]}"#;
 
@@ -63,7 +66,7 @@ fn first_pass_asks_before_any_draft_and_only_the_current_answer_can_continue() {
         assert_eq!(waiting["question"], t["question"]);
         assert_eq!(waiting["suggestions"], t["suggestions"]);
         assert_eq!(h.checks(), 1);
-        h.decide(answer(r#"{"answered":true}"#));
+        h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
         h.push(answer("先维持原状吧。"));
         let params = respond(&waiting, "暂时维持现状");
         call(&mut v, "tasks.inbox", params.clone());
@@ -148,20 +151,20 @@ fn group_broadcast_followup_is_a_request_for_a_choice_not_the_owners_consent() {
 fn a_plain_reply_tool_or_invalid_clearance_cannot_enter_auto_delivery() {
     for output in [
         answer("没问题，感谢安排～"),
-        answer(r#"{"answered":true}"#),
+        answer(r#"{"basis":"answered","facts":[]}"#),
         answer(r#"{"independent":false}"#),
-        answer(r#"{"independent":true,"decision":"如何处理？"}"#),
-        answer(r#"{"independent":false,"independent":true}"#),
+        answer(r#"{"basis":"independent","facts":[],"decision":"如何处理？"}"#),
+        answer(r#"{"basis":"answered","basis":"independent","facts":[]}"#),
         answer(r#"{"skip":true}"#),
         answer(r#"{"reaction":"OK"}"#),
-        answer(r#"{"resolvedBy":"om_gate"}"#),
+        answer(r#"{"basis":"resolved","followUpId":"om_gate","facts":[]}"#),
         tool(
             "messages_reply",
             json!({"chatId":PERSON,"text":"没问题","parentMessageId":"om_gate","sourceDocumentIds":[]}),
         ),
         merged(
             tool("messages_reply", json!({})),
-            &json!({"content":"{\"independent\":true}"}),
+            &json!({"content":"{\"basis\":\"independent\",\"facts\":[]}"}),
         ),
     ] {
         let (_dir, h, mut v) = setup();
@@ -213,7 +216,7 @@ fn an_owner_task_and_a_due_followup_cannot_make_fresh_decisions() {
     .unwrap();
     assert_eq!(check["task"]["trigger"], "owner");
     assert_eq!(check["ownerInstruction"], job["instruction"]);
-    h.decide(answer(r#"{"answered":true}"#));
+    h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
     h.push(tool(
         "tasks_wait",
         json!({"reason":"先等对方补充","dueAtMs":h.now()+60_000}),
@@ -250,7 +253,7 @@ fn a_model_created_task_description_does_not_count_as_an_owner_answer() {
         &json!({"businessKey":"commitment:planned","source":{"type":"owner_gui","messageIds":[]}}),
     );
     let t = v.new_task(&fields).unwrap();
-    h.decide(answer(r#"{"answered":true}"#));
+    h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
     v.run_task(t).unwrap();
     pending(&v, &h);
     assert_eq!((h.checks(), h.count()), (1, 0));
@@ -313,7 +316,7 @@ fn delegated_incoming_keeps_the_task_and_waits_for_an_explicit_answer() {
         );
     }
     assert_eq!(first(&v)["question"], t["question"]);
-    h.decide(answer(r#"{"answered":true}"#));
+    h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
     h.push(tool("messages_reply",json!({"chatId":PERSON,"text":"先按原方案推进。","parentMessageId":"om_evidence","sourceDocumentIds":[]})));
     call(&mut v, "tasks.inbox", respond(&t, "先按原方案推进"));
     v.agent_tick().unwrap();
@@ -335,7 +338,9 @@ fn delegated_incoming_keeps_the_task_and_waits_for_an_explicit_answer() {
 fn only_the_current_independent_draft_is_eligible_for_automatic_delivery() {
     let (_dir, h, mut v) = setup();
     automatic(&mut v);
-    h.decide(answer("```json\n{\"independent\":true}\n```"));
+    h.decide(answer(
+        "```json\n{\"basis\":\"independent\",\"facts\":[]}\n```",
+    ));
     h.push(answer("入口在设置里。"));
     h.feed(&mut v, incoming(PERSON, "om_info", "入口在哪里？"));
     assert_eq!((h.checks(), h.count(), h.writes()), (1, 1, 1));

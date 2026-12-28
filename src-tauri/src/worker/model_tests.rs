@@ -37,6 +37,7 @@ struct Mock {
     now: AtomicU64,
     calls: AtomicUsize,
     decision_checks: AtomicUsize,
+    fact_checks: AtomicUsize,
     reaction_at: AtomicU64,
     messages: Mutex<Vec<Value>>,
     observed: Mutex<Option<(Value, ModelRequest)>>,
@@ -94,7 +95,7 @@ impl Host for Mock {
             }
             // Reply fixtures represent turns that need no owner choice.
             // Exercise the separately authorized no-tool check before drafting.
-            if request.is_owner_decision() {
+            if request.is_owner_decision() || request.is_owner_fact_review() {
                 assert!(self.worker.model_allowed(&request));
                 assert_eq!(
                     self.worker.model_purpose(&request),
@@ -104,10 +105,24 @@ impl Host for Mock {
                 let mut altered = request.clone();
                 altered.messages[1].content = Some("different conversation".into());
                 assert!(!self.worker.model_allowed(&altered));
-                self.decision_checks.fetch_add(1, Ordering::SeqCst);
+                let content = if request.is_owner_fact_review() {
+                    self.fact_checks.fetch_add(1, Ordering::SeqCst);
+                    assert!(request.images.is_empty());
+                    let data: Value =
+                        serde_json::from_str(request.messages[1].content.as_deref().unwrap())
+                            .unwrap();
+                    assert!(data["candidate"].is_string());
+                    assert!(
+                        data.get("preferences").is_none() && data.get("previousDraft").is_none()
+                    );
+                    r#"{"facts":[]}"#
+                } else {
+                    self.decision_checks.fetch_add(1, Ordering::SeqCst);
+                    r#"{"basis":"independent","facts":[]}"#
+                };
                 return Ok(json!({"ok":true,"callId":request.call_id,
                     "modelFingerprint":request.model_fingerprint,
-                    "message":{"role":"assistant","content":r#"{"independent":true}"#},
+                    "message":{"role":"assistant","content":content},
                     "usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}));
             }
             let task = &context["agent"]["tasks"][0];
@@ -651,6 +666,7 @@ impl Harness {
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
             decision_checks: 0.into(),
+            fact_checks: 0.into(),
             reaction_at: 0.into(),
             messages: Default::default(),
             observed: Default::default(),
@@ -960,7 +976,8 @@ fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
     );
     h.core.tick().unwrap();
     assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
-    assert_eq!(h.host.calls.load(Ordering::SeqCst), 4);
+    assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 5);
     let snapshot = h.core.snapshot().unwrap();
     let approvals = &snapshot["agent"]["approvals"];
     assert_eq!(vesivo_core::items(approvals).len(), 1);
@@ -1047,6 +1064,7 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
         h.core.tick().unwrap();
         let snap = h.core.snapshot().unwrap();
         assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 0);
         assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
         assert_eq!(snap["agent"]["approvals"], json!([]));
         assert_eq!(snap["agent"]["tasks"][0]["status"], "cancelled");
@@ -1077,7 +1095,8 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
         );
         assert_ne!(h.host.reaction_at.load(Ordering::SeqCst), 0);
         assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 2);
-        assert_eq!(h.host.calls.load(Ordering::SeqCst), 4);
+        assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 5);
     }
 }
 
@@ -1101,9 +1120,10 @@ fn check_scoped_vision(mut h: Harness) {
     h.core.tick().unwrap();
     let snapshot = h.core.snapshot().unwrap();
     assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 2);
+    assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
     assert_eq!(
         h.host.calls.load(Ordering::SeqCst),
-        2 + 4,
+        2 + 4 + 1,
         "{}",
         snapshot["agent"]["tasks"]
     );
@@ -1134,9 +1154,10 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
     h.core.tick().unwrap();
     let snapshot = h.core.snapshot().unwrap();
     assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
     assert_eq!(
         h.host.calls.load(Ordering::SeqCst),
-        1 + 1,
+        1 + 1 + 1,
         "{}",
         snapshot["agent"]["tasks"]
     );
