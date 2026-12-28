@@ -1,5 +1,7 @@
 //! End-to-end inbox, persisted work and model boundary with a scripted provider.
 use super::*;
+#[path = "extraction_tests/resolution.rs"]
+mod resolution;
 
 fn mine(chat: &str, id: &str, body: &str) -> V {
     let mut m = incoming(chat, id, body);

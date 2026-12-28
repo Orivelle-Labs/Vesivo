@@ -294,8 +294,9 @@ impl Service {
         if !work.is_empty() {
             snapshot["workVersion"] = json!(self.agent.work_version.get());
         }
-        let extraction = self.task_extraction(&account)?;
+        let mut extraction = self.task_extraction(&account)?;
         if !extraction.is_null() {
+            remove(&mut extraction, &["quoteReview"]);
             snapshot["taskExtraction"] = extraction;
         }
         if broadcast_needs_decision(&rule) {
@@ -921,6 +922,7 @@ impl Service {
                         "lastProgress",
                         "note",
                         "extractionGeneration",
+                        "extractionObject",
                         "extractionThread",
                         "topic",
                         "verb",

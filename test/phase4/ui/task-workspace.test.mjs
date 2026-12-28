@@ -65,3 +65,22 @@ test('only same-chat references are rendered. Captured messages and assistant ec
   assert.equal(generated.at(-1).tag,'任务说明');
   assert.deepEqual(taskSources({...t,bodyDeleted:true},refs,'产品项目组',true),[]);
 });
+
+test('a completed automatic task retains the promise and marks the exact reply until reopened',()=>{
+  const source={type:'owner_gui',messageIds:['promise','done']};
+  const result={evidence:{messageIds:['done'],source:'owner_message',atMs:at(30,10)}};
+  const t=task('check',{status:'completed',source,result});
+  const refs=[
+    {messageId:'ask',chatId:'oc_room',source:'peer',text:'归属需要调整吗？'},
+    {messageId:'promise',chatId:'oc_room',source:'self_unattributed',text:'我看看'},
+    {messageId:'done',chatId:'oc_room',source:'self_unattributed',text:'这个已更新了'},
+  ];
+  const rows=taskSources(t,refs,'项目',false);
+  assert.deepEqual(rows.map(r=>r.tag),['','我的原话','完成依据']);
+  assert.equal(taskTab(t,new Set()),'done');
+  assert.equal(taskDate(t,today),'昨天 10:00 完成');
+  const reopened={...t,status:'waiting_information',result:null};
+  assert.equal(taskTab(reopened,new Set()),'todo');
+  assert.equal(taskSources(reopened,refs,'项目',false)[2].tag,'我的原话');
+  assert.equal(taskSources(t,[{...refs[2],deleted:true}],'项目',false)[0].text,'消息已删除');
+});

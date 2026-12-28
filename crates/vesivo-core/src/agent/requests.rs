@@ -385,7 +385,7 @@ impl Service {
                         t["status"] = json!("queued")
                     }
                     if yes(&t["localOnly"]) {
-                        remove(&mut t, &["extractionGeneration"]);
+                        remove(&mut t, &["extractionGeneration", "extractionObject"]);
                         if !p["dueAtMs"].is_null() {
                             remove(&mut t, &["dueDay"]);
                         }
@@ -714,6 +714,9 @@ impl Service {
                     self.save_context(id, &json!([]))?;
                 }
                 self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(id))?;
+            }
+            if yes(&t["localOnly"]) {
+                inc(&mut t, "informationVersion", 1);
             }
             t["updatedAtMs"] = json!(self.now());
             self.save_task(&t)?;

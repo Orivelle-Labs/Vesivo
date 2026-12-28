@@ -30,8 +30,14 @@ export function timeName(at:number) {
   const d = new Date(at);
   return pad(d.getHours())+':'+pad(d.getMinutes());
 }
+function completionEvidence(t:AgentTask) {
+  if (!t.localOnly || t.status!=='completed' || !t.businessKey.startsWith('local:')) return;
+  const evidence = (t.result as {evidence?:{source?:string;messageIds?:string[];atMs?:number}} | null)?.evidence;
+  if (evidence?.source==='owner_message' && evidence.messageIds?.length===1
+      && t.source.messageIds.includes(evidence.messageIds[0])) return evidence;
+}
 function timing(t:AgentTask) {
-  const at = t.status==='completed' ? t.updatedAtMs : t.dueAtMs;
+  const at = t.status==='completed' ? completionEvidence(t)?.atMs ?? t.updatedAtMs : t.dueAtMs;
   return {day: at==null ? t.dueDay || '' : localDay(at), time:at==null ? '' : timeName(at)};
 }
 export function taskDate(t:AgentTask, today:string) {
@@ -72,12 +78,15 @@ export function taskGroups(rows:TaskRow[], tab:TaskTab, today:string) {
 export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, group:boolean) {
   if (t.bodyDeleted) return [];
   const mine = t.localOnly && t.businessKey.startsWith('local:');
+  const completion = completionEvidence(t)?.messageIds?.[0];
   const generated = !t.localOnly && (t.businessKey.startsWith('commitment:') || 'ownerApprovalId' in t.source);
   const manual = !t.localOnly && !generated && t.source.type==='owner_gui';
   const rows = messages.filter(m=>m.chatId===t.chatId).map(m=>{
     const me = m.source==='self_unattributed';
     const author = me ? '我' : m.source==='agent_echo' ? '青雀' : m.senderName || (group ? '群成员' : room);
-    return {id:m.messageId,me,author,at:m.createTimeMs,tag:me && t.source.messageIds.includes(m.messageId) ? '我的原话' : '',
+    const tag = completion===m.messageId && !m.deleted && !m.bodyDeleted ? '完成依据'
+      : me && t.source.messageIds.includes(m.messageId) ? '我的原话' : '';
+    return {id:m.messageId,me,author,at:m.createTimeMs,tag,
       text:m.deleted || m.bodyDeleted ? '消息已删除' : m.text || (m.msgType==='image' ? '图片消息' : '暂无文字内容')};
   });
   // A client instruction is distinct from later evidence attached by a tool.

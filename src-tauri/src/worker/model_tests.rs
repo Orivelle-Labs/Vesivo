@@ -191,9 +191,14 @@ impl Host for Mock {
                 let mut other = request.clone();
                 other.messages[1].content = Some("different".into());
                 assert!(!self.worker.model_allowed(&other));
-                let text = json!({"tasks":[{
-                    "owner":2,"context":[1],"title":"带上收据","object":"收据","date":"明天","existing":null
-                }]}).to_string();
+                let completing = self.calls.load(Ordering::SeqCst) == 2;
+                let text = if completing {
+                    json!({"tasks":[],"completed":[{"owner":3,"existing":1}]})
+                } else {
+                    json!({"tasks":[{
+                        "owner":2,"context":[1],"title":"带上收据","object":"收据","date":"明天","existing":null
+                    }]})
+                }.to_string();
                 let result = json!({"status":"completed","output":[{
                     "type":"message","role":"assistant","content":[{"type":"output_text","text":text}]
                 }],"usage":{"input_tokens":25,"output_tokens":32,"total_tokens":57}});
@@ -207,6 +212,13 @@ impl Host for Mock {
                     assert_eq!(input["messages"][0]["text"], "明天能带上收据吗？");
                     assert_eq!(input["messages"][1]["text"], "好，我给你带过去");
                     assert!(!input.to_string().contains(OWNER));
+                    if completing {
+                        assert_eq!(input["open"], json!([{"id":1,"title":"带上收据"}]));
+                        assert_eq!(input["messages"][2]["replyTo"], 1);
+                        assert_eq!(input["messages"][2]["canComplete"], 1);
+                        assert_eq!(input["messages"][2]["text"], "已经交给你了。");
+                        assert!(!input.to_string().contains("om_"));
+                    }
                     let normalized = crate::responses::normalize(&request, &result, plan).unwrap();
                     if plan {
                         assert_eq!(normalized, reply)
@@ -926,6 +938,30 @@ fn check_extraction(mut h: Harness) {
     assert_eq!(tasks["tasks"][0]["title"], "带上收据");
     assert_eq!(tasks["tasks"][0]["localOnly"], true);
     assert_eq!(tasks["tasks"][0]["instruction"], "好，我给你带过去");
+    h.host.now.fetch_add(31000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(json!({
+        "messageId":"om_delivered","chatId":CHAT,"msgType":"text","text":"已经交给你了。",
+        "parentId":"om_ask","rootId":"om_ask","sender":{"type":"user","id":OWNER},
+        "createTimeMs":h.host.now()-100
+    }));
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    h.host.now.fetch_add(6000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+    let snap = h.core.snapshot().unwrap();
+    assert_eq!(snap["agent"]["approvals"], json!([]));
+    assert_eq!(snap["agent"]["workCount"], 1);
+    assert_eq!(snap["agent"]["overview"]["openCount"], 0);
+    assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 114);
+    let done = h.send("tasks.get", json!({"taskId":tasks["tasks"][0]["taskId"]}));
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["instruction"], "好，我给你带过去");
+    assert_eq!(
+        done["result"]["evidence"]["messageIds"],
+        json!(["om_delivered"])
+    );
+    assert_eq!(done["sourceMessages"][2]["text"], "已经交给你了。");
 }
 
 #[test]

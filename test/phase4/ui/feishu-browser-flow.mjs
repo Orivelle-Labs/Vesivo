@@ -731,6 +731,7 @@ try {
   await restart();
   await button('正在自动登录…').waitFor();
   assert.ok(await button('正在自动登录…').isDisabled());
+  assert.equal(await page.locator('.vs-connection-warning').count(),0);
   assert.equal(await dialog.count(), 0);
   assert.equal(syncCount(), 4);
   identityCheck.resolve(); identityCheck = null;
@@ -1328,7 +1329,29 @@ try {
   reconnect.chats=reconnect.chats.filter(c=>c.chatId===notice.chatId || c.chatId.startsWith('oc_switch_'));
   reconnect.chats.push({...reconnect.chats[0],chatId:'oc_unread',name:'项目交流',muted:false,
     activity:{kind:'message',id:'om_unread',atMs:clock,preview:'文档已更新',unreadCount:1}});
+  // The overview has the same copy for a deliberate disconnect and a lost login.
+  const connectionColors=()=>page.evaluate(()=>['.vo .digest','.vs-connection small']
+    .map(selector=>getComputedStyle(document.querySelector(selector)).color));
+  const normalColors=await connectionColors();
+  const stopped=structuredClone(reconnect);
+  stopped.connection.oauthState='disconnected';
+  await page.evaluate(s=>globalThis.pushState(s),stopped);
+  assert.equal(await page.locator('.vo .digest').innerText(),'连接飞书后查看会话和任务。');
+  assert.deepEqual(await connectionColors(),normalColors);
   await page.evaluate(s=>globalThis.pushState(s),reconnect);
+  const [noteColor,accountColor]=await connectionColors();
+  assert.equal(noteColor,accountColor);
+  assert.notEqual(noteColor,normalColors[0]);
+  assert.notEqual(accountColor,normalColors[1]);
+  await page.screenshot({path:join(work,'overview-reconnect.png'),animations:'disabled'});
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
+  const [darkNote,darkAccount]=await connectionColors();
+  assert.equal(darkNote,darkAccount);
+  assert.notEqual(darkNote,noteColor);
+  await page.screenshot({path:join(work,'overview-reconnect-dark.png'),animations:'disabled'});
+  await page.emulateMedia({colorScheme:'light'});
+  await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='light');
   await nav('会话');
   await button('重新连接飞书').waitFor();
   assert.equal(await button('待处理').locator('.vs-nav-count').innerText(),'4');
