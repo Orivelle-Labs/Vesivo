@@ -24,7 +24,7 @@ const fingerprint = 'a'.repeat(64), secret = 'synthetic-private-key-path-account
 const text = target => target.text + target.children.map(text).join('');
 const descendants = target => [target, ...target.children.flatMap(descendants)];
 const api = () => ({ protocol: 'openai-responses', endpoint: 'https://model.invalid/v1', model: 'fixture-model', fingerprint,
-  keyConfigured: true, keyHint: '••••', ready: true, hardOutputTokenLimit: true, requiresReportedUsage: true });
+  keyConfigured: true, keyHint: '••••', ready: true, hardOutputTokenLimit: false, requiresReportedUsage: true });
 function node(kind, value = '') {
   const listeners = new Map();
   return { kind, tagName: kind.toUpperCase(), text: value, value: '', defaultValue: '', props: {}, children: [], parent: null,

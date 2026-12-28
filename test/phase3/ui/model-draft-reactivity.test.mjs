@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { computed, effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { apiModelDraftIdentity, createModelDraftGuard, modelDraftIdentity, modelMode } from '../../../client/model-state.ts';
 
-const api = { protocol: 'openai-responses', model: 'fixture-model', endpoint: 'https://fixture.invalid/v1', fingerprint: 'api-one', ready: true, keyConfigured: true, keyHint: 'fixture', hardOutputTokenLimit: true, requiresReportedUsage: false };
+const api = { protocol: 'openai-responses', model: 'fixture-model', endpoint: 'https://fixture.invalid/v1', fingerprint: 'api-one', ready: true, keyConfigured: true, keyHint: 'fixture', hardOutputTokenLimit: false, requiresReportedUsage: false };
 const codex = { protocol: 'codex-app-server', model: 'fixture-codex', fingerprint: 'codex-one', ready: true, installationId: 'fixture-installation', executablePath: '/controlled/codex', version: 'fixture', authState: 'chatgpt', instructionSources: [], hardOutputTokenLimit: false, requiresReportedUsage: true };
 function draftHarness(t) {
   const scope = effectScope();

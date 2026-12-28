@@ -87,6 +87,8 @@ async fn direct_responses_routes_with_loopback_provider() {
             reader.read_exact(&mut body).unwrap();
             let request: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(request["model"], expected);
+            assert!(request.get("max_output_tokens").is_none(), "{expected}");
+            assert!(request.get("max_tokens").is_none(), "{expected}");
             assert!(!request.to_string().contains(key));
             let item = json!({"type":"message","role":"assistant","status":"completed","id":"msg_1","content":[{"type":"output_text","text":"OK","annotations":[]}]});
             let events = [
@@ -249,7 +251,6 @@ impl Fixture {
                 description: "Search authorized documents".into(),
                 parameters: json!({"type":"object","properties":{"query":{"type":"string"}},"additionalProperties":false}),
             }],
-            max_output_tokens: 128,
             timeout_ms: 5000,
         }
     }

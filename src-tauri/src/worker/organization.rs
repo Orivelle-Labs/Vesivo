@@ -378,7 +378,7 @@ mod tests {
         let request = serde_json::from_value(json!({
             "callId":call_id,"chatId":"memory","taskId":run_id,"policyId":"memory.organize",
             "policyVersion":1,"accountKey":account,"modelFingerprint":fp,
-            "maxOutputTokens":2048,"timeoutMs":60000,"tools":[],
+            "timeoutMs":60000,"tools":[],
             "messages":[{"role":"system","content":vesivo_core::MEMORY_ORGANIZATION_PROMPT},
                 {"role":"user","content":user.to_string()}]
         }))
@@ -441,12 +441,14 @@ mod tests {
         altered.messages[0].content = Some("复盘".into());
         assert!(altered.validate().is_err());
         assert!(!gate.claim(&s, &altered));
+        let mut capped = serde_json::to_value(&r).unwrap();
+        capped["maxOutputTokens"] = json!(1024);
+        assert!(serde_json::from_value::<ModelRequest>(capped).is_err());
         for (field, value) in [
             ("chatId", json!("oc_group")),
             ("policyId", json!("policy-1")),
             ("policyVersion", json!(2)),
             ("timeoutMs", json!(1000)),
-            ("maxOutputTokens", json!(1024)),
             ("images", json!([{"messageId":"om_1","jpeg":"jpeg"}])),
             (
                 "tools",

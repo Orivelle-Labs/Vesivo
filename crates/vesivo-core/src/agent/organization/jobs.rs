@@ -112,7 +112,7 @@ impl Run {
             base.clone(),
             &json!({"messages":[
             {"role":"system","content":MEMORY_ORGANIZATION_PROMPT},{"role":"user","content":body}
-        ],"tools":[],"maxOutputTokens":2048,"timeoutMs":60000}),
+        ],"tools":[],"timeoutMs":60000}),
         );
         // Reserve the automatic slot before the first external call. Even an
         // interrupted run must not generate a billable retry on each tick.

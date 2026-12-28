@@ -129,6 +129,7 @@ impl Host for Mock {
             );
         }
         if kind == "model" {
+            assert!(params.get("maxOutputTokens").is_none());
             self.requests.lock().unwrap().push(params.clone());
             let mut reply = self
                 .queue
@@ -1430,6 +1431,24 @@ fn stale_parent_lookup_can_only_consume_a_live_approval() {
     approve(&mut v, &fresh["approvalId"]);
     assert_eq!(h.writes(), 1);
     assert_eq!(first(&v)["status"], "completed");
+}
+#[test]
+fn group_draft_records_reported_output_above_2048_and_still_requires_review() {
+    let (_root, h, mut v) = setup();
+    h.push(json!({"ok":true,"message":answer("我会核对。"),
+        "usage":{"promptTokens":100,"completionTokens":4096,"totalTokens":4196}}));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_large_usage", "何时确认？"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let task = first(&v);
+    assert_eq!(task["usage"]["tokens"], 4196);
+    assert_eq!(task["usage"]["reportedCompletionTokens"], 4096);
+    assert_eq!(approval(&v)["taskId"], task["taskId"]);
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 #[test]
 fn unknown_usage_blocks_draft_and_cannot_be_fabricated_by_restart_or_deletion() {

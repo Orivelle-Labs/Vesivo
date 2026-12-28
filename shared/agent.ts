@@ -67,6 +67,6 @@ export interface ModelToolCall {id:string;name:string;arguments:Record<string,un
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
 export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}
 /** Private worker -> native. Endpoint/model/key cannot be overridden by this payload. */
-export interface AgentModelRequest {callId:string;taskId:string;accountKey:string;chatId:string;policyId:string;policyVersion:number;modelFingerprint:string;messages:ModelMessage[];tools:ModelTool[];maxOutputTokens:number;timeoutMs:number}
+export interface AgentModelRequest {callId:string;taskId:string;accountKey:string;chatId:string;policyId:string;policyVersion:number;modelFingerprint:string;messages:ModelMessage[];tools:ModelTool[];timeoutMs:number}
 export type AgentModelReply = {callId:string;ok:true;modelFingerprint:string;message:ModelMessage;usage:{promptTokens?:number;completionTokens?:number;totalTokens?:number}}|{callId:string;ok:false;error:{kind:string;message:string}};
 export const AGENT_TOOL_NAMES = ['documents_search','documents_read','messages_reply','tasks_create','tasks_update','tasks_wait','memory_search','memory_remember','calendar_free_busy','calendar_create'] as const;
