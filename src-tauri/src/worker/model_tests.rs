@@ -36,6 +36,7 @@ struct Mock {
     worker: Arc<Worker>,
     now: AtomicU64,
     calls: AtomicUsize,
+    decision_checks: AtomicUsize,
     reaction_at: AtomicU64,
     messages: Mutex<Vec<Value>>,
     observed: Mutex<Option<(Value, ModelRequest)>>,
@@ -90,6 +91,24 @@ impl Host for Mock {
             let context = self.worker.model_context.lock().unwrap().clone();
             if request.is_organization_route() {
                 return Ok(self.review_memories(context, request));
+            }
+            // Reply fixtures represent turns that need no owner choice.
+            // Exercise the separately authorized no-tool check before drafting.
+            if request.is_owner_decision() {
+                assert!(self.worker.model_allowed(&request));
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                assert!(request.tools.is_empty());
+                let mut altered = request.clone();
+                altered.messages[1].content = Some("different conversation".into());
+                assert!(!self.worker.model_allowed(&altered));
+                self.decision_checks.fetch_add(1, Ordering::SeqCst);
+                return Ok(json!({"ok":true,"callId":request.call_id,
+                    "modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":r#"{"independent":true}"#},
+                    "usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}));
             }
             let task = &context["agent"]["tasks"][0];
             let suggest = task["source"]["messageIds"] == json!(["om_reaction_target"]);
@@ -234,7 +253,9 @@ impl Host for Mock {
                     self.worker.model_purpose(&request),
                     Some(crate::protocol::ModelPurpose::Reply)
                 );
-                let index = self.calls.load(Ordering::SeqCst);
+                // Count just the rejected draft, observations and final synthesis.
+                let index =
+                    self.calls.load(Ordering::SeqCst) - self.decision_checks.load(Ordering::SeqCst);
                 if index == 1 {
                     assert_eq!(request.images.len(), 2);
                     assert_eq!(request.tools[0].name, "messages_reply");
@@ -629,6 +650,7 @@ impl Harness {
             worker,
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
+            decision_checks: 0.into(),
             reaction_at: 0.into(),
             messages: Default::default(),
             observed: Default::default(),
@@ -937,7 +959,8 @@ fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
         json!({"itemId":item["itemId"],"version":item["version"],"action":"draft"}),
     );
     h.core.tick().unwrap();
-    assert_eq!(h.host.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 4);
     let snapshot = h.core.snapshot().unwrap();
     let approvals = &snapshot["agent"]["approvals"];
     assert_eq!(vesivo_core::items(approvals).len(), 1);
@@ -1023,10 +1046,11 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
         h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
         h.core.tick().unwrap();
         let snap = h.core.snapshot().unwrap();
-        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
         assert_eq!(snap["agent"]["approvals"], json!([]));
         assert_eq!(snap["agent"]["tasks"][0]["status"], "cancelled");
-        assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 42);
+        assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 21 + 42);
         assert!(!snap.to_string().contains("ownerReactions"));
 
         h.host.now.fetch_add(31_000, Ordering::SeqCst);
@@ -1052,7 +1076,8 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
             snap["agent"]["tasks"][0]
         );
         assert_ne!(h.host.reaction_at.load(Ordering::SeqCst), 0);
-        assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 2);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 4);
     }
 }
 
@@ -1075,9 +1100,10 @@ fn check_scoped_vision(mut h: Harness) {
     h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
     h.core.tick().unwrap();
     let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 2);
     assert_eq!(
         h.host.calls.load(Ordering::SeqCst),
-        4,
+        2 + 4,
         "{}",
         snapshot["agent"]["tasks"]
     );
@@ -1107,9 +1133,10 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
     h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
     h.core.tick().unwrap();
     let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
     assert_eq!(
         h.host.calls.load(Ordering::SeqCst),
-        1,
+        1 + 1,
         "{}",
         snapshot["agent"]["tasks"]
     );
