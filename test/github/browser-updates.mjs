@@ -98,11 +98,11 @@ try {
         if(params.version!==version || params.confirm!==true)throw Error('Unexpected consent');
         if(method==='update.install')return error('仍有活动或配置操作正在进行，请稍后再试。');
         if(method!=='update.download')throw Error('Unexpected update');
-        if(calls.some(c=>c.method==='update.cancel'))return reply({status:'verified',version});
-        const report=(downloaded,total)=>listeners['vesivo://update-progress']({payload:{requestId,downloaded,total}});
-        window.reportProgress=report;
-        report(2,8);
-        return new Promise(done=>{pending={id:requestId,cancel:()=>done(error('下载已取消。'))};});
+        window.reportProgress=(downloaded,total)=>listeners['vesivo://update-progress']({payload:{requestId,downloaded,total}});
+        return new Promise(done=>{
+          pending={id:requestId,cancel:()=>done(error('下载已取消。'))};
+          window.finishDownload=()=>{pending=null;done(reply({status:'verified',version}));};
+        });
       },
     };
   });
@@ -124,6 +124,13 @@ try {
   }
   const overview=page.getByRole('link',{name:'概览',exact:true});
   const progress=panel.getByRole('progressbar',{name:'下载进度'});
+  const meter=panel.locator('.update-meter');
+  async function checkWaitingForProgress() {
+    await progress.locator('.indeterminate').waitFor();
+    assert.equal(await progress.getAttribute('aria-valuenow'),null);
+    assert.equal(await meter.innerText(),'');
+    assert.equal(await button('取消下载').isEnabled(),true);
+  }
   await page.clock.install();
   await checkLaunch(page,origin);
   // Viewing Settings must neither trigger another request nor suppress the next scheduled check.
@@ -146,6 +153,7 @@ try {
   await panel.getByText('正在下载 v2.3.4').waitFor();
   await checkBadge('下载中');
   assert.deepEqual(await methods(),['update.check','update.check','update.download']);
+  await checkWaitingForProgress();
   await page.evaluate(()=>window.reportProgress(8,8));
   await panel.getByText('正在验证 v2.3.4…').waitFor();
   assert.equal(await button('取消下载').isDisabled(),true);
@@ -161,6 +169,7 @@ try {
   assert.equal(dot.y+dot.height/2,row.y+row.height/2);
   assert.deepEqual(await methods(),['update.check','update.download']);
   await settings.click();
+  await page.evaluate(()=>window.reportProgress(2,8));
   await panel.getByText('25%').waitFor();
   assert.equal(await shortcut.locator('strong').count(),0);
   assert.equal(await progress.getAttribute('aria-valuenow'),'25');
@@ -178,6 +187,15 @@ try {
   await checkBadge('有新版本');
   assert.equal(await progress.count(),0);
   await button('下载更新').click();
+  await checkWaitingForProgress();
+  for (const [bytes,label] of [[0,''],[8,'8 B'],[4096,'4 KB'],[1572864,'1.5 MB']]) {
+    await page.evaluate(n=>window.reportProgress(n,null),bytes);
+    assert.equal(await meter.innerText(),label);
+  }
+  await page.evaluate(()=>window.reportProgress(1572864,1572864));
+  assert.equal(await meter.innerText(),'100%');
+  await panel.getByText('正在验证 v2.3.4…').waitFor();
+  await page.evaluate(()=>window.finishDownload());
   await panel.getByText('v2.3.4 已就绪').waitFor();
   assert.deepEqual(await methods(),['update.check','update.download','update.cancel','update.download']);
   await overview.click();
