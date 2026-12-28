@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { withinTextLimit } from '../agent';
-import { memoryOptions, category, chatScope, copyScope, scopeParams } from '../memory';
+import { memoryOptions, chatScope, copyScope, proposalScope, scopeParams } from '../memory';
 import MemoryScopePicker from './MemoryScopePicker.vue';
 import { useClientStore } from '../stores/client';
 import { sourceDate, useMemorySource } from '../composables/useMemorySource';
@@ -36,15 +36,18 @@ function edit(m?:AgentMemory) {
   original.value=m ? JSON.stringify(m) : '';
   editId.value=m?.memoryId??'';
   text.value=m?.text??'';
-  editCategory.value=m?category(m):'knowledge';
+  editCategory.value=m?.category??'knowledge';
 }
 watch(()=>props.items,(rows,previous)=>{
   const same=rows.findIndex(m=>m.memoryId===previous[index.value]?.memoryId);
   index.value=same>=0?same:Math.max(0,Math.min(index.value,rows.length-1));
 });
-watch(() => current.value?.memoryId, () => {
-  scope.value = chatScope(current.value?.chatId ?? '');
-  edit();
+watch(current, (row, previous) => {
+  const changed = row?.memoryId !== previous?.memoryId;
+  if (changed || row?.chatId !== previous?.chatId || JSON.stringify(row?.allowedChatIds) !== JSON.stringify(previous?.allowedChatIds)) {
+    scope.value = row ? proposalScope(row) : chatScope('');
+  }
+  if (changed) edit();
 }, { immediate:true });
 async function decide(memoryId:string,action:'confirm'|'dismiss') {
   if(!canDecide.value || !memoryId || current.value?.memoryId !== memoryId) return;
@@ -91,13 +94,13 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       </button>
       <div v-else class="missing">{{missing}}</div>
       <div class="summarytitle">
-        <b><MemoryTypeTag :type="category(current)"/></b>
+        <b><MemoryTypeTag :type="current.category"/></b>
         <button v-if="messages.length" class="peek" @click="sourceOpen=true">查看对话<Icon name="right"/></button>
       </div>
       <p class="learning-note vs-preserve-text">{{current.text}}</p>
     </div>
     <div class="btns">
-      <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="category(current)"/>
+      <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="current.category"/>
       <button class="text" :disabled="!canDecide" @click="decide(current.memoryId,'dismiss')">忽略</button>
       <button class="text" :disabled="!canDecide" @click="edit(current)">编辑</button>
       <button class="btn primary" :disabled="!canDecide" @click="decide(current.memoryId,'confirm')">确认写入</button>

@@ -6,7 +6,8 @@ import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { type ConversationItem, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
-import { dueLabel, learningStatus, noteLabel } from '../overview';
+import { dueLabel, learningStatus } from '../overview';
+import { memoryTypes } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
@@ -191,8 +192,8 @@ async function complete() {
         </div>
         <div class="notes">
           <button v-for="n in notes" :key="n.memoryId" class="note" @click="noteId=n.memoryId">
-            <span class="stamp"><Icon :name="n.category==='style'||n.category==='habit'?'messages':'book'"/></span>
-            <span><b>{{noteLabel(n)}}</b><span class="summary">{{n.text}}</span></span>
+            <span class="stamp"><Icon :name="memoryTypes[n.category].icon"/></span>
+            <span><b>{{memoryTypes[n.category].label}}</b><span class="summary">{{n.text}}</span></span>
           </button>
           <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
         </div>
@@ -219,7 +220,7 @@ async function complete() {
       <button class="vs-button vs-primary" :disabled="!canComplete(task)" @click="complete">标记完成</button>
     </div>
   </Modal>
-  <Modal v-if="note" :open="true" :title="noteLabel(note)" @update:open="noteId=''">
+  <Modal v-if="note" :open="true" :title="memoryTypes[note.category].label" @update:open="noteId=''">
     <p class="vs-preserve-text">{{note.text}}</p>
     <div class="vs-form-actions"><RouterLink to="/memory" class="vs-button">查看记忆</RouterLink></div>
   </Modal>

@@ -158,36 +158,46 @@ pub(super) fn feedback_hash(m: &V) -> String {
     ]))
 }
 
-// Use the same readable text format as a user-selected case review. With no
-// follow-up evidence, an instruction or an accepted draft proves no result.
-pub(super) fn case_text(note: &V, has_feedback: bool) -> Option<V> {
+// A suggestion and a selected conversation share one knowledge format.
+// No follow-up in a learning sample means there is no verified outcome.
+pub(super) fn note_text(note: &V, has_feedback: bool) -> Option<V> {
     let Some(case) = note.get("case") else {
         return Some(note["text"].clone());
     };
-    if note["category"] != "experience"
-        || note.get("text").is_some()
-        || case.as_object()?.len() != 4
-    {
+    if note["category"] != "knowledge" || note.get("text").is_some() {
         return None;
     }
-    let mut lines = Vec::new();
-    for (field, label) in [
+    knowledge_text(case, 500, (!has_feedback).then_some("尚无后续验证")).map(V::String)
+}
+
+pub(super) fn knowledge_text(
+    fields: &V,
+    max_bytes: usize,
+    result_override: Option<&str>,
+) -> Option<String> {
+    let labels = [
         ("problem", "问题"),
         ("conditions", "适用条件"),
         ("action", "做法"),
         ("result", "结果"),
-    ] {
-        if !nonempty_text(&case[field], 500) || s(&case[field]).contains(['\r', '\n']) {
+    ];
+    if fields.as_object()?.len() != labels.len() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (field, label) in labels {
+        let value = &fields[field];
+        if !nonempty_text(value, max_bytes) || s(value).contains(['\r', '\n']) {
             return None;
         }
-        let text = if field == "result" && !has_feedback {
-            "尚无后续验证"
-        } else {
-            s(&case[field]).trim()
-        };
+        let mut text = s(value).trim();
+        if field == "result" {
+            text = result_override.unwrap_or(text);
+        }
         lines.push(format!("{label}　{text}"));
     }
-    Some(json!(lines.join("\n")))
+    let text = lines.join("\n");
+    (text.len() <= max_bytes).then_some(text)
 }
 
 // A pending suggestion displays one supporting exchange. Retain only IDs

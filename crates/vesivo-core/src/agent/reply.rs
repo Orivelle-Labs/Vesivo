@@ -359,7 +359,19 @@ fn terms(text: &str) -> HashSet<&str> {
 }
 
 fn reference(m: &V) -> bool {
-    one_of(&m["category"], &["experience", "knowledge"])
+    m["category"] == "knowledge"
+}
+
+// Old and new notes can describe the same subject with different headings.
+fn matches_subject(text: &str, query: &HashSet<&str>) -> bool {
+    text.lines().any(|line| {
+        let Some(("问题" | "规则", subject)) = line.split_once('　') else {
+            return false;
+        };
+        let subject = subject.to_ascii_lowercase();
+        let words = terms(&subject);
+        !words.is_empty() && words.is_subset(query)
+    })
 }
 
 // A match on generic instructions ("check permissions", "try again") is
@@ -468,26 +480,21 @@ fn reply_memories<'a>(available: &'a [V], rows: &[V], t: &V, limit: usize) -> Ve
     // Ties preserve the existing scope and recency ordering. Reserve a
     // place for a communication preference even on a strong case match.
     cases.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
-    // Two systems may have the same error. If the next case only matches a
-    // subset of the strongest case's symptoms, don't fill the second slot
-    // with a less specific workflow. A complementary rule remains eligible.
+    // Two systems may have the same error. Avoid a weaker match on symptoms
+    // alone, but allow complementary knowledge whose full subject matches.
     cases
         .iter()
         .filter(|(_, words, m)| {
-            !cases.first().is_some_and(|(_, best, first)| {
-                m["category"] == first["category"]
-                    && !words.is_empty()
-                    && words.len() < best.len()
-                    && words.is_subset(best)
+            cases.first().is_none_or(|(_, best, _)| {
+                words.is_empty()
+                    || words.len() >= best.len()
+                    || !words.is_subset(best)
+                    || matches_subject(s(&m["text"]), &query)
             })
         })
         .take(2)
         .map(|(_, _, m)| *m)
-        .chain(
-            available
-                .iter()
-                .filter(|m| m["kind"] == "owner_preference" && !reference(m)),
-        )
+        .chain(available.iter().filter(|m| m["category"] == "preference"))
         .take(limit)
         .collect()
 }
@@ -552,7 +559,7 @@ fn draft_context(
     // longer choices to offer the model. Keep the message and send checks.
     let (intent, guidance) = if t["rewrite"].is_object() {
         ("按本人本次修改要求改写一条待确认的回复。",
-         "current=true 是本轮来信。previousDraft 是当前草稿，可能有误，只作为待修改的正文。ownerNote 是本人本次修改要求，在内容和指代上优先于旧稿、先前要点 priorOwnerNote 和风格偏好。按要求修正事实、人物和语气，保留有依据且未要求改动的内容。可表达本人明确给出的安排，不擅自加人、日期或承诺。仅提交改好的正文，不复述修改要求、解释过程或添加代回复标识。".to_owned())
+         "current=true 是本轮来信。previousDraft 是当前草稿，可能有误，只作为待修改的正文。ownerNote 是本人本次修改要求，在内容和指代上优先于旧稿、先前要点 priorOwnerNote 和个人偏好。按要求修正事实、人物和语气，保留有依据且未要求改动的内容。可表达本人明确给出的安排，不擅自加人、日期或承诺。仅提交改好的正文，不复述修改要求、解释过程或添加代回复标识。".to_owned())
     } else if t["renewedAtMs"].is_i64() {
         ("本人已要求起草这一条回复，供本人确认。",
          "current=true 表示本轮来信，其余消息只提供背景。结合上下文和已有的本人要点 ownerNote 直接起草，不要再次要求本人选择或补充要点。未选的建议不代表本人决定。缺少事实时可以向对方追问具体信息，未决定的事项保留待确认，不替本人表态或承诺。".to_owned())
@@ -907,7 +914,7 @@ impl Service {
         } else {
             let mut memories: Vec<_> = available
                 .into_iter()
-                .filter(|m| m["kind"] == "owner_preference")
+                .filter(|m| m["category"] == "preference")
                 .take(3)
                 .collect();
             let query = format!(
@@ -1043,9 +1050,9 @@ mod tests {
     #[test]
     fn different_workflows_with_the_same_error_prefer_the_business_match() {
         let saved = vec![
-            json!({"category":"experience","text":"问题　CRM 提交失败\n适用条件　销售线索\n做法　核对客户\n结果　已恢复"}),
-            json!({"category":"experience","text":"问题　ERP 提交失败\n适用条件　采购订单\n做法　核对库存\n结果　已恢复"}),
-            json!({"category":"experience","text":"问题　排班错误\n适用条件　夜班\n做法　ERP 采购订单提交失败\n结果　其他业务"}),
+            json!({"category":"knowledge","text":"问题　CRM 提交失败\n适用条件　销售线索\n做法　核对客户\n结果　已恢复"}),
+            json!({"category":"knowledge","text":"问题　ERP 提交失败\n适用条件　采购订单\n做法　核对库存\n结果　已恢复"}),
+            json!({"category":"knowledge","text":"问题　排班错误\n适用条件　夜班\n做法　ERP 采购订单提交失败\n结果　其他业务"}),
             json!({"category":"knowledge","text":"规则　ERP 采购订单\n适用条件　国内\n例外　海外\n依据　合同"}),
         ];
         let current = json!({"current":true,"text":"erp 采购订单提交失败，怎么处理？"});
@@ -1068,7 +1075,7 @@ mod tests {
     #[test]
     fn case_search_uses_the_quote_chain_but_not_an_old_draft_or_unrelated_context() {
         let saved = vec![
-            json!({"category":"experience","text":"客户端更新后先查代理设置"}),
+            json!({"category":"knowledge","text":"客户端更新后先查代理设置"}),
             json!({"category":"knowledge","text":"报销退回的规则"}),
             json!({"category":"knowledge","text":"服务器访问说明"}),
         ];

@@ -1,5 +1,5 @@
 import type { IncomingTraffic, TrafficBucket, ClientSnapshot } from '../shared/ipc';
-import type { UpcomingTask, LearnedNote } from '../shared/agent';
+import type { UpcomingTask } from '../shared/agent';
 
 const pad = (n:number) => String(n).padStart(2,'0');
 export function dueLabel(task:UpcomingTask, now:number) {
@@ -12,9 +12,6 @@ export function dueLabel(task:UpcomingTask, now:number) {
     : date.toDateString() === tomorrow.toDateString() ? '明天'
     : (date.getFullYear() !== today.getFullYear() ? date.getFullYear()+'/' : '') + (date.getMonth()+1)+'/'+date.getDate();
   return day + (timed ? ' '+pad(date.getHours())+':'+pad(date.getMinutes()) : '');
-}
-export function noteLabel(note:LearnedNote) {
-  return note.category ? ({style:'交流风格',experience:'经验',habit:'习惯',knowledge:'知识'})[note.category] : '回复复盘';
 }
 export function learningStatus(s: ClientSnapshot | null, now:number) {
   const cfg = s?.agent.learning;

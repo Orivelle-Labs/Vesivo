@@ -37,7 +37,7 @@ fn dissimilar_phrasing_reaches_only_the_learning_model_with_automation_stopped()
         ("limited", json!({"expiresAtMs":NOW+DAY})),
         ("elsewhere", json!({"allowedChatIds":[GROUP]})),
         ("global", json!({"scope":"global","allowedChatIds":[]})),
-        ("unrelated", json!({"category":"habit"})),
+        ("unrelated", json!({"category":"knowledge","kind":"fact"})),
         ("otherAccount", json!({"accountKey":"different-owner"})),
     ] {
         v.save_memory(&merged(confirmed_row(&v, id, "不能发送"), &patch))

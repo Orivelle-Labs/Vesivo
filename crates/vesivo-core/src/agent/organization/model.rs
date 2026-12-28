@@ -14,21 +14,9 @@ pub fn memory_organization_weekly_slot(now: i64, hour: u32, weekday: u32) -> Opt
         .map(|(_, slot)| slot)
 }
 
-pub(super) fn category(m: &V) -> &str {
-    if let Some(category) = m["category"].as_str() {
-        category
-    } else if m["kind"] != "owner_preference" {
-        "knowledge"
-    } else if m["source"]["type"] == "reply_review" {
-        "experience"
-    } else {
-        "habit"
-    }
-}
-
 // Application ranges are sets. A common source chat or one overlapping chat
 // must never turn two different authorizations into a single broader one.
-fn partition(m: &V) -> String {
+pub(super) fn partition(m: &V) -> String {
     let global = m["scope"] == "global";
     let mut chats = if global {
         vec![]
@@ -39,7 +27,7 @@ fn partition(m: &V) -> String {
             .collect::<Vec<_>>()
     };
     chats.sort_unstable();
-    json!([category(m), m["kind"], global, chats, m["expiresAtMs"]]).to_string()
+    json!([m["category"], global, chats, m["expiresAtMs"]]).to_string()
 }
 
 pub fn memory_organization_input(

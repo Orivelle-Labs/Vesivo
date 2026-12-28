@@ -38,7 +38,10 @@ pub use learning::conversation::{
     SUMMARY_PROMPT, matches_summary_prompt, retired_summary_policy, valid_summary_filter,
     valid_summary_selection,
 };
-pub use learning::{LEARNING_BATCH_LIMIT, learning_hints, plan_binding as learning_plan_binding};
+pub use learning::{
+    LEARNING_BATCH_LIMIT, learning_hints, plan_binding as learning_plan_binding,
+    valid_category as valid_memory_category,
+};
 pub use request::{internal_method, protective_control};
 pub use storage::Owner;
 

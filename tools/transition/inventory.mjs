@@ -25,7 +25,7 @@ const groups=[
   ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
   ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs','agent::tests'],
   ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs','agent::tests'],
-  ['学习','agent/learning.mjs','learning.rs agent/learning_jobs.rs agent/organization.rs agent/organization/model.rs agent/organization/jobs.rs ^worker/organization.rs','agent::tests::learning_tests, agent::organization, worker::organization::tests, worker::model_tests, agent::tests'],
+  ['学习','agent/learning.mjs','learning.rs agent/learning_jobs.rs agent/memory_migration.rs agent/organization.rs agent/organization/model.rs agent/organization/jobs.rs ^worker/organization.rs','agent::tests::learning_tests, agent::organization, worker::organization::tests, worker::model_tests, agent::tests'],
   ['群关注','agent/focus.mjs','focus.rs ^focus_notification.rs','agent::tests::focus_tests, agent::tests'],
 ].map(([name,old,implementation,tests])=>({name,old:old.split(' ').map(n=>'src/'+n),
   implementation:implementation.split(' ').map(x=>x.startsWith('@')?worker+x.slice(1):x.startsWith('^')?'src-tauri/src/'+x.slice(1):core+x),tests}));
@@ -59,7 +59,7 @@ const rustFields={...b.contract.fields,
   'memory.organize':['modelFingerprint','memoryVersion'],
   'memory.resolve':['action','groupId','text','memoryId','changeId'],
   'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds','memoryVersion'],
-  'memory.save':[...b.contract.fields['memory.save'],'scope'],
+  'memory.save':['memoryId','chatId','text','category','expiresAtMs','allowedChatIds','scope'],
   'tasks.local':['action','taskId','version','title','note','dueAtMs','dueDay','entries','changeId'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
 const rustReads=[...b.contract.readOnly];
@@ -76,7 +76,14 @@ assert.deepEqual(tableNames(code),currentTables);
 for(const m of Object.keys(rustFields))assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
 const legacyAgent=await import('data:text/javascript;base64,'+Buffer.from(show(baseline,'src/agent/schema.mjs')).toString('base64'));
-assert.deepEqual(JSON.parse(read(core+'agent/tools.json')),legacyAgent.TOOLS);
+// The assistant can propose knowledge only. It no longer chooses a legacy
+// fact/relationship kind, or a personal preference on the owner's behalf.
+const tools=structuredClone(legacyAgent.TOOLS);
+const remember=tools.find(t=>t.name==='memory_remember').parameters;
+assert.deepEqual(remember.properties.kind,{type:'string',enum:['fact','relationship']});
+delete remember.properties.kind;
+remember.required=remember.required.filter(field=>field!=='kind');
+assert.deepEqual(JSON.parse(read(core+'agent/tools.json')),tools);
 assert.deepEqual([...legacyAgent.EXTERNAL_TOOLS],b.externalTools);
 const localTools=minus(legacyAgent.TOOL_NAMES,b.externalTools);
 for(const p of legacyAgent.TOOL_NAMES)assert(code.includes('"'+p+'"'),p);

@@ -74,12 +74,12 @@ fn eligible(m: &V, account: &str, now: i64) -> bool {
         && m.get("disabled").is_none_or(|v| v == false)
         && stable_id(&m["memoryId"])
         && chat_id(&m["chatId"])
-        && matches!(s(&m["kind"]), "fact" | "relationship" | "owner_preference")
-        && crate::learning::valid_category(model::category(m))
+        && crate::learning::valid_category(s(&m["category"]))
+        && m["kind"] == crate::learning::memory_kind(s(&m["category"]))
         && text(&m["text"], 2000)
         && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > now)
         && m.get("scope")
-            .is_none_or(|v| v == "chat" || v == "global" && m["kind"] == "owner_preference")
+            .is_none_or(|v| v == "chat" || v == "global" && m["category"] == "preference")
         && list(&m["allowedChatIds"], chat_id, 50)
 }
 
@@ -190,8 +190,6 @@ fn combined([a, b]: [&V; 2], body: &str, now: i64) -> V {
         .filter(|id| seen.insert(s(id)))
         .collect();
     let mut note = a.clone();
-    // Some older notes infer their category from the original source type.
-    note["category"] = json!(model::category(a));
     note["source"] = json!({"type":"merged","messageIds":ids,"origins":all});
     note["text"] = json!(body);
     note["updatedAtMs"] = json!(now);
@@ -214,6 +212,43 @@ fn combined([a, b]: [&V; 2], body: &str, now: i64) -> V {
 }
 
 impl Service {
+    // Group IDs bind both complete rows. Recompute a binding only when it
+    // matched the pre-upgrade rows, never refresh a stale or edited draft.
+    pub(super) fn rebind_memory_groups(&self, account: &str, originals: &[V]) -> Result<()> {
+        let mut queue = Queue::load(self, account)?;
+        if queue.groups.is_empty() && queue.kept.is_empty() {
+            return Ok(());
+        }
+        let saved = self.memories(account)?;
+        let after = index(&saved, account, self.now());
+        let mut before = after.clone();
+        for row in originals {
+            before.insert(s(&row["memoryId"]), row);
+        }
+        let mut changed = false;
+        for g in queue.groups.iter_mut().chain(&mut queue.kept) {
+            let [a, b] = &g.memory_ids;
+            if g.current(&before).is_some()
+                && let (Some(&first), Some(&second)) =
+                    (after.get(a.as_str()), after.get(b.as_str()))
+                && model::partition(first) == model::partition(second)
+            {
+                let rebound = Group::proposed(
+                    g.kind,
+                    [first, second],
+                    g.title.clone(),
+                    g.suggested_text.clone(),
+                );
+                changed |= *g != rebound;
+                *g = rebound;
+            }
+        }
+        if changed {
+            queue.save(self, account)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn forget_memory_origins(&self, account: &str, m: &V) -> Result<()> {
         for src in origins(m) {
             for id in items(&src["messageIds"]) {

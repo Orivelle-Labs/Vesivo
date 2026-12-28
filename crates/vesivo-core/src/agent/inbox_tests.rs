@@ -122,8 +122,8 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         let rule = "差旅报销被退回，先看退回原因，再修改原单。";
         let case = "发票重复时先查同一张发票是否在草稿里被占用。";
         let a = v.active_key().unwrap();
-        let shared = json!({"memoryId":"m_case","accountKey":a,"chatId":GROUP,"category":"experience",
-            "kind":"owner_preference","text":case,"allowedChatIds":[PERSON],"scope":"chat",
+        let shared = json!({"memoryId":"m_case","accountKey":a,"chatId":GROUP,"category":"knowledge",
+            "kind":"fact","text":case,"allowedChatIds":[PERSON],"scope":"chat",
             "source":{"type":"conversation_summary","messageIds":["om_private_source"]},
             "trust":"owner","updatedAtMs":h.now(),"expiresAtMs":null});
         v.save_memory(&shared).unwrap();
@@ -137,13 +137,13 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         }
         for (chat, category, note) in [
             (PERSON, "knowledge", rule),
-            (PERSON, "style", "先说结论"),
-            (PERSON, "habit", "少用感叹号"),
-            (PERSON, "style", "短句交流"),
-            (PERSON, "experience", "发版之前先核对版本号"),
+            (PERSON, "preference", "先说结论"),
+            (PERSON, "preference", "少用感叹号"),
+            (PERSON, "preference", "短句交流"),
+            (PERSON, "knowledge", "发版之前先核对版本号"),
             (
                 GROUP,
-                "experience",
+                "knowledge",
                 "其他群的差旅报销被退回，发票重复，跨群秘密",
             ),
         ] {
@@ -191,7 +191,7 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         assert!(
             items(notes)
                 .iter()
-                .any(|m| m["category"] == "experience" && m["text"] == case)
+                .any(|m| m["category"] == "knowledge" && m["text"] == case)
         );
         assert!(data.to_string().contains("短句交流"));
         assert!(!data.to_string().contains("跨群秘密"));

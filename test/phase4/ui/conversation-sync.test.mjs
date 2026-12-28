@@ -123,7 +123,7 @@ test('only a verified, unchanged memory confirmation can recover one pre-claim c
   const client=reviewFixture(t);
   const initial={...client.snapshot,readGrants:[],data:{...client.snapshot.data,memoryVersion:'m1'},
     chats:[{chatId:'c',permissionRevision:2,selected:true,selectable:true,decision:'allowed'}]};
-  const params={action:'confirm',memoryId:'p',scope:'chat',allowedChatIds:['c'],category:'style',text:'先说结果'};
+  const params={action:'confirm',memoryId:'p',scope:'chat',allowedChatIds:['c'],category:'preference',text:'先说结果'};
   for(const variant of ['same','session','proposal','saved','permission','grant','bodies','edited','processed','duplicate','unknown','staleRefresh','twice']){
     const attempts=[];
     client.snapshot=initial;
@@ -608,7 +608,7 @@ test('a disconnected, paused, or insufficiently authorized session cannot confir
 
 test('saved memory changes compare the visible record, login and permissions, even with a newer list',async t=>{
   const {client,initial,chatId}=replyFixture(t);
-  const row={memoryId:'saved',kind:'owner_preference',category:'habit',trust:'owner',scope:'chat',chatId,
+  const row={memoryId:'saved',kind:'owner_preference',category:'preference',trust:'owner',scope:'chat',chatId,
     allowedChatIds:[chatId],text:'先说结论',updatedAtMs:4,source:{type:'owner_gui',messageIds:['om_1']}};
   initial.agent.memories=[row];initial.data.memoryVersion='m1';initial.data.memoryCount=1;
   for (const action of ['global','chat','enable','disable']) {
@@ -739,7 +739,7 @@ test('only supported owner edits recover once. External approvals, grants and de
     ['tasks.control',{taskId:draft.taskId,action:'complete'},true,s=>{s.agent.tasks[0].informationVersion++;}],
     ['tasks.update',{taskId:draft.taskId,title:'复核',dueAtMs:null,completionCriteria:'已确认'},true,s=>{s.agent.approvals.push({taskId:draft.taskId});}],
     ['agent.focusAction',{itemId:'f1',action:'seen',version:2},true,s=>{s.agent.focus.version='f2';}],
-    ['memory.save',{chatId,text:'保存',category:'style',expiresAtMs:null,allowedChatIds:[chatId]},true,s=>{s.data.memoryVersion='altered';}],
+    ['memory.save',{chatId,text:'保存',category:'preference',expiresAtMs:null,allowedChatIds:[chatId]},true,s=>{s.data.memoryVersion='altered';}],
     ['chats.markRead',{chatId,activityId:'last'},true,s=>{s.chats[0].activity.id='new';}],
     ['approvals.decide',{approvalId:'approval',decision:'approve'},false],
     ['approvals.decide',{approvalId:'approval',decision:'reject'},false],

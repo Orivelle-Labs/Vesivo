@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
-import { canUseGlobal, category, memorySourceLabel, scopeLabel } from '../memory';
+import { canUseGlobal, memorySourceLabel, scopeLabel } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -48,7 +48,7 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
     <section class="memory-detail">
       <header class="dlg-title">
         <h2 aria-hidden="true">记忆详情</h2>
-        <MemoryTypeTag :type="category(memory)"/>
+        <MemoryTypeTag :type="memory.category"/>
         <button aria-label="关闭" class="cross" @click="emit('close')"><Icon name="x"/></button>
       </header>
       <p class="memory-body vs-preserve-text">{{memory.text}}</p>

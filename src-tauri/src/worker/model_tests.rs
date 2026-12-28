@@ -340,11 +340,7 @@ impl Host for Mock {
                     .clone();
                 assert_eq!(data["category"], expected);
                 let mut changed = data.clone();
-                changed["category"] = json!(if expected == "auto" {
-                    "knowledge"
-                } else {
-                    "auto"
-                });
+                changed["category"] = json!("preference");
                 tampered = request.clone();
                 tampered.messages[1].content = Some(changed.to_string());
                 assert!(!self.worker.claim_summary_if_manual(&tampered));
@@ -380,7 +376,7 @@ impl Host for Mock {
             assert!(!self.worker.claim_summary_if_manual(&request));
             *self.observed.lock().unwrap() = Some((context, request));
             let content = if selected {
-                json!({"rule":"仅用合成数据","conditions":"测试时","exceptions":"未说明","evidence":"发言说明"}).to_string()
+                json!({"problem":"测试数据","conditions":"测试时","action":"按发言要求仅用合成数据","result":"未说明"}).to_string()
             } else {
                 json!({"notes":[]}).to_string()
             };
@@ -731,7 +727,7 @@ async fn memory_organization_uses_the_learning_route_with_no_agent_or_daily_summ
         for text in ["先说结论。", "把判断放在回复开头。"] {
             h.send(
                 "memory.save",
-                json!({"chatId":CHAT,"category":"style","text":text,
+                json!({"chatId":CHAT,"category":"preference","text":text,
                 "expiresAtMs":null,"allowedChatIds":[CHAT]}),
             );
         }
@@ -803,7 +799,7 @@ fn manual_memory_organization_keeps_one_receipt_across_all_batches() {
     for i in 0..25 {
         h.send(
             "memory.save",
-            json!({"chatId":CHAT,"category":"style","text":format!("先说结论 {i}。{}", "具体说明。".repeat(60)),
+            json!({"chatId":CHAT,"category":"preference","text":format!("先说结论 {i}。{}", "具体说明。".repeat(60)),
             "expiresAtMs":null,"allowedChatIds":[CHAT]}),
         );
     }
@@ -1079,12 +1075,11 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
 }
 #[test]
 fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
-    for (active, read_only_again, bearer, category) in [
-        (false, false, false, "knowledge"),
-        (true, false, false, "knowledge"),
-        (true, true, false, "knowledge"),
-        (false, false, true, "knowledge"),
-        (false, false, false, "auto"),
+    for (active, read_only_again, bearer) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
     ] {
         let mut h = Harness::with_bearer(bearer);
         h.prepare(active);
@@ -1118,7 +1113,15 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
         let m = &page["messages"][0];
         assert_eq!(page["total"], 1);
         assert_eq!(m["messageId"], selected);
-        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":category,"samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":"knowledge","samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        for rejected in ["auto", "experience", "preference"] {
+            let mut bad = params.clone();
+            bad["selection"]["category"] = json!(rejected);
+            assert!(
+                ManualSummary::request(&h.req("agent.learnNow", bad), &h.core.snapshot().unwrap())
+                    .is_none()
+            );
+        }
         let mut bad = params.clone();
         bad["selection"]["extra"] = json!("unreviewed");
         assert!(
@@ -1150,7 +1153,7 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
 fn one_click_runs_each_authorized_batch_once_even_with_autonomous_work_disabled() {
     let mut h = Harness::new();
     let mut params = h.prepare(false);
-    h.send("memory.save",json!({"chatId":CHAT,"category":"style","text":"回复简洁","expiresAtMs":null,"allowedChatIds":[CHAT]}));
+    h.send("memory.save",json!({"chatId":CHAT,"category":"preference","text":"回复简洁","expiresAtMs":null,"allowedChatIds":[CHAT]}));
     let grant = h.core.snapshot().unwrap()["readGrants"][0]["grantId"].clone();
     h.host.now.fetch_add(31_000, Ordering::SeqCst);
     h.host.messages.lock().unwrap().extend((0..50).map(|i|
