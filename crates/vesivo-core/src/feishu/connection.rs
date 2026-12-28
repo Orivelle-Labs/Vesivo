@@ -979,6 +979,7 @@ impl Service {
             let reason = problem(&r).1;
             self.connection["reason"] = json!(reason);
             if kind(&r) == "auth" {
+                self.report_binding_failure(&r);
                 self.connection["identityState"] = json!("unverified");
             }
             self.changed()?;
