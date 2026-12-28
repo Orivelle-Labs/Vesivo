@@ -248,7 +248,7 @@ fn changing_memory_does_not_edit_personal_work_or_accept_legacy_tasks() {
     let saved = call(
         &mut v,
         "memory.save",
-        json!({"chatId":PERSON,"category":"habit",
+        json!({"chatId":PERSON,"category":"preference",
         "text":"每周五核对进度","expiresAtMs":null,"allowedChatIds":[PERSON]}),
     );
     call(

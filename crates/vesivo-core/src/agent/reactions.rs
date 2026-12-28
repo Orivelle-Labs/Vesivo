@@ -14,6 +14,7 @@ fn eligible(t: &V, now: i64) -> bool {
     t["trigger"] == "message"
         && inbox_queue::reply_only(t)
         && t["renewedAtMs"].is_null()
+        && t["question"].is_null()
         && t["draftCheck"].is_null()
         && t["handledClosed"].is_null()
         && t["rewrite"].is_null()
@@ -39,7 +40,7 @@ fn normalized(messages: &[V], data: &V, now: i64) -> Option<V> {
         for r in rows {
             let symbol = s(&r["emojiType"]);
             if !reaction_type(&r["emojiType"])
-                || !integer(&r["actionTimeMs"], n(&m["createTimeMs"]), now)
+                || inbox::reaction_time(r, n(&m["createTimeMs"]), now).is_none()
             {
                 return None;
             }
@@ -137,6 +138,7 @@ impl Service {
                     "autoRuleId",
                     "ownerReview",
                     "question",
+                    "questionKind",
                     "suggestions",
                     "reactionResolved",
                     "ownerReactions",

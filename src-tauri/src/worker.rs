@@ -961,7 +961,7 @@ impl ManualSummary {
                 != Some(if self.selection.is_some() {
                     vesivo_core::SUMMARY_PROMPT
                 } else {
-                    include_str!("../../crates/vesivo-core/src/learning.txt")
+                    vesivo_core::LEARNING_PROMPT
                 })
             || !r.messages[1]
                 .content
@@ -969,7 +969,10 @@ impl ManualSummary {
                 .and_then(|data| serde_json::from_str::<Value>(data).ok())
                 .is_some_and(|data| {
                     if let Some(selection) = &self.selection {
-                        return vesivo_core::matches_summary_prompt(selection, &data);
+                        // The model sees the original string. A duplicate JSON key can
+                        // hide unselected text when parsed, so require the core's wire form.
+                        return vesivo_core::matches_summary_prompt(selection, &data)
+                            && r.messages[1].content.as_deref() == Some(data.to_string().as_str());
                     }
                     let rows = if data.is_array() {
                         &data
@@ -2570,6 +2573,93 @@ mod tests {
         (dir, worker, reads)
     }
     #[test]
+    fn owner_decision_pass_requires_a_live_bound_reply_and_no_tools() {
+        let (dir, worker, reads) = credential_purpose_fixture();
+        let mut r = model_fixture_request();
+        r.messages = serde_json::from_value(json!([
+            {"role":"system","content":vesivo_core::OWNER_DECISION_PROMPT},
+            {"role":"user","content":"fixture"}
+        ]))
+        .unwrap();
+        assert!(r.validate().is_err());
+        r.tools.clear();
+        r.validate().unwrap();
+        let mut state = model_fixture_snapshot(&r);
+        let t = &mut state["agent"]["tasks"][0];
+        t["businessKey"] = json!("inbox:fixture");
+        t["source"] = json!({"type":"message","messageIds":["om_one"]});
+        t["steps"] = json!([{"stepId":r.call_id,"status":"running","name":"model"}]);
+        t["imageRequest"] = json!({"decision":true,"taskId":r.task_id,"callId":r.call_id,
+            "start":0,"count":0,"inputHash":vesivo_core::sha256("fixture")});
+        let allowed = |s: &Value, req: &ModelRequest| {
+            *worker.model_context.lock().unwrap() = s.clone();
+            worker.model_allowed(req)
+        };
+        assert!(allowed(&state, &r));
+        // A post-draft review cannot borrow a pre-draft check's permission,
+        // even with the same worker, task, step and user payload.
+        let mut review = r.clone();
+        review.messages[0].content = Some(vesivo_core::OWNER_FACT_REVIEW_PROMPT.into());
+        review.validate().unwrap();
+        assert!(!allowed(&state, &review));
+        let mut reviewing = state.clone();
+        reviewing["agent"]["tasks"][0]["imageRequest"]["factReview"] = json!(true);
+        assert!(allowed(&reviewing, &review));
+        assert!(!allowed(&reviewing, &r));
+        review.tools = model_fixture_request().tools;
+        assert!(review.validate().is_err());
+        let mut delegated = state.clone();
+        let job = &mut delegated["agent"]["tasks"][0];
+        job["businessKey"] = json!("owner:fixture");
+        job["source"]["type"] = json!("owner_gui");
+        job["source"]["messageIds"] = json!([]);
+        assert!(!allowed(&delegated, &r));
+        delegated["agent"]["tasks"][0]["instruction"] = json!("follow up");
+        assert!(allowed(&delegated, &r));
+        delegated["agent"]["tasks"][0]["trigger"] = json!("message");
+        assert!(!allowed(&delegated, &r));
+        delegated["agent"]["tasks"][0]["source"]["messageIds"] = json!(["om_one"]);
+        assert!(allowed(&delegated, &r));
+        delegated["agent"]["tasks"][0]["localOnly"] = json!(true);
+        assert!(!allowed(&delegated, &r));
+        for path in [
+            "/agent/tasks/0/businessKey",
+            "/agent/tasks/0/steps/0/stepId",
+            "/agent/tasks/0/source/type",
+            "/agent/tasks/0/imageRequest/callId",
+            "/agent/tasks/0/imageRequest/inputHash",
+            "/agent/tasks/0/imageRequest/decision",
+            "/agent/policies/0/modelConsent",
+        ] {
+            let mut edited = state.clone();
+            *edited.pointer_mut(path).unwrap() = Value::Null;
+            assert!(!allowed(&edited, &r), "{path}");
+        }
+        state["agent"]["policies"][0]["readGrantId"] = json!("grant");
+        state["readGrants"] = json!([{"grantId":"grant","chatIds":[r.chat_id],"scope":"global","automatic":true,
+            "maxWindowsPerChat":null,"expiresAtMs":null,"decision":"allowed","collectionPaused":false}]);
+        let t = &mut state["agent"]["tasks"][0];
+        t["contextMessageIds"] = json!(["om_one", "om_two"]);
+        t["imageSources"] = json!(["om_one", "om_two"]);
+        assert!(!allowed(&state, &r));
+        state["agent"]["tasks"][0]["imageRequest"]["start"] = json!(2);
+        assert!(allowed(&state, &r)); // completed synthesis
+        state["agent"]["tasks"][0]["imageRequest"]["start"] = json!(0);
+        for (i, id) in ["om_one", "om_two"].into_iter().enumerate() {
+            r.images.push(crate::agent_model::ModelImage {
+                message_id: id.into(),
+                jpeg: String::new(),
+            });
+            state["agent"]["tasks"][0]["imageRequest"]["count"] = json!(i + 1);
+            assert_eq!(allowed(&state, &r), i == 1);
+        }
+        r.images.reverse();
+        assert!(!allowed(&state, &r));
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        drop(worker);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn cloud_observations_are_bound_to_visible_sources_consent_and_call() {
         let (dir, worker, reads) = credential_purpose_fixture();
         let mut r = model_fixture_request();
@@ -4014,6 +4104,30 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
 fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
     let sources = vesivo_core::items(&task["imageSources"]);
     let stage = &task["imageRequest"];
+    let review = r.is_owner_fact_review();
+    let decision = r.is_owner_decision() || review;
+    if decision != (stage["decision"] == true) || review != (stage["factReview"] == true) {
+        return false;
+    }
+    if decision {
+        // This no-tool pass belongs to one live task and its exact input.
+        // It may see all its images, or the completed text synthesis only.
+        if !vesivo_core::owner_decision_turn(task)
+            || vesivo_core::items(&task["source"]["messageIds"]).is_empty()
+                && !(task["source"]["type"] == "owner_gui"
+                    && task["trigger"] != "message"
+                    && task["instruction"]
+                        .as_str()
+                        .is_some_and(|v| !v.trim().is_empty()))
+            || !vesivo_core::items(&task["steps"]).iter().any(|step| {
+                step["stepId"] == r.call_id
+                    && step["name"] == "model"
+                    && step["status"] == "running"
+            })
+        {
+            return false;
+        }
+    }
     if stage["cloud"] == true || r.is_cloud_observation() {
         let originals = vesivo_core::items(&task["cloudSources"]);
         return !originals.is_empty()
@@ -4028,7 +4142,7 @@ fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
                 .iter()
                 .all(|part| originals.iter().any(|mid| mid == &part.message_id));
     }
-    if sources.is_empty() {
+    if sources.is_empty() && !decision {
         return r.images.is_empty() && stage.is_null();
     }
     if !task["learning"].is_null()
@@ -4067,9 +4181,13 @@ fn image_context_matches(task: &Value, r: &ModelRequest) -> bool {
             return false;
         }
         if count == 0 {
-            return start == sources.len() as u64 && !r.tools.is_empty();
+            return start == sources.len() as u64 && (decision || !r.tools.is_empty());
         }
-        if !r.is_image_observation() {
+        if decision {
+            if start != 0 || count != sources.len() as u64 {
+                return false;
+            }
+        } else if !r.is_image_observation() {
             return false;
         }
         let Some(slice) = sources.get(start as usize..(start + count) as usize) else {
@@ -4150,6 +4268,7 @@ fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
     rule.is_string()
         && (r.is_image_observation()
             || r.is_cloud_observation()
+            || tool == "messages_reply" && (r.is_owner_decision() || r.is_owner_fact_review())
             || r.tools.len() == 1 && r.tools[0].name == tool)
         && s["agent"]["focus"]["rules"]
             .as_array()

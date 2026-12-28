@@ -140,6 +140,7 @@ impl Service {
                 self.disable_agent()?;
             }
             self.migrate_legacy_notes()?;
+            self.migrate_memory_categories()?;
             self.db.execute("UPDATE agent_calls SET status='interrupted' WHERE status='running'",[])?;
             self.db.execute("UPDATE agent_operations SET status='unknown',updated_ms=? WHERE status='executing'",[now])?;
             self.retire_legacy_reviews(now)?;
@@ -150,7 +151,11 @@ impl Service {
     // Previously promoted review notes are unavailable to inference until
     // the owner confirms each individual topic.
     fn migrate_legacy_notes(&self) -> Result<()> {
-        let jobs=self.a_rows("SELECT memory_json FROM agent_memories WHERE deleted=0 AND (json_extract(memory_json,'$.trust')='third_party' OR json_extract(memory_json,'$.pending')=1)",[])?;
+        let jobs = self.legacy_memory_rows(
+            "agent_memories",
+            "deleted=0 AND (json_extract(memory_json,'$.trust')='third_party'
+             OR json_extract(memory_json,'$.pending')=1)",
+        )?;
         for mut m in jobs {
             let review = m["source"]["type"] == "reply_review";
             let mut notes = vec![];
@@ -164,29 +169,17 @@ impl Service {
                 let mut other = m.clone();
                 extend(
                     &mut other,
-                    json!({"memoryId":self.id(),"category":"experience","text":experience}),
+                    json!({"memoryId":self.id(),"category":"knowledge","kind":"fact","text":experience}),
                 );
                 notes.push(other);
-                let adjusted = json!({"category":"style","text":style});
+                let adjusted =
+                    json!({"category":"preference","kind":"owner_preference","text":style});
                 extend(&mut m, adjusted);
             }
             notes.insert(0, m.clone());
             for mut note in notes {
                 note["pending"] = json!(true);
                 note["trust"] = json!("third_party");
-                if note["category"].is_null() {
-                    note["category"] = json!(if review {
-                        if s(&note["text"]).starts_with("表达习惯 · ") {
-                            "style"
-                        } else {
-                            "experience"
-                        }
-                    } else if note["kind"] == "owner_preference" {
-                        "habit"
-                    } else {
-                        "knowledge"
-                    });
-                }
                 self.db.execute(
                     "INSERT INTO agent_memory_proposals VALUES (?,?,?,?)",
                     params![

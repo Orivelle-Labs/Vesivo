@@ -56,7 +56,7 @@ impl Service {
         }
 
         let src = &note["source"];
-        let Some(origin) = self.proposal_origin(account, chat, src)? else {
+        let Some(origin) = self.proposal_origin(account, chat, &note)? else {
             return Ok(view);
         };
         let grant_id = match &origin {
@@ -102,12 +102,13 @@ impl Service {
             }),
         };
         if let Some(conversation) = conversation {
-            self.quote_conversation(&c, after, conversation, &mut view)?;
+            self.quote_conversation(account, &c, after, conversation, &mut view)?;
         }
         Ok(view)
     }
 
-    fn proposal_origin(&self, account: &str, chat: &str, src: &V) -> Result<Option<Origin>> {
+    fn proposal_origin(&self, account: &str, chat: &str, note: &V) -> Result<Option<Origin>> {
+        let src = &note["source"];
         // A merged summary can refer to several turns. Prefer the most recent
         // referenced conversation over task outcomes, never adjacent messages.
         Ok(match s(&src["type"]) {
@@ -144,8 +145,8 @@ impl Service {
                     && t["status"] == "completed"
                     && !yes(&t["bodyDeleted"])
                     && t["learning"]["selection"].is_object()
-                    && t["source"]["messageIds"] == src["messageIds"])
-                    .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
+                    && conversation::summary_cites(&t, note))
+                .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
             }
             "message" => Some(Origin::Messages(self.policy(account, chat)?)),
             _ => None,
@@ -261,6 +262,7 @@ impl Service {
 
     fn quote_conversation(
         &self,
+        account: &str,
         chat: &V,
         after: i64,
         mut conversation: Conversation,
@@ -301,6 +303,11 @@ impl Service {
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let owner = self.binding()?;
         let owner = s(&owner["userOpenId"]);
+        let echoes = if conversation.selected {
+            self.possible_reply_echoes(account, s(&chat["chatId"]), messages.iter())?
+        } else {
+            HashSet::new()
+        };
         let names = self.contact_names()?;
         let mut lines = Vec::new();
         let mut seen_sent = false;
@@ -326,6 +333,8 @@ impl Service {
                     continue;
                 }
                 ("我", body(&m["text"]))
+            } else if conversation.selected && conversation::unverified_sender(m, owner, &echoes) {
+                ("来源待核对", s(&m["text"]))
             } else if m["source"] == "peer" {
                 if !conversation.feedback.contains(&m["messageId"])
                     && conversation.incoming.as_ref().is_some_and(|incoming| {

@@ -9,6 +9,7 @@ import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const props = defineProps<{
   modelValue: MemoryScope;
   chatId: string;
@@ -27,7 +28,7 @@ const canShare = computed(() => canUseGlobal(props.category));
 const options = computed(() => [
   {id:'one', text:'仅此会话', description:chats.value.get(props.chatId)?.name || '当前会话', icon:'messages'},
   {id:'some', text:'指定会话', description:'选择可以引用这条记忆的会话', icon:'waypoints'},
-  ...(canShare.value ? [{id:'global' as const, text:'全部会话', description:'在所有会话中使用这条'+(props.category==='style'?'交流风格':'习惯'), icon:'globe'}] : []),
+  ...(canShare.value ? [{id:'global' as const, text:'全部会话', description:'在所有会话中使用这条个人偏好', icon:'globe'}] : []),
   {id:'none', text:'仅保存', description:'保留在记忆页，暂不用于回复', icon:'book'},
 ] as const);
 const choices = computed(() => {
@@ -64,7 +65,7 @@ function apply() {
 </script>
 
 <template>
-  <button type="button" class="memory-scope" :class="{mini:compact}" :disabled="client.busy"
+  <button type="button" class="memory-scope" :class="{mini:compact}" :disabled="busy"
     aria-haspopup="dialog" :aria-label="'应用范围，'+label" @click="pick">
     <Icon :name="modelValue.scope==='global'?'globe':modelValue.allowedChatIds.length?'messages':'book'"/>
     <span>{{label}}</span><Icon name="down"/>

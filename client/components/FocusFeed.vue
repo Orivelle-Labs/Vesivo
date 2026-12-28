@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
+import {
+  DialogDescription, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger,
+} from 'reka-ui';
 import type { FocusAction, FocusItem, FocusPage, FocusSource } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
-import { timeLabel } from '../conversation-history';
+import { day as messageDay, timeLabel } from '../conversation-history';
 import ChoiceMenu from './ChoiceMenu.vue';
+import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import Icon from './Icon.vue';
@@ -11,6 +16,7 @@ import Icon from './Icon.vue';
 const props=defineProps<{chatId:string}>();
 const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string]}>();
 const client=useClientStore();
+const busy = computed(() => client.busyFor('focus', {chatId:props.chatId}));
 const focus=computed(()=>client.snapshot?.agent.focus);
 const names=computed(()=>new Map(client.selectedChats.map(c=>[c.chatId,c.name])));
 const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p=>p.takenOver && !p.autoUntil).map(p=>p.chatId)));
@@ -35,7 +41,15 @@ const dayOptions=computed(()=>[
   {value:'',label:'动态与每日简报'},
   ...days.value.map(d=>({value:d,label:d})),
 ]);
-const expanded=ref('');
+const feedId=useId();
+const expanded=ref(new Set<string>());
+let revealFirst=true;
+function toggleDetails(itemId:string, event:MouseEvent) {
+  if (expanded.value.delete(itemId)) return;
+  const card=(event.currentTarget as HTMLElement).closest('article');
+  expanded.value.add(itemId);
+  nextTick(()=>card?.scrollIntoView({block:'nearest'}));
+}
 const source=ref<FocusSource>(), failed=ref(false);
 const labels={urgent:'紧急',important:'重要',info:'知悉'};
 let generation=0,sourceGeneration=0;
@@ -49,11 +63,19 @@ async function load(extend=false){
   if(!result?.items){failed.value=true;return;}
   days.value=result.days;
   items.value=extend?[...items.value,...result.items]:result.items;
+  // Only open the first card on entry, never undo a reader's choice on refresh or pagination.
+  if(revealFirst){
+    const first=items.value.find(x=>!x.ignored);
+    if(first){expanded.value.add(first.itemId);revealFirst=false;}
+  }
   more.value=result.more;
 }
 function closeSource(){sourceGeneration++;source.value=undefined;}
 watch(()=>props.chatId,()=>{day.value='';});
-watch([()=>client.snapshot?.connection.accountAlias,()=>props.chatId,day],()=>{expanded.value='';});
+watch([()=>client.snapshot?.connection.accountAlias,()=>props.chatId,day],()=>{
+  expanded.value.clear();
+  revealFirst=true;
+});
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.feishuReady,()=>focus.value?.version,()=>props.chatId,day,
   ()=>client.snapshot?.readGrants.map(g=>g.grantId+'-'+g.decision).join('/')],()=>{
   generation++;closeSource();items.value=[];more.value=false;
@@ -66,8 +88,8 @@ async function original(itemId:string,at=day.value){
   if(token===sourceGeneration&&result?.messages)source.value=result;
 }
 async function act(x:FocusItem,action:FocusAction){
-  if(client.busy||day.value||action==='draft'&&ownerReplies.value.has(x.chatId))return;
-  const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action});
+  if(busy.value||day.value||action==='draft'&&(ownerReplies.value.has(x.chatId)||client.busyFor('chat',x)))return;
+  const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action},{focusChatId:x.chatId});
   if(!result)return;
   if(action==='draft'){client.notify('正在起草，发送前需逐条确认。');emit('pending',x.chatId,pendingReply(x));}
   else if(action==='useful'||action==='irrelevant')client.notify('反馈将用于该群后续分析。');
@@ -76,7 +98,6 @@ async function capture(x:FocusItem){
   const title=Array.from(x.title).slice(0,60).join('');
   if(await client.call('tasks.capture',{chatId:x.chatId,messageId:x.sources.at(-1)!,title}))client.notify('已加入任务。');
 }
-const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 </script>
 <template>
   <section class="vc-thread focus-feed">
@@ -86,7 +107,9 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
         <small v-else-if="focus?.rules.length">{{chatId ? rule?.instruction || '综合关注' : '按重要程度排列'}}</small>
       </div>
       <ChoiceMenu v-if="day || days.length" v-model="day" class="briefs" label="查看每日简报"
-        :options="dayOptions" :search="days.length>7?'搜索简报日期':undefined"/>
+        :options="dayOptions" :search="days.length>7?'搜索简报日期':undefined">
+        <template #trigger><Icon name="calendar"/><span>{{day || dayOptions[0].label}}</span></template>
+      </ChoiceMenu>
       <button v-if="chatId" class="plain" :disabled="!client.feishuReady" @click="emit('configure',chatId)"><Icon name="settings"/>关注设置</button>
     </header>
     <div class="feed-scroll">
@@ -97,7 +120,7 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
           <p v-if="rule.failure?.reason"><span v-if="rule.failed>1">最近一次 · </span>{{rule.failure.reason}}</p>
         </div>
         <div class="failure-actions">
-          <button class="btn" :disabled="!!status||client.busy" title="重试可能消耗模型额度"
+          <button class="btn" :disabled="!!status||busy" title="重试可能消耗模型额度"
             @click="client.call('agent.focusManage',{chatId,action:'retry'})">重试分析</button>
           <button v-if="rule.failure?.diagnosticId" class="plain" aria-haspopup="dialog"
             @click="client.diagnostics={id:rule.failure.diagnosticId}">查看诊断</button>
@@ -116,91 +139,98 @@ const timestamp=(at:number)=>new Date(at).toLocaleString('zh-CN',{month:'numeric
           <p>{{focus?.rules.length?'有重要进展时会显示在这里。':'从左下角添加关注群，即使没有 @ 你，也能看到重要进展。'}}</p>
         </template>
       </div>
-      <article v-for="x in items" :key="x.itemId" :class="{muted:x.ignored}" class="focus-item">
-        <div class="meta">
-          <span :class="['priority',x.level]">{{labels[x.level]}}</span>
-          <span v-if="!chatId" class="ellipsis">{{names.get(x.chatId)}}</span>
-          <span v-if="x.status==='resolved'" class="resolved">已解决</span>
-          <span v-else-if="x.tracking">跟踪中</span>
-          <span v-if="!day&&x.seen">{{x.ignored?'已忽略':'已知悉'}}</span>
-          <time>{{timeLabel(x.at,true)}}</time>
-        </div>
-        <h3>{{x.title}}</h3>
-        <p>{{x.summary}}</p>
-        <details v-if="!x.ignored">
-          <summary>关注原因与建议</summary>
-          <p>{{x.reason}}</p><p>{{x.suggestion}}</p>
-        </details>
-        <button v-for="other in x.related" :key="other.itemId" class="relation" @click="original(other.itemId,'')">相关群 · {{names.get(other.chatId)}}　{{other.title}}</button>
-        <div class="focus-actions">
-          <button class="plain" @click="original(x.itemId)">查看原文 · {{x.sources.length}}</button>
-          <template v-if="!day&&!x.ignored">
-            <button v-if="!x.seen" class="plain" :disabled="client.busy" @click="act(x,'seen')">已知悉</button>
-            <span v-if="ownerReplies.has(x.chatId)">由你回复</span>
-            <button v-else-if="pendingReply(x)" class="plain" @click="emit('pending',x.chatId,pendingReply(x))">查看待处理</button>
-            <button v-else class="plain" :disabled="client.busy||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active" @click="act(x,'draft')">起草回复</button>
-            <button class="plain more-actions" :aria-expanded="expanded===x.itemId" @click="expanded=expanded===x.itemId?'':x.itemId">更多<Icon name="down"/></button>
-          </template>
-          <button v-else-if="!day" class="plain" :disabled="client.busy" @click="act(x,'restore')">恢复关注</button>
-        </div>
-        <div v-if="!day&&!x.ignored&&expanded===x.itemId" class="focus-actions feedback">
-          <button :disabled="client.busy" @click="act(x,'track')">{{x.tracking?'停止跟踪':'继续关注'}}</button>
-          <button :disabled="client.busy" @click="capture(x)">加入任务</button>
-          <button v-for="k in (['useful','irrelevant'] as const)" :key="k" :aria-pressed="x.feedback===k" :disabled="client.busy" @click="act(x,k)">{{k==='useful'?'有用':'不相关'}}</button>
-          <button :disabled="client.busy" @click="act(x,'ignore')">忽略此类动态</button>
-        </div>
-      </article>
-      <button v-if="more" class="plain" :disabled="loading" @click="load(true)">显示更多</button>
+      <div v-if="items.length" class="focus-cards">
+        <article v-for="(x,index) in items" :key="x.itemId" class="focus-item" :class="{expanded:expanded.has(x.itemId)&&!x.ignored, ignored:x.ignored}"
+          :aria-labelledby="feedId+'-title-'+index">
+          <div class="focus-meta">
+            <span v-if="!chatId" class="origin">
+              <ConversationAvatar :seed="x.chatId" group :size="24"/>
+              <span class="ellipsis" :title="names.get(x.chatId)">{{names.get(x.chatId)}}</span>
+            </span>
+            <span :class="['priority',x.level]">{{labels[x.level]}}</span>
+            <span v-if="x.ignored" class="state">已忽略</span>
+            <span v-else-if="x.status==='resolved'" class="state resolved"><Icon name="verified"/>已解决</span>
+            <span v-else-if="x.tracking" class="state tracking"><Icon name="eye"/>跟踪中</span>
+            <time>{{timeLabel(x.at,true)}}</time>
+            <DropdownMenuRoot v-if="!day&&!x.ignored" :modal="false">
+              <DropdownMenuTrigger class="more-actions" aria-label="更多" title="更多"><Icon name="moreh"/></DropdownMenuTrigger>
+              <DropdownMenuPortal to="#vesivo-ui">
+                <DropdownMenuContent class="focus-menu" align="end" :side-offset="6" :collision-padding="10" hide-when-detached>
+                  <DropdownMenuItem :disabled="busy" @select="act(x,'track')">
+                    <Icon name="eye"/>{{x.tracking?'停止跟踪':'继续关注'}}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem :disabled="busy||client.busyFor('chat',x)" @select="capture(x)">
+                    <Icon name="addTask"/>加入任务
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator/>
+                  <DropdownMenuRadioGroup :model-value="x.feedback??''" aria-label="反馈">
+                    <DropdownMenuRadioItem v-for="k in (['useful','irrelevant'] as const)" :key="k" :value="k" :disabled="busy" @select="act(x,k)">
+                      <Icon name="thumb" :class="{downvote:k==='irrelevant'}"/>{{k==='useful'?'有用':'不相关'}}
+                      <Icon v-if="x.feedback===k" class="tick" name="check"/>
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator/>
+                  <DropdownMenuItem :disabled="busy" @select="act(x,'ignore')"><Icon name="eyeOff"/>忽略此类动态</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenuPortal>
+            </DropdownMenuRoot>
+          </div>
+          <h3 :id="feedId+'-title-'+index">{{x.title}}</h3>
+          <p class="focus-summary">{{x.summary}}</p>
+          <dl v-if="!x.ignored" v-show="expanded.has(x.itemId)" :id="feedId+'-details-'+index" class="focus-details">
+            <div><dt><Icon name="target"/>关注原因</dt><dd>{{x.reason}}</dd></div>
+            <div><dt><Icon name="light"/>处理建议</dt><dd>{{x.suggestion}}</dd></div>
+            <div v-if="x.related?.length" class="related">
+              <dt><Icon name="link"/>相关群聊</dt>
+              <dd>
+                <button v-for="other in x.related" :key="other.itemId" @click="original(other.itemId,'')">
+                  <span>{{names.get(other.chatId)}} · {{other.title}}</span><Icon name="right"/>
+                </button>
+              </dd>
+            </div>
+          </dl>
+          <footer class="focus-actions">
+            <div class="inspect">
+              <button v-if="!x.ignored" class="detail-toggle" :aria-expanded="expanded.has(x.itemId)" :aria-controls="feedId+'-details-'+index"
+                @click="toggleDetails(x.itemId,$event)">{{expanded.has(x.itemId)?'收起详情':'展开详情'}}<Icon name="down"/></button>
+              <button class="original" aria-haspopup="dialog" :aria-label="'查看原文，共 '+x.sources.length+' 条'" @click="original(x.itemId)">
+                <Icon name="messageText"/>{{x.sources.length}} 条原文
+              </button>
+            </div>
+            <div v-if="!day" class="handle">
+              <button v-if="x.ignored" :disabled="busy" @click="act(x,'restore')"><Icon name="undo"/>恢复关注</button>
+              <template v-else>
+                <span v-if="x.seen"><Icon name="check"/>已知悉</span>
+                <button v-else :disabled="busy" @click="act(x,'seen')"><Icon name="check"/>标为知悉</button>
+                <span v-if="ownerReplies.has(x.chatId)"><Icon name="hand"/>由你回复</span>
+                <button v-else-if="pendingReply(x)" class="compose" @click="emit('pending',x.chatId,pendingReply(x))"><Icon name="reply"/>查看待处理</button>
+                <button v-else class="compose" :disabled="busy||client.busyFor('chat',x)||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active"
+                  @click="act(x,'draft')"><Icon name="edit"/>起草回复</button>
+              </template>
+            </div>
+          </footer>
+        </article>
+      </div>
+      <button v-if="more" class="plain focus-more" :disabled="loading" @click="load(true)">显示更多</button>
     </div>
-    <Modal v-if="source" :open="true" wide :title="source.item.title" :description="names.get(source.item.chatId)" @update:open="closeSource">
+    <Modal v-if="source" :open="true" wide :title="source.item.title" @update:open="closeSource">
+      <template #beforeTitle>
+        <DialogDescription as="div" class="focus-source-title">
+          <ConversationAvatar :seed="source.item.chatId" group :size="24"/>
+          <span class="ellipsis">{{names.get(source.item.chatId)}}</span> · {{source.messages.length}} 条原文
+        </DialogDescription>
+      </template>
       <div class="focus-sources">
-        <p v-if="source.messages.length<source.item.sources.length">部分原文已撤回或删除。</p>
+        <p v-if="source.messages.length<source.item.sources.length" class="missing">{{source.messages.length?'部分原文已撤回或删除。':'原文已撤回或删除。'}}</p>
         <article v-for="m in source.messages" :key="m.messageId">
-          <time>{{m.sender}} · {{timestamp(m.createTimeMs)}}</time><p><MessageText :text="m.text" :preview="m.truncated"/>{{m.truncated?"…（原文较长，仅展示前 2400 字）":""}}</p>
+          <ConversationAvatar :seed="m.sender" :size="34"/>
+          <div>
+            <div class="author"><span class="ellipsis" :title="m.sender">{{m.sender}}</span><time>{{messageDay(m.createTimeMs)}} {{timeLabel(m.createTimeMs)}}</time></div>
+            <p><MessageText :text="m.text" :preview="m.truncated"/>{{m.truncated?"…（原文较长，仅展示前 2400 字）":""}}</p>
+          </div>
         </article>
       </div>
     </Modal>
   </section>
 </template>
-<style scoped>
-.focus-feed .briefs {width:170px;flex-shrink:0}
-.focus-feed .identity small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#vesivo-ui .focus-feed .briefs :deep(.choose) {height:35px}
-.feed-scroll {overflow:auto;padding:0 var(--g) 32px;flex:1;min-height:0;scrollbar-width:thin}
-.feed-scroll:has(.empty) {display:flex;flex-direction:column}
-.feed-scroll .empty {min-height:260px}
-.focus-failure {display:flex;align-items:center;flex-wrap:wrap;gap:9px 16px;margin:14px 0;padding:13px 15px;background:var(--vs-amber-tint);border-radius:10px;font-size:13px}
-.failure-info {flex:1 1 230px;min-width:0;overflow-wrap:anywhere}
-.failure-info strong {display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--focus-warning)}
-#vesivo-ui .failure-info p {margin-top:5px;color:var(--secondary);line-height:1.6}
-.failure-actions {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-#vesivo-ui .focus-failure .btn,#vesivo-ui .focus-failure .plain {color:var(--blue);height:32px}
-.focus-item {padding:22px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.focus-item.muted {opacity:.68}
-#vesivo-ui .focus-item h3 {margin:8px 0 5px;font-size:16px;font-weight:600;color:var(--ink)}
-#vesivo-ui .focus-item p,.focus-sources p,.feed-scroll .empty p {font-size:14px;line-height:1.7;color:var(--secondary);white-space:pre-wrap;margin:4px 0}
-.meta,.focus-actions {display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
-.meta>*:not(.ellipsis) {flex-shrink:0}
-.meta time {margin-left:auto}
-.priority,.resolved {color:var(--blue);font-weight:600}
-.priority.urgent {color:var(--vs-danger,#c04437)}
-.priority.important {color:var(--gold)}
-.resolved {color:var(--green)}
-.focus-item details {margin-top:9px;font-size:13px;color:var(--secondary)}
-.focus-item summary {cursor:pointer}
-#vesivo-ui .focus-item details p {font-size:13px}
-.focus-actions {flex-wrap:wrap;margin-top:12px;gap:5px 14px}
-#vesivo-ui .focus-item .plain {color:var(--blue);font-size:13px;padding:3px 0}
-#vesivo-ui .focus-item .more-actions {gap:2px;color:var(--secondary)}
-#vesivo-ui .focus-item .more-actions svg {height:14px;width:14px}
-.more-actions[aria-expanded=true] svg {transform:rotate(180deg)}
-.feedback {padding:8px 12px;background:var(--soft);border-radius:8px;gap:5px 18px}
-.feedback button,.relation {font-size:12px;color:var(--muted);background:transparent;border:0;padding:0;text-align:left}
-.feedback button[aria-pressed=true],.feedback button:hover,.relation {color:var(--strong)}
-.feedback button[aria-pressed=true] {font-weight:650;text-decoration:underline}
-.relation {display:block;margin-top:12px}
-.focus-sources {max-height:52vh;overflow:auto;overflow-wrap:anywhere}
-.focus-sources article {border-top:1px solid var(--line);padding:12px 0}
-.focus-sources time {font-size:12px;color:var(--muted)}
-@media(max-width:1020px){.focus-feed .briefs {width:142px}}
-</style>
+<style src="../focus.css"></style>

@@ -375,12 +375,61 @@ fn first_arrival_keeps_its_deadline_across_restarts_and_ordinary_messages_do_not
 }
 
 #[test]
+fn group_watch_sends_only_typed_excerpts_of_applicable_confirmed_memories() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    let account = v.active_key().unwrap();
+    let selected = json!({
+        "memoryId":"selected","accountKey":account,"chatId":PERSON,"trust":"owner",
+        "scope":"chat","allowedChatIds":[GROUP],"expiresAtMs":null,"updatedAtMs":NOW,
+        "category":"knowledge","kind":"fact","text":"上线时间已调整。",
+        "source":{"type":"scheduled","messageIds":["om_private"]}
+    });
+    v.save_memory(&selected).unwrap();
+    let prefix = format!("发布延期{}", "甲".repeat(136));
+    for patch in [
+        json!({"memoryId":"global","scope":"global","allowedChatIds":[],"category":"preference",
+            "kind":"owner_preference","text":format!("{prefix}不应出现在截取结果中")}),
+        json!({"memoryId":"saved","allowedChatIds":[],"text":"发布仅保存"}),
+        json!({"memoryId":"other","allowedChatIds":[PERSON],"text":"发布仅私聊"}),
+        json!({"memoryId":"expired","expiresAtMs":NOW,"text":"发布已过期"}),
+        json!({"memoryId":"off","disabled":true,"text":"发布已禁用"}),
+    ] {
+        v.save_memory(&merged(selected.clone(), &patch)).unwrap();
+    }
+    v.save_proposal(&merged(
+        selected,
+        &json!({
+            "memoryId":"pending","trust":"third_party","pending":true,"text":"发布待确认"
+        }),
+    ))
+    .unwrap();
+    send_report(&mut v, &h, GROUP, "om_report", "P0 INC-426", json!({}));
+    let data = input(&h, 0);
+    assert_eq!(
+        data["memories"],
+        json!([
+            {"category":"preference","text":prefix},
+            {"category":"knowledge","text":"上线时间已调整。"}
+        ])
+    );
+    let requests = h.requests.lock().unwrap();
+    let prompt = s(&requests[0]["messages"][0]["content"]);
+    for term in ["category", "knowledge", "知识库", "preference", "个人偏好"] {
+        assert!(prompt.contains(term), "{term}");
+    }
+}
+
+#[test]
 fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable() {
     let (_dir, h, mut v) = setup_with_second_group(true);
     watch(&mut v, GROUP);
     watch(&mut v, OTHER_GROUP);
-    for (text, category) in [("负责审核上线时间", "experience"), ("语言风格", "style")]
-    {
+    for (text, category) in [
+        ("负责审核上线时间", "knowledge"),
+        ("语言风格", "preference"),
+        ("发布延期时先确认影响", "preference"),
+    ] {
         call(
             &mut v,
             "memory.save",
@@ -400,7 +449,13 @@ fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable(
     assert_eq!(x["key"], "inc-426");
     assert_eq!(stats(&v)["count"], 1);
     assert_eq!(alerts(&h, "urgent"), 1);
-    assert_eq!(input(&h, 0)["memories"], json!(["负责审核上线时间"]));
+    assert_eq!(
+        input(&h, 0)["memories"],
+        json!([
+            {"category":"preference","text":"发布延期时先确认影响"},
+            {"category":"knowledge","text":"负责审核上线时间"}
+        ])
+    );
     let src = call(
         &mut v,
         "agent.focusSource",
@@ -426,7 +481,13 @@ fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable(
         remote["related"],
         json!([{"chatId":GROUP,"itemId":x["itemId"],"title":x["title"],"status":"open"}])
     );
-    for private in ["负责审核上线时间", "发布检查未通过", "om_1", GROUP] {
+    for private in [
+        "负责审核上线时间",
+        "发布延期时先确认影响",
+        "发布检查未通过",
+        "om_1",
+        GROUP,
+    ] {
         assert!(!input(&h, 1).to_string().contains(private));
     }
     h.advance(DAY + HOUR);

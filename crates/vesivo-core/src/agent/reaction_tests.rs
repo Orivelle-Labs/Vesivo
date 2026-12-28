@@ -28,6 +28,29 @@ fn context(h: &Mock) -> V {
 }
 
 #[test]
+fn a_second_precision_reaction_can_answer_an_all_mention_in_the_same_second() {
+    let (_dir, h, mut v) = setup();
+    let id = "om_group_confirm";
+    let mut m = incoming(GROUP, id, "大家都可以吗？");
+    m["mentionsAll"] = json!(true);
+    m["createTimeMs"] = json!(NOW + 12_216);
+    h.incoming.lock().unwrap().push(m);
+    *h.reactions.lock().unwrap() = json!({id:[{
+        "emojiType":"OK","actionTimeMs":NOW+12_000,"actionTimeMaxMs":NOW+12_999
+    }]});
+    h.push(answer(RESOLVED));
+    poll(&h, &mut v, GROUP);
+    let payload = context(&h);
+    assert_eq!(payload["messages"][0]["myReactions"], json!(["OK"]));
+    assert!(!payload.to_string().contains("actionTime"));
+    assert_eq!(first(&v)["status"], "cancelled");
+    assert_eq!(h.reaction_reads.lock().unwrap().len(), 2);
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    assert!(h.reaction_writes.lock().unwrap().is_empty());
+}
+
+#[test]
 fn owner_reaction_can_resolve_one_unquoted_caption_answer_with_a_model_decision() {
     let (_dir, h, mut v) = setup();
     h.feed(
@@ -211,6 +234,20 @@ fn a_reaction_during_inference_prevents_an_automatic_send() {
 }
 
 #[test]
+fn a_new_reaction_cannot_answer_an_open_owner_question() {
+    let (_dir, h, mut v) = setup();
+    auto(&mut v);
+    h.decide(answer(r#"{"decision":"这次你想怎么回复？"}"#));
+    h.feed(&mut v, incoming(PERSON, "om_pending", "你觉得如何？"));
+    let t = first(&v);
+    react(&h, "om_pending", "OK");
+    poll(&h, &mut v, PERSON);
+    assert_eq!(first(&v)["question"], t["question"]);
+    assert_eq!(first(&v)["informationVersion"], t["informationVersion"]);
+    assert_eq!((h.checks(), h.count(), h.writes()), (1, 0, 0));
+}
+
+#[test]
 fn a_reaction_on_one_message_in_a_burst_does_not_resolve_the_other_question() {
     let (_dir, h, mut v) = setup();
     let mut old = incoming(PERSON, "om_unanswered", "另一张表什么时候给我？");
@@ -268,7 +305,11 @@ fn skipping_a_requested_draft_preserves_the_owner_request_across_reaction_polls(
         for (action, note) in [("redraft", ""), ("answer", "先问具体时间")] {
             let (_dir, h, mut v) = setup();
             react(&h, "om_requested", "OK");
-            h.push(answer(r#"{"decision":"哪天合适？"}"#));
+            h.push(if action == "answer" {
+                answer(r#"{"decision":"哪天合适？"}"#)
+            } else {
+                answer(r#"{"skip":true}"#)
+            });
             h.feed(&mut v, incoming(PERSON, "om_requested", "周二方便吗？"));
             let t = first(&v);
             call(

@@ -17,7 +17,7 @@ function compile(file,modules) {
   return mod.exports.default;
 }
 test('a legacy settings snapshot still shows its data and update status without exposing destructive actions',async()=>{
-  const client={busy:false,snapshot:{agent:{budget:{maxModelCalls:1}},connection:{},preferences:{appearance:'system'},data:{messageCount:42}}};
+  const client={busy:false,busyFor:()=>false,snapshot:{agent:{budget:{maxModelCalls:1}},connection:{},preferences:{appearance:'system'},data:{messageCount:42}}};
   const Stub=()=>null;
   const shared={vue,'../stores/client':{useClientStore:()=>client}};
   const panel=compile('components/UpdatePanel.vue',{...shared,'./Toggle.vue':{default:Stub},

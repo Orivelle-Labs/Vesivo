@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { withinTextLimit } from '../agent';
-import { memoryOptions, category, chatScope, copyScope, scopeParams } from '../memory';
+import { memoryOptions, chatScope, copyScope, proposalScope, scopeParams } from '../memory';
 import MemoryScopePicker from './MemoryScopePicker.vue';
 import { useClientStore } from '../stores/client';
 import { sourceDate, useMemorySource } from '../composables/useMemorySource';
@@ -14,6 +14,7 @@ import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const props=defineProps<{
   items: AgentMemory[];
   ready: boolean;
@@ -27,7 +28,7 @@ onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const original = ref('');
 const editChanged = computed(() => !!editId.value && original.value !== JSON.stringify(current.value));
-const canDecide = computed(() => props.ready && !client.busy && !editChanged.value);
+const canDecide = computed(() => props.ready && !busy.value && !editChanged.value);
 const scope = ref(chatScope('')), editScope = ref(chatScope(''));
 const { chat, title, messages, time, missing, sourceOpen } = useMemorySource(current);
 function edit(m?:AgentMemory) {
@@ -35,15 +36,18 @@ function edit(m?:AgentMemory) {
   original.value=m ? JSON.stringify(m) : '';
   editId.value=m?.memoryId??'';
   text.value=m?.text??'';
-  editCategory.value=m?category(m):'knowledge';
+  editCategory.value=m?.category??'knowledge';
 }
 watch(()=>props.items,(rows,previous)=>{
   const same=rows.findIndex(m=>m.memoryId===previous[index.value]?.memoryId);
   index.value=same>=0?same:Math.max(0,Math.min(index.value,rows.length-1));
 });
-watch(() => current.value?.memoryId, () => {
-  scope.value = chatScope(current.value?.chatId ?? '');
-  edit();
+watch(current, (row, previous) => {
+  const changed = row?.memoryId !== previous?.memoryId;
+  if (changed || row?.chatId !== previous?.chatId || JSON.stringify(row?.allowedChatIds) !== JSON.stringify(previous?.allowedChatIds)) {
+    scope.value = row ? proposalScope(row) : chatScope('');
+  }
+  if (changed) edit();
 }, { immediate:true });
 async function decide(memoryId:string,action:'confirm'|'dismiss') {
   if(!canDecide.value || !memoryId || current.value?.memoryId !== memoryId) return;
@@ -79,9 +83,9 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       </button>
       <strong v-if="current.conflict">有冲突</strong>
       <div v-if="items.length>1" class="pages">
-        <button aria-label="上一条" :disabled="index===0||client.busy" @click="index--"><Icon name="back"/></button>
+        <button aria-label="上一条" :disabled="index===0||busy" @click="index--"><Icon name="back"/></button>
         {{index+1}} / {{items.length}}
-        <button aria-label="下一条" :disabled="index+1===items.length||client.busy" @click="index++"><Icon name="right"/></button>
+        <button aria-label="下一条" :disabled="index+1===items.length||busy" @click="index++"><Icon name="right"/></button>
       </div>
     </div>
     <div :key="current.memoryId" class="content" aria-live="polite">
@@ -90,13 +94,13 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
       </button>
       <div v-else class="missing">{{missing}}</div>
       <div class="summarytitle">
-        <b><MemoryTypeTag :type="category(current)"/></b>
+        <b><MemoryTypeTag :type="current.category"/></b>
         <button v-if="messages.length" class="peek" @click="sourceOpen=true">查看对话<Icon name="right"/></button>
       </div>
       <p class="learning-note vs-preserve-text">{{current.text}}</p>
     </div>
     <div class="btns">
-      <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="category(current)"/>
+      <MemoryScopePicker :key="current.memoryId" v-model="scope" compact :chat-id="current.chatId" :category="current.category"/>
       <button class="text" :disabled="!canDecide" @click="decide(current.memoryId,'dismiss')">忽略</button>
       <button class="text" :disabled="!canDecide" @click="edit(current)">编辑</button>
       <button class="btn primary" :disabled="!canDecide" @click="decide(current.memoryId,'confirm')">确认写入</button>

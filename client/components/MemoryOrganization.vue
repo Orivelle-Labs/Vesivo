@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import type { MethodMap } from '../../shared/ipc';
 import { dateLabel, withinTextLimit } from '../agent';
-import { category, memorySourceLabel, scopeLabel, suggestionKinds, type SuggestionPair } from '../memory';
+import { memorySourceLabel, scopeLabel, suggestionKinds, type SuggestionPair } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -12,6 +12,7 @@ import MemoryTypeTag from './MemoryTypeTag.vue';
 const props = defineProps<{ pairs:SuggestionPair[]; ready:boolean }>();
 const emit = defineEmits<{ close:[] }>();
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const groups = computed(() => !props.ready ? [] : suggestionKinds.map(kind => ({
   ...kind, items:props.pairs.filter(pair => pair.kind===kind.kind),
 })).filter(group => group.items.length));
@@ -19,7 +20,7 @@ const list = computed(() => groups.value.flatMap(group => group.items));
 const selected = ref('');
 const writing = ref(false);
 const error = ref('');
-const locked = computed(() => !props.ready || client.busy || writing.value);
+const locked = computed(() => !props.ready || busy.value || writing.value);
 const panel = ref<HTMLElement>();
 const editor = ref<HTMLTextAreaElement>();
 const drafts = reactive(new Map<string,{ version:string; text?:string; choice?:string }>());
@@ -200,7 +201,7 @@ function close() {
             <span>{{suggestionKinds.find(k=>k.kind===current?.kind)?.label}}</span>
           </div>
           <div class="organization-meta">
-            <MemoryTypeTag :type="category(current.rows[0])"/>
+            <MemoryTypeTag :type="current.rows[0].category"/>
             <span><Icon :name="current.rows[0].scope==='global'?'globe':'messages'"/>{{scope(current.rows[0])}}</span>
             <span><Icon name="clock"/>{{current.rows[0].expiresAtMs==null?'长期有效':dateLabel(current.rows[0].expiresAtMs)+' 到期'}}</span>
           </div>

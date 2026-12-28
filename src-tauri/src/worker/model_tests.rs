@@ -36,6 +36,8 @@ struct Mock {
     worker: Arc<Worker>,
     now: AtomicU64,
     calls: AtomicUsize,
+    decision_checks: AtomicUsize,
+    fact_checks: AtomicUsize,
     reaction_at: AtomicU64,
     messages: Mutex<Vec<Value>>,
     observed: Mutex<Option<(Value, ModelRequest)>>,
@@ -90,6 +92,38 @@ impl Host for Mock {
             let context = self.worker.model_context.lock().unwrap().clone();
             if request.is_organization_route() {
                 return Ok(self.review_memories(context, request));
+            }
+            // Reply fixtures represent turns that need no owner choice.
+            // Exercise the separately authorized no-tool check before drafting.
+            if request.is_owner_decision() || request.is_owner_fact_review() {
+                assert!(self.worker.model_allowed(&request));
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                assert!(request.tools.is_empty());
+                let mut altered = request.clone();
+                altered.messages[1].content = Some("different conversation".into());
+                assert!(!self.worker.model_allowed(&altered));
+                let content = if request.is_owner_fact_review() {
+                    self.fact_checks.fetch_add(1, Ordering::SeqCst);
+                    assert!(request.images.is_empty());
+                    let data: Value =
+                        serde_json::from_str(request.messages[1].content.as_deref().unwrap())
+                            .unwrap();
+                    assert!(data["candidate"].is_string());
+                    assert!(
+                        data.get("preferences").is_none() && data.get("previousDraft").is_none()
+                    );
+                    r#"{"facts":[]}"#
+                } else {
+                    self.decision_checks.fetch_add(1, Ordering::SeqCst);
+                    r#"{"basis":"independent","facts":[]}"#
+                };
+                return Ok(json!({"ok":true,"callId":request.call_id,
+                    "modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":content},
+                    "usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}));
             }
             let task = &context["agent"]["tasks"][0];
             let suggest = task["source"]["messageIds"] == json!(["om_reaction_target"]);
@@ -234,7 +268,9 @@ impl Host for Mock {
                     self.worker.model_purpose(&request),
                     Some(crate::protocol::ModelPurpose::Reply)
                 );
-                let index = self.calls.load(Ordering::SeqCst);
+                // Count just the rejected draft, observations and final synthesis.
+                let index =
+                    self.calls.load(Ordering::SeqCst) - self.decision_checks.load(Ordering::SeqCst);
                 if index == 1 {
                     assert_eq!(request.images.len(), 2);
                     assert_eq!(request.tools[0].name, "messages_reply");
@@ -327,42 +363,22 @@ impl Host for Mock {
                 serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
             let selected = data.get("messages").is_some();
             if selected {
-                let expected = self
-                    .worker
-                    .manual_summary
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .unwrap()
-                    .selection
-                    .as_ref()
-                    .unwrap()["category"]
-                    .clone();
-                assert_eq!(data["category"], expected);
-                let mut changed = data.clone();
-                changed["category"] = json!(if expected == "auto" {
-                    "knowledge"
-                } else {
-                    "auto"
-                });
-                tampered = request.clone();
-                tampered.messages[1].content = Some(changed.to_string());
-                assert!(!self.worker.claim_summary_if_manual(&tampered));
-                assert_eq!(data["messages"][0]["text"], "仅用于合成学习测试");
-                assert!(!data.to_string().contains(OWNER));
-                for key in ["messages", "category", "existing"] {
-                    let mut other = data.clone();
-                    other[key] = json!(["未勾选的另一条消息"]);
+                self.check_summary_selection(&request, &data);
+            } else if data.is_object() {
+                assert_eq!(
+                    data["existing"],
+                    json!([{"category":"preference","text":"回复简洁"}])
+                );
+                for forged in [
+                    json!(["回复简洁"]),
+                    json!([{"category":"knowledge","text":"回复简洁"}]),
+                    json!([{"category":"preference","text":"非当前会话内容"}]),
+                ] {
+                    data["existing"] = forged;
                     tampered = request.clone();
-                    tampered.messages[1].content = Some(other.to_string());
+                    tampered.messages[1].content = Some(data.to_string());
                     assert!(!self.worker.claim_summary_if_manual(&tampered));
                 }
-            } else if data.is_object() {
-                assert_eq!(data["existing"], json!(["回复简洁"]));
-                data["existing"] = json!(["非当前会话内容"]);
-                tampered = request.clone();
-                tampered.messages[1].content = Some(data.to_string());
-                assert!(!self.worker.claim_summary_if_manual(&tampered));
             }
             assert!(self.worker.claim_summary_if_manual(&request));
             assert!(self.worker.model_allowed(&request));
@@ -379,11 +395,17 @@ impl Host for Mock {
             assert!(!self.worker.model_allowed(&request));
             assert!(!self.worker.claim_summary_if_manual(&request));
             *self.observed.lock().unwrap() = Some((context, request));
-            let content = if selected {
-                json!({"rule":"仅用合成数据","conditions":"测试时","exceptions":"未说明","evidence":"发言说明"}).to_string()
-            } else {
-                json!({"notes":[]}).to_string()
-            };
+            let mut notes = vec![];
+            if selected {
+                notes.push(json!({"category":"knowledge","case":{"problem":"测试数据","conditions":"测试时",
+                    "action":"按发言要求仅用合成数据","result":"未说明"},"indices":[0]}));
+                if data["messages"].as_array().unwrap().len() == 2 {
+                    notes.push(
+                        json!({"category":"preference","text":"回复时先说结论。","indices":[1]}),
+                    );
+                }
+            }
+            let content = json!({"notes":notes}).to_string();
             return Ok(
                 json!({"callId":arg["callId"],"modelFingerprint":arg["modelFingerprint"],"ok":true,
                 "message":{"role":"assistant","content":content},"usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
@@ -479,6 +501,63 @@ impl Host for Mock {
 }
 
 impl Mock {
+    fn check_summary_selection(&self, request: &ModelRequest, data: &Value) {
+        assert_eq!(
+            request.messages[0].content.as_deref(),
+            Some(vesivo_core::SUMMARY_PROMPT)
+        );
+        let rows = data["messages"].as_array().unwrap();
+        assert_eq!(data.as_object().unwrap().len(), 1);
+        assert!(!data.to_string().contains(OWNER));
+        if rows.len() == 1 {
+            assert_eq!(rows[0]["text"], "仅用于合成学习测试");
+            assert_eq!(rows[0]["speaker"], "本人");
+        }
+        let reject = |body: String| {
+            let mut forged = request.clone();
+            forged.messages[1].content = Some(body);
+            assert!(!self.worker.claim_summary_if_manual(&forged));
+        };
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["index"], i);
+            assert_eq!(row.as_object().unwrap().len(), 4);
+            for (field, value) in [
+                ("index", json!(i + 1)),
+                ("text", json!("未勾选的另一条消息")),
+                ("time", json!(0)),
+                (
+                    "speaker",
+                    json!(if row["speaker"] == "本人" {
+                        "对方"
+                    } else {
+                        "本人"
+                    }),
+                ),
+                ("category", json!("preference")),
+            ] {
+                let mut changed = data.clone();
+                changed["messages"][i][field] = value;
+                reject(changed.to_string());
+            }
+        }
+        for key in ["messages", "category", "existing", "context"] {
+            let mut changed = data.clone();
+            changed[key] = json!(["未勾选的另一条消息"]);
+            reject(changed.to_string());
+        }
+        let mut more = data.clone();
+        more["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(rows[0].clone());
+        reject(more.to_string());
+        let duplicate =
+            data.to_string()
+                .replacen(r#""text":"#, r#""text":"未勾选的另一条消息","text":"#, 1);
+        assert_eq!(serde_json::from_str::<Value>(&duplicate).unwrap(), *data);
+        reject(duplicate);
+    }
+
     fn review_memories(&self, state: Value, request: ModelRequest) -> Value {
         let worker = &self.worker;
         assert!(request.is_memory_organization());
@@ -586,6 +665,8 @@ impl Harness {
             worker,
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
+            decision_checks: 0.into(),
+            fact_checks: 0.into(),
             reaction_at: 0.into(),
             messages: Default::default(),
             observed: Default::default(),
@@ -731,7 +812,7 @@ async fn memory_organization_uses_the_learning_route_with_no_agent_or_daily_summ
         for text in ["先说结论。", "把判断放在回复开头。"] {
             h.send(
                 "memory.save",
-                json!({"chatId":CHAT,"category":"style","text":text,
+                json!({"chatId":CHAT,"category":"preference","text":text,
                 "expiresAtMs":null,"allowedChatIds":[CHAT]}),
             );
         }
@@ -773,7 +854,7 @@ async fn memory_organization_uses_the_learning_route_with_no_agent_or_daily_summ
             serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
         assert_eq!(
             user,
-            json!({"memories":[{"index":0,"text":"把判断放在回复开头。"},
+            json!({"category":"preference","memories":[{"index":0,"text":"把判断放在回复开头。"},
             {"index":1,"text":"先说结论。"}]})
         );
         // The saved-model boundary rejects any other purpose even before
@@ -803,7 +884,7 @@ fn manual_memory_organization_keeps_one_receipt_across_all_batches() {
     for i in 0..25 {
         h.send(
             "memory.save",
-            json!({"chatId":CHAT,"category":"style","text":format!("先说结论 {i}。{}", "具体说明。".repeat(60)),
+            json!({"chatId":CHAT,"category":"preference","text":format!("先说结论 {i}。{}", "具体说明。".repeat(60)),
             "expiresAtMs":null,"allowedChatIds":[CHAT]}),
         );
     }
@@ -894,7 +975,9 @@ fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
         json!({"itemId":item["itemId"],"version":item["version"],"action":"draft"}),
     );
     h.core.tick().unwrap();
-    assert_eq!(h.host.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 5);
     let snapshot = h.core.snapshot().unwrap();
     let approvals = &snapshot["agent"]["approvals"];
     assert_eq!(vesivo_core::items(approvals).len(), 1);
@@ -980,10 +1063,12 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
         h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
         h.core.tick().unwrap();
         let snap = h.core.snapshot().unwrap();
-        assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 0);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
         assert_eq!(snap["agent"]["approvals"], json!([]));
         assert_eq!(snap["agent"]["tasks"][0]["status"], "cancelled");
-        assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 42);
+        assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 21 + 42);
         assert!(!snap.to_string().contains("ownerReactions"));
 
         h.host.now.fetch_add(31_000, Ordering::SeqCst);
@@ -1009,7 +1094,9 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
             snap["agent"]["tasks"][0]
         );
         assert_ne!(h.host.reaction_at.load(Ordering::SeqCst), 0);
-        assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 2);
+        assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 5);
     }
 }
 
@@ -1032,9 +1119,11 @@ fn check_scoped_vision(mut h: Harness) {
     h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
     h.core.tick().unwrap();
     let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 2);
+    assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
     assert_eq!(
         h.host.calls.load(Ordering::SeqCst),
-        4,
+        2 + 4 + 1,
         "{}",
         snapshot["agent"]["tasks"]
     );
@@ -1064,9 +1153,11 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
     h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
     h.core.tick().unwrap();
     let snapshot = h.core.snapshot().unwrap();
+    assert_eq!(h.host.decision_checks.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.fact_checks.load(Ordering::SeqCst), 1);
     assert_eq!(
         h.host.calls.load(Ordering::SeqCst),
-        1,
+        1 + 1 + 1,
         "{}",
         snapshot["agent"]["tasks"]
     );
@@ -1079,12 +1170,11 @@ fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_revie
 }
 #[test]
 fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off() {
-    for (active, read_only_again, bearer, category) in [
-        (false, false, false, "knowledge"),
-        (true, false, false, "knowledge"),
-        (true, true, false, "knowledge"),
-        (false, false, true, "knowledge"),
-        (false, false, false, "auto"),
+    for (active, read_only_again, bearer) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
     ] {
         let mut h = Harness::with_bearer(bearer);
         h.prepare(active);
@@ -1118,7 +1208,15 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
         let m = &page["messages"][0];
         assert_eq!(page["total"], 1);
         assert_eq!(m["messageId"], selected);
-        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"category":category,"samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        let params = json!({"modelFingerprint":page["modelFingerprint"],"selection":{"id":"local-selection","chatId":CHAT,"scope":page["scope"],"grantId":page["grantId"],"samples":[{"id":m["messageId"],"hash":m["hash"]}]}});
+        for rejected in ["auto", "knowledge", "experience", "preference"] {
+            let mut bad = params.clone();
+            bad["selection"]["category"] = json!(rejected);
+            assert!(
+                ManualSummary::request(&h.req("agent.learnNow", bad), &h.core.snapshot().unwrap())
+                    .is_none()
+            );
+        }
         let mut bad = params.clone();
         bad["selection"]["extra"] = json!("unreviewed");
         assert!(
@@ -1136,9 +1234,13 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
         assert_eq!(cfg["conversation"]["status"], "completed", "{cfg}");
         assert_eq!(view["data"]["memoryCount"], 0);
         assert_eq!(view["data"]["proposalCount"], 1);
+        let proposals = cfg["conversation"]["proposals"].as_array().unwrap();
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0]["category"], "knowledge");
+        assert_eq!(proposals[0]["indices"], json!([0]));
         let note = h.send(
             "memory.list",
-            json!({"section":"proposal","memoryId":cfg["conversation"]["memoryId"]}),
+            json!({"section":"proposal","memoryId":proposals[0]["memoryId"]}),
         );
         assert_eq!(note["source"]["messageIds"], json!([selected]));
         assert_eq!(note["category"], "knowledge");
@@ -1147,10 +1249,123 @@ fn conversation_summary_binds_one_use_to_exact_selection_even_with_learning_off(
     }
 }
 #[test]
+fn one_selected_summary_yields_two_separately_reviewable_notes_with_distinct_evidence() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(false);
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    let at = h.host.now() - 300;
+    let rule = "测试时只能使用合成数据。";
+    let preference = "我希望回复时先说结论。";
+    h.host.messages.lock().unwrap().extend([
+        json!({"messageId":"om_rule","chatId":CHAT,"msgType":"text","text":rule,
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":at}),
+        json!({"messageId":"om_skip","chatId":CHAT,"msgType":"text","text":"未勾选的另一条消息",
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":at+100}),
+        json!({"messageId":"om_preference","chatId":CHAT,"msgType":"text","text":preference,
+            "sender":{"type":"user","id":OWNER},"createTimeMs":at+200}),
+    ]);
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let page = h.send(
+        "data.messages",
+        json!({"chatId":CHAT,"summary":{"mode":"topic"}}),
+    );
+    assert_eq!(page["total"], 3);
+    let samples = [0usize, 2].map(|i| {
+        let m = &page["messages"][i];
+        json!({"id":m["messageId"],"hash":m["hash"]})
+    });
+    let click = h.req("agent.learnNow", json!({
+        "modelFingerprint":page["modelFingerprint"],
+        "selection":{"id":"dual","chatId":CHAT,"scope":page["scope"],"grantId":grant,"samples":samples}
+    }));
+    let initial = h.core.snapshot().unwrap();
+    for (path, bad) in [
+        ("/modelFingerprint", json!("a".repeat(64))),
+        ("/selection/chatId", json!("oc_other")),
+        ("/selection/grantId", json!("other-grant")),
+    ] {
+        let mut changed = click.clone();
+        *changed.params.pointer_mut(path).unwrap() = bad;
+        assert!(
+            ManualSummary::request(&changed, &initial).is_none(),
+            "{path}"
+        );
+    }
+    let receipt = h.send_request(click.clone());
+    let accepted = h.core.snapshot().unwrap();
+    let proof = json!({"requestId":click.request_id,"ok":true,"revision":receipt["revision"],"data":accepted});
+    assert!(
+        ManualSummary::request(&click, &initial)
+            .unwrap()
+            .accept(&proof)
+    );
+    for (path, bad) in [
+        ("/selection/scope", json!("0".repeat(64))),
+        ("/selection/samples/1/id", json!("om_skip")),
+        (
+            "/selection/samples/1/hash",
+            page["messages"][1]["hash"].clone(),
+        ),
+    ] {
+        let mut changed = click.clone();
+        *changed.params.pointer_mut(path).unwrap() = bad;
+        assert!(
+            !ManualSummary::request(&changed, &initial)
+                .unwrap()
+                .accept(&proof),
+            "{path}"
+        );
+    }
+    h.core.tick().unwrap();
+    h.core.tick().unwrap();
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+    let (_, request) = h.host.observed.lock().unwrap().take().unwrap();
+    assert_eq!(request.chat_id, CHAT);
+    assert_eq!(request.model_fingerprint, page["modelFingerprint"]);
+    let input: Value =
+        serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        input,
+        json!({"messages":[
+            {"speaker":"对方","time":at,"text":rule,"index":0},
+            {"speaker":"本人","time":at+200,"text":preference,"index":1}
+        ]})
+    );
+    let state = h.core.snapshot().unwrap();
+    assert_eq!(state["data"]["proposalCount"], 2);
+    assert_eq!(state["data"]["memoryCount"], 0);
+    let notes = &state["agent"]["learning"]["conversation"]["proposals"];
+    assert_eq!(notes.as_array().unwrap().len(), 2);
+    assert_ne!(notes[0]["memoryId"], notes[1]["memoryId"]);
+    for (i, (category, source)) in [("knowledge", "om_rule"), ("preference", "om_preference")]
+        .into_iter()
+        .enumerate()
+    {
+        let id = &notes[i]["memoryId"];
+        assert_eq!(
+            notes[i],
+            json!({"memoryId":id,"category":category,"indices":[i]})
+        );
+        let note = h.send("memory.list", json!({"section":"proposal","memoryId":id}));
+        assert_eq!(note["source"]["messageIds"], json!([source]));
+        assert_eq!(note["category"], category);
+        assert_eq!(note["pending"], true);
+        assert_eq!(note["chatId"], CHAT);
+        assert_eq!(note["scope"], "chat");
+        assert_eq!(note["allowedChatIds"], json!([CHAT]));
+        h.send("memory.manage", json!({"memoryId":id,"action":"confirm"}));
+        let current = h.core.snapshot().unwrap();
+        assert_eq!(current["data"]["memoryCount"], i + 1);
+        assert_eq!(current["data"]["proposalCount"], 1 - i);
+    }
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+}
+#[test]
 fn one_click_runs_each_authorized_batch_once_even_with_autonomous_work_disabled() {
     let mut h = Harness::new();
     let mut params = h.prepare(false);
-    h.send("memory.save",json!({"chatId":CHAT,"category":"style","text":"回复简洁","expiresAtMs":null,"allowedChatIds":[CHAT]}));
+    h.send("memory.save",json!({"chatId":CHAT,"category":"preference","text":"回复简洁","expiresAtMs":null,"allowedChatIds":[CHAT]}));
     let grant = h.core.snapshot().unwrap()["readGrants"][0]["grantId"].clone();
     h.host.now.fetch_add(31_000, Ordering::SeqCst);
     h.host.messages.lock().unwrap().extend((0..50).map(|i|

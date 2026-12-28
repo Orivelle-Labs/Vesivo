@@ -292,6 +292,25 @@ fn millis(raw: &V) -> Option<u64> {
     }
 }
 
+// Feishu can return 10-digit seconds or 13-digit milliseconds for action_time.
+// Only a truncated second needs an inclusive upper bound. A true .000 is exact.
+fn reaction_item(emoji: &V, raw: &V) -> Option<V> {
+    if !token(s(emoji), 1, 64) || s(raw).starts_with('0') {
+        return None;
+    }
+    let time = millis(raw)?;
+    match time {
+        1_000_000_000..=9_999_999_999 => {
+            let at = time * 1000;
+            Some(json!({"emojiType":emoji,"actionTimeMs":at,"actionTimeMaxMs":at+999}))
+        }
+        1_000_000_000_000..=9_999_999_999_999 => {
+            Some(json!({"emojiType":emoji,"actionTimeMs":time}))
+        }
+        _ => None,
+    }
+}
+
 // A missing key means unknown. Only a complete first page can establish
 // that the owner has no reaction. Counts alone never identify an operator.
 fn owner_reactions(row: &V, owner: &V, counts: Option<&V>, cursor: Option<&V>) -> Option<V> {
@@ -333,12 +352,7 @@ fn owner_reactions(row: &V, owner: &V, counts: Option<&V>, cursor: Option<&V>) -
             }
             _ => return None,
         }
-        let emoji = s(&item["emoji_type"]);
-        let at = millis(&item["action_time"])?;
-        if !token(emoji, 1, 64) || at == 0 {
-            return None;
-        }
-        mine.push(json!({"emojiType":emoji,"actionTimeMs":at}));
+        mine.push(reaction_item(&item["emoji_type"], &item["action_time"])?);
     }
     if paged {
         // Count every operator for cross-page completeness. Keep only the
@@ -633,16 +647,16 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
         "messageReactions" => message_reactions(p, d)?,
         "addMessageReaction" => {
             build::reaction_token(&d["reaction_id"])?;
-            let at = millis(&d["action_time"])?;
-            if at == 0
-                || d["operator"]["operator_type"] != "user"
+            if d["operator"]["operator_type"] != "user"
                 || d["operator"]["operator_id"] != p["userOpenId"]
                 || d["reaction_type"]["emoji_type"] != p["emojiType"]
                 || d.get("message_id").is_some_and(|v| v != &p["messageId"])
             {
                 return None;
             }
-            json!({"messageId":p["messageId"],"emojiType":p["emojiType"],"actionTimeMs":at})
+            let mut added = reaction_item(&p["emojiType"], &d["action_time"])?;
+            added["messageId"] = p["messageId"].clone();
+            added
         }
         "messageReadStatus" => {
             let requested = p["messageIds"].as_array()?;

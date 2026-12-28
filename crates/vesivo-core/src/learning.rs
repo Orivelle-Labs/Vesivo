@@ -13,24 +13,45 @@ pub use batches::plan_binding;
 pub use dedup::learning_hints;
 mod review;
 
+pub const LEARNING_PROMPT: &str = concat!(
+    include_str!("learning/principles.txt"),
+    include_str!("learning.txt")
+);
+pub(crate) const MEMORY_CATEGORIES: [&str; 2] = ["preference", "knowledge"];
+// Both portions share one inference frame with the prompt and tool schema.
+pub(crate) const SAMPLE_BYTES: usize = 18_500;
+pub(crate) const HINT_BYTES: usize = 2_400;
+
 pub(crate) fn memory_kind(category: &str) -> &'static str {
-    if category == "knowledge" {
-        "fact"
-    } else {
+    if category == "preference" {
         "owner_preference"
+    } else {
+        "fact"
     }
 }
-pub(crate) fn valid_category(category: &str) -> bool {
-    matches!(category, "style" | "habit" | "experience" | "knowledge")
+pub fn valid_category(category: &str) -> bool {
+    MEMORY_CATEGORIES.contains(&category)
+}
+/// Project an already scoped memory for the model. A shortened excerpt
+/// keeps the category of the original row, without copying its provenance.
+pub(crate) fn model_note(note: &V, text: &str) -> V {
+    json!({"category":note["category"],"text":text})
+}
+fn can_use_global(m: &V) -> bool {
+    m["category"] == "preference" && m["kind"] == "owner_preference"
 }
 pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
     memories.retain(|m| {
-        m["trust"] == "owner"
+        valid_category(s(&m["category"]))
+            && m["trust"] == "owner"
             && !yes(&m["disabled"])
             && !yes(&m["pending"])
             && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > at)
-            && (items(&m["allowedChatIds"]).iter().any(|v| v == chat)
-                || m["scope"] == "global" && m["kind"] == "owner_preference")
+            && if m["scope"] == "global" {
+                can_use_global(m)
+            } else {
+                items(&m["allowedChatIds"]).iter().any(|v| v == chat)
+            }
     });
     // Merged provenance may refer to other source chats. It is for the
     // owner's local review and deletion only, never model or tool context.
@@ -437,8 +458,7 @@ impl Service {
         if (note["source"]["type"] == "conversation_summary"
             || arg["source"]["type"] == "conversation_summary")
             && (note["source"]["type"] != arg["source"]["type"]
-                || note["source"]["messageIds"] != *refs
-                || note["category"] != category)
+                || note["source"]["messageIds"] != *refs)
         {
             return Ok(None);
         }
@@ -509,11 +529,21 @@ impl Service {
                 if dedup::saved_duplicate(self.memories(a)?, &m, self.now()) {
                     return fail("conflict", "已有相同记忆。");
                 }
-                let scope = if scoped {
-                    self.memory_scope(p, s(&m["category"]), &V::Null)?
+                // An omitted choice must not change "save only" or restore
+                // a source chat the proposal excluded. Proposals cannot grant
+                // global access, and every selected chat must still be valid.
+                let fallback;
+                let choice = if scoped {
+                    p
                 } else {
-                    json!({"scope":"chat","allowedChatIds":[m["chatId"]]})
+                    let ids = m
+                        .get("allowedChatIds")
+                        .cloned()
+                        .unwrap_or_else(|| json!([m["chatId"]]));
+                    fallback = json!({"scope":"chat","allowedChatIds":ids});
+                    &fallback
                 };
+                let scope = self.memory_scope(choice, s(&m["category"]), &V::Null)?;
                 let patch = json!({"trust":"owner","pending":false,"conflict":false,"updatedAtMs":self.now()});
                 if let Some(source) = m["source"].as_object_mut() {
                     source.remove("feedback");
@@ -528,11 +558,8 @@ impl Service {
             .find(|x| x["memoryId"] == id && x["trust"] == "owner" && !yes(&x["pending"]))
             .ok_or_else(|| Error::new("permission", "请先逐条确认记忆。"))?;
         match action {
-            "global"
-                if m["kind"] != "owner_preference"
-                    || !matches!(s(&m["category"]), "style" | "habit") =>
-            {
-                return fail("permission", "只有已核对的习惯和风格可全局引用。");
+            "global" if !can_use_global(&m) => {
+                return fail("permission", "只有已确认的个人偏好可用于全部会话。");
             }
             "global" => m["scope"] = json!("global"),
             // The owner may have selected several chats or excluded the
@@ -1028,7 +1055,7 @@ impl Service {
                                 json!(experience::sample_text(body(&x["arguments"]["text"]), 300))
                         }
                     } else {
-                        sample["styleOnly"] = json!(true)
+                        sample["preferenceOnly"] = json!(true)
                     }
                     sample
                 }
@@ -1071,7 +1098,7 @@ impl Service {
                         }
                     }
                     if sample.get("incoming").is_none() {
-                        sample["styleOnly"] = json!(true);
+                        sample["preferenceOnly"] = json!(true);
                     }
                     sample
                 }
@@ -1121,9 +1148,7 @@ impl Service {
         } else {
             json!({"samples":samples,"existing":existing}).to_string()
         };
-        Ok(
-            json!([{"role":"system","content":include_str!("learning.txt")},{"role":"user","content":data}]),
-        )
+        Ok(json!([{"role":"system","content":LEARNING_PROMPT},{"role":"user","content":data}]))
     }
     pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {
         let count = items(examples).len();
@@ -1185,7 +1210,14 @@ impl Service {
                         .as_u64()
                         .and_then(|x| items(examples).get(x as usize))
                         .ok_or_else(|| invalid("记忆建议引用的编号与本批样本不符。"))?;
-                    skip |= category != "style" && yes(&item["sample"]["styleOnly"]);
+                    // A task outcome can support knowledge but has no owner
+                    // reply. A context-free reply can support only preferences.
+                    let sample = &item["sample"];
+                    skip |= if category == "preference" {
+                        s(&sample["actual"]).trim().is_empty()
+                    } else {
+                        yes(&sample["preferenceOnly"])
+                    };
                     outcome |= item["source"]=="outcome" && !s(&item["sample"]["outcome"]).trim().is_empty();
                     if !items(&item["feedbackSources"]).is_empty() && n(&item["at"])>=n(&feedback["at"]) {
                         feedback=json!({"ref":item["ref"], "rows":item["feedbackSources"],"at":item["at"],"through":job["learning"]["slot"]});
@@ -1194,12 +1226,12 @@ impl Service {
                         refs.push(item["ref"].clone())
                     }
                 }
-                let text = experience::case_text(note, outcome || feedback.is_object())
+                let text = experience::note_text(note, outcome || feedback.is_object())
                     .filter(|text|nonempty_text(text,500))
                     .ok_or_else(||invalid("记忆建议的内容为空、过长或含有无效字符。"))?;
                 if !skip {
                     let mut source = json!({"type":"scheduled","messageIds":refs});
-                    if category=="experience" && feedback.is_object() {source["feedback"]=feedback;}
+                    if category=="knowledge" && feedback.is_object() {source["feedback"]=feedback;}
                     self.learning_propose(&json!({"accountKey":a,"chatId":job["chatId"],"category":category,"text":text,"conflict":note["conflict"],"source":source}))?;
                 }
             }

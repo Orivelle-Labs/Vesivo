@@ -343,6 +343,7 @@ impl ModelRequest {
             .map(|i| i.jpeg.len() + i.message_id.len() + r#"{"messageId":"","jpeg":""},"#.len())
             .sum();
         let organizing = self.is_memory_organization();
+        let decision = self.is_owner_decision() || self.is_owner_fact_review();
         if ![&self.call_id, &self.task_id, &self.policy_id]
             .iter()
             .all(|v| id(v))
@@ -359,8 +360,13 @@ impl ModelRequest {
             || !(1000..=60000).contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
+            || matches!(
+                self.messages[0].content.as_deref(),
+                Some(vesivo_core::OWNER_DECISION_PROMPT | vesivo_core::OWNER_FACT_REVIEW_PROMPT)
+            ) && !decision
             || self.tools.is_empty()
                 && !organizing
+                && !decision
                 && !self.is_image_observation()
                 && !self.is_cloud_observation()
                 && !self.is_task_extraction()
@@ -466,6 +472,12 @@ impl ModelRequest {
     }
     pub(crate) fn is_task_extraction(&self) -> bool {
         self.images.is_empty() && self.is_analysis(vesivo_core::TASK_EXTRACTION_PROMPT)
+    }
+    pub(crate) fn is_owner_decision(&self) -> bool {
+        self.is_analysis(vesivo_core::OWNER_DECISION_PROMPT)
+    }
+    pub(crate) fn is_owner_fact_review(&self) -> bool {
+        self.images.is_empty() && self.is_analysis(vesivo_core::OWNER_FACT_REVIEW_PROMPT)
     }
     pub(crate) fn is_cloud_observation(&self) -> bool {
         self.images.len() <= 1 && self.is_analysis(vesivo_core::cloud::OBSERVE)
@@ -2381,7 +2393,7 @@ mod tests {
         let (endpoint, rx, thread) = server(vec![("200 OK".into(), reply); 2], Duration::ZERO);
         let (dir, s) = store(&endpoint);
         let notes =
-            json!({"memories":[{"index":0,"text":"先说结论。"},{"index":1,"text":"开门见山。"}]})
+            json!({"category":"preference","memories":[{"index":0,"text":"先说结论。"},{"index":1,"text":"开门见山。"}]})
                 .to_string();
         for learning in [None, Some("fixture-learning")] {
             s.save(ModelSave {

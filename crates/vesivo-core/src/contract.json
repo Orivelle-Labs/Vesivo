@@ -282,7 +282,6 @@
       "memoryId",
       "chatId",
       "text",
-      "kind",
       "category",
       "expiresAtMs",
       "allowedChatIds",

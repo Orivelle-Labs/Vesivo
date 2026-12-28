@@ -21,7 +21,7 @@ function setup(t, changes = {}, edit) {
   const stub = { default: () => null }, calls = [], edits = [];
   const props = Vue.reactive({inline:true,redraft:true,edit,approval:{...approval,...changes}});
   const client = Vue.reactive({
-    busy:false,canRunAgent:true,snapshot:{connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
+    busy:false,busyFor(){return this.busy;},canRunAgent:true,snapshot:{connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
       agent:{enabled:true,policies:[],approvals:[props.approval],tasks:[]}},
     call: async (method,params) => { calls.push([method,params]); return true; },
     notify() {},refresh() {},

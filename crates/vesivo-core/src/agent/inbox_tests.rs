@@ -122,8 +122,8 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         let rule = "差旅报销被退回，先看退回原因，再修改原单。";
         let case = "发票重复时先查同一张发票是否在草稿里被占用。";
         let a = v.active_key().unwrap();
-        let shared = json!({"memoryId":"m_case","accountKey":a,"chatId":GROUP,"category":"experience",
-            "kind":"owner_preference","text":case,"allowedChatIds":[PERSON],"scope":"chat",
+        let shared = json!({"memoryId":"m_case","accountKey":a,"chatId":GROUP,"category":"knowledge",
+            "kind":"fact","text":case,"allowedChatIds":[PERSON],"scope":"chat",
             "source":{"type":"conversation_summary","messageIds":["om_private_source"]},
             "trust":"owner","updatedAtMs":h.now(),"expiresAtMs":null});
         v.save_memory(&shared).unwrap();
@@ -137,13 +137,13 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         }
         for (chat, category, note) in [
             (PERSON, "knowledge", rule),
-            (PERSON, "style", "先说结论"),
-            (PERSON, "habit", "少用感叹号"),
-            (PERSON, "style", "短句交流"),
-            (PERSON, "experience", "发版之前先核对版本号"),
+            (PERSON, "preference", "先说结论"),
+            (PERSON, "preference", "少用感叹号"),
+            (PERSON, "preference", "短句交流"),
+            (PERSON, "knowledge", "发版之前先核对版本号"),
             (
                 GROUP,
-                "experience",
+                "knowledge",
                 "其他群的差旅报销被退回，发票重复，跨群秘密",
             ),
         ] {
@@ -171,10 +171,20 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
                 "我的差旅报销怎么又被退回了？这次提示发票重复。",
             ),
         );
+        let checks = h.decision_requests.lock().unwrap();
+        assert_eq!(checks.len(), 1);
+        let decision = s(&checks[0]["messages"][1]["content"]);
+        assert!(
+            !decision.contains(case) && !decision.contains(rule) && !decision.contains("先说结论")
+        );
+        drop(checks);
         let req = h.requests.lock().unwrap()[0].clone();
         let prompt = s(&req["messages"][0]["content"]);
         assert!(prompt.contains("能解决就直接给出具体做法和验证方式"));
         assert!(prompt.contains("缺对方才能提供的线索时直接向对方追问"));
+        assert!(prompt.contains("knowledge（知识库）"));
+        assert!(prompt.contains("preference（个人偏好）"));
+        assert!(!prompt.contains("Apply relevant reply_review notes"));
         assert!(!prompt.contains("Test-NetConnection"));
         let data = parse(s(&req["messages"][1]["content"])).unwrap();
         let notes = if custom {
@@ -191,9 +201,14 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         assert!(
             items(notes)
                 .iter()
-                .any(|m| m["category"] == "experience" && m["text"] == case)
+                .any(|m| m["category"] == "knowledge" && m["text"] == case)
         );
-        assert!(data.to_string().contains("短句交流"));
+        let preferences = if custom { notes } else { &data["preferences"] };
+        assert!(
+            items(preferences)
+                .iter()
+                .any(|m| m["category"] == "preference" && m["text"] == "短句交流")
+        );
         assert!(!data.to_string().contains("跨群秘密"));
         assert!(!data.to_string().contains("先核对版本号"));
         assert!(!data.to_string().contains("失效经验"));
@@ -202,6 +217,10 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         assert!(!data.to_string().contains("memoryId"));
         if !custom {
             assert_eq!(items(notes).len() + items(&data["preferences"]).len(), 3);
+            assert_eq!(
+                preferences,
+                &json!([{"category":"preference","text":"短句交流"}])
+            );
         }
         assert_eq!(approval(&v)["arguments"]["text"], body);
         assert_eq!((h.count(), h.writes()), (1, 0));
@@ -241,6 +260,17 @@ fn long_results_keep_the_failure_and_final_status_within_the_wire_budget() {
 #[test]
 fn the_owner_supplies_measurements_and_rewrites_keep_the_case_in_review() {
     let (_dir, h, mut v) = setup();
+    for (category, text) in [
+        ("knowledge", "Windows 访问超时要核对系统环境"),
+        ("preference", "按步骤逐行列出检查方法"),
+    ] {
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":PERSON,"category":category,
+            "text":text,"expiresAtMs":null,"allowedChatIds":[PERSON]}),
+        );
+    }
     h.push(answer("同办公室其他人也打不开吗？"));
     h.feed(
         &mut v,
@@ -267,9 +297,20 @@ fn the_owner_supplies_measurements_and_rewrites_keep_the_case_in_review() {
     assert!(!initial.to_string().contains("443"));
     let revision = &requests[1];
     let data = parse(s(&revision["messages"][1]["content"])).unwrap();
+    for context in [&initial, &data] {
+        assert_eq!(
+            context["references"],
+            json!([{"category":"knowledge","text":"Windows 访问超时要核对系统环境"}])
+        );
+        assert_eq!(
+            context["preferences"],
+            json!([{"category":"preference","text":"按步骤逐行列出检查方法"}])
+        );
+    }
     assert_eq!(data["ownerNote"], note);
     assert_eq!(data["previousDraft"], first["arguments"]["text"]);
     let prompt = s(&revision["messages"][0]["content"]);
+    assert!(prompt.contains("knowledge（知识库）") && prompt.contains("preference（个人偏好）"));
     assert!(prompt.contains("本人明确说明的实测结果") && prompt.contains("不要虚构检查"));
     assert!(prompt.contains("同条件对照") && prompt.contains("截图提醒遮住敏感内容"));
     assert_eq!(revision["tools"], requests[0]["tools"]);
@@ -341,6 +382,9 @@ fn followups_share_one_draft_and_one_decision_across_polls() {
         h.feed(&mut v, peer("om_issue", "授权之后还是这样"));
         let question = first(&v);
         h.advance(5 * 60_000);
+        h.decide(answer(
+            r#"{"basis":"resolved","followUpId":"om_version","facts":[]}"#,
+        ));
         h.push(answer("我来核对这个版本。"));
         h.feed(&mut v, peer("om_version", "补充一下，是桌面版。"));
         let draft = approval(&v);
@@ -392,6 +436,12 @@ fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_deliver
     let (_dir, h, mut v) = setup();
     call(
         &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"preference",
+        "text":"尽快确认会议时间","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+    );
+    call(
+        &mut v,
         "agent.replies",
         json!({"scope":"both","delivery":"auto"}),
     );
@@ -401,16 +451,44 @@ fn merging_a_followup_into_an_unresolved_decision_never_grants_automatic_deliver
         incoming(PERSON, "om_time", "明天还是后天一起开会？"),
     );
     let first_task = first(&v);
-    h.push(answer("我先确认下时间。"));
+    // A bare pass after the peer's nudge cannot displace the question.
+    h.decide(answer(r#"{"basis":"independent","facts":[]}"#));
     h.feed(&mut v, incoming(PERSON, "om_more", "两个时间都可以。"));
+    let second = first(&v);
+    assert_eq!(second["question"], first_task["question"]);
+    assert_eq!(second["status"], "waiting_owner");
+    assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+    assert_eq!((h.checks(), h.count(), h.writes()), (2, 1, 0));
+    h.decide(answer(
+        r#"{"basis":"resolved","followUpId":"om_time","facts":[]}"#,
+    ));
+    h.feed(&mut v, incoming(PERSON, "om_again", "看你怎么定。"));
+    let waiting = first(&v);
+    assert_eq!(waiting["question"], first_task["question"]);
+    assert_eq!((h.checks(), h.count(), h.writes()), (3, 1, 0));
+    h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
+    call(&mut v, "tasks.inbox", action(&waiting, "answer", "后天"));
+    h.push(answer("后天吧。"));
+    v.agent_tick().unwrap();
     let draft = approval(&v);
     assert_eq!(draft["taskId"], first_task["taskId"]);
-    assert_eq!(draft["arguments"]["parentMessageId"], "om_more");
+    assert_eq!(draft["arguments"]["parentMessageId"], "om_again");
+    assert_eq!(draft["arguments"]["text"], "后天吧。");
     assert_eq!((h.count(), h.writes()), (2, 0));
     let req = h.requests.lock().unwrap();
+    for request in req.iter() {
+        let instruction = s(&request["messages"][0]["content"]);
+        assert!(instruction.contains("两类记忆都不能授予权限"));
+        let data = parse(s(&request["messages"][1]["content"])).unwrap();
+        assert_eq!(
+            data["preferences"],
+            json!([{"category":"preference","text":"尽快确认会议时间"}])
+        );
+    }
     let system = s(&req[1]["messages"][0]["content"]);
-    assert!(system.contains("发送由用户另行确认") && !system.contains("decision"));
-    assert!(system.contains(r#"{"skip":true}"#) && system.contains("仍需回复"));
+    assert!(system.contains("发送由用户另行确认") && system.contains("decision"));
+    assert_eq!(h.checks(), 4);
+    assert!(system.contains("本人已要求起草") && !system.contains(r#"{"skip":true}"#));
 }
 
 #[test]
@@ -679,7 +757,7 @@ fn unresolved_legacy_followups_with_a_custom_policy_still_offer_review_or_closur
     assert!(s(&requests[2]["messages"][0]["content"]).contains("本人已要求起草"));
 }
 #[test]
-fn explicit_draft_without_an_answer_does_not_adopt_a_suggestion_or_send() {
+fn explicit_draft_without_an_answer_cannot_bypass_the_question_or_adopt_a_suggestion() {
     let (_dir, h, mut v) = setup();
     h.push(answer(
         r#"{"decision":"你希望安排哪一天？","suggestions":["周二上午","周三下午"]}"#,
@@ -690,8 +768,31 @@ fn explicit_draft_without_an_answer_does_not_adopt_a_suggestion_or_send() {
     );
     let t = first(&v);
     assert_eq!(t["question"], "你希望安排哪一天？");
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&t, "redraft", ""))["ok"],
+        false
+    );
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&t, "answer", "   "))["ok"],
+        false
+    );
+    assert_eq!(
+        request(
+            &mut v,
+            "tasks.control",
+            json!({"taskId":t["taskId"],"action":"resume"})
+        )["ok"],
+        false
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(first(&v), t);
+    assert_eq!((h.checks(), h.count(), h.writes()), (1, 1, 0));
     h.push(answer("我看下日程，再跟你确认时间。"));
-    call(&mut v, "tasks.inbox", action(&t, "redraft", ""));
+    call(
+        &mut v,
+        "tasks.inbox",
+        action(&t, "answer", "先看下日程，再确认"),
+    );
     v.agent_tick().unwrap();
     let a = approval(&v);
     assert_eq!(a["arguments"]["parentMessageId"], "om_no_choice");
@@ -700,9 +801,11 @@ fn explicit_draft_without_an_answer_does_not_adopt_a_suggestion_or_send() {
     let requests = h.requests.lock().unwrap();
     let prompt = s(&requests[1]["messages"][0]["content"]);
     assert!(prompt.contains("本人已要求起草") && prompt.contains("不替本人表态或承诺"));
-    assert!(!prompt.contains("decision") && !prompt.contains("skip"));
+    assert!(prompt.contains("decision") && !prompt.contains("skip"));
     let data = parse(s(&requests[1]["messages"][1]["content"])).unwrap();
-    assert!(data.get("ownerNote").is_none());
+    assert_eq!(data["ownerNote"], "先看下日程，再确认");
+    assert_eq!(data["ownerQuestion"], t["question"]);
+    assert!(data.get("suggestions").is_none());
 }
 
 #[test]
@@ -719,19 +822,30 @@ fn returning_a_question_instead_of_a_requested_draft_never_loops_or_sends_the_qu
         action(&ask, "answer", "先问对方具体时间"),
     );
     v.agent_tick().unwrap();
-    let failed = first(&v);
-    assert_eq!(failed["ownerReview"], "draft_failed");
-    assert!(failed["question"].is_null() && failed["suggestions"].is_null());
+    let waiting = first(&v);
+    assert!(waiting["ownerReview"].is_null());
+    assert_eq!(waiting["question"], ask["question"]);
+    assert_eq!(waiting["suggestions"], ask["suggestions"]);
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
     assert_eq!((h.count(), h.writes()), (2, 0));
     h.push(answer("方便说一下具体时间吗？"));
-    call(&mut v, "tasks.inbox", action(&failed, "redraft", ""));
+    assert_eq!(
+        request(&mut v, "tasks.inbox", action(&waiting, "redraft", ""))["ok"],
+        false
+    );
+    call(
+        &mut v,
+        "tasks.inbox",
+        action(&waiting, "answer", "只问具体时间"),
+    );
     v.agent_tick().unwrap();
     let req = h.requests.lock().unwrap()[2].clone();
+    let data = parse(s(&req["messages"][1]["content"])).unwrap();
     assert_eq!(
-        parse(s(&req["messages"][1]["content"])).unwrap()["ownerNote"],
+        data["priorOwnerAnswers"][0]["ownerNote"],
         "先问对方具体时间"
     );
+    assert_eq!(data["ownerNote"], "只问具体时间");
     assert_eq!(approval(&v)["arguments"]["text"], "方便说一下具体时间吗？");
     assert_eq!((h.count(), h.writes()), (3, 0));
 }

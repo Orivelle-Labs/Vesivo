@@ -11,6 +11,7 @@ import { createModelLoginFlow } from '../model-login';
 import { apiAddress, apiModelDraftIdentity, createModelDraftGuard, decodeCatalog, modelName, savedModelName, modelDraftIdentity, modelMode, modelStatusLabel, type ModelMode, type ModelOption } from '../model-state';
 
 const client = useClientStore();
+const busy = computed(() => client.busyFor('model'));
 const saved = computed(() => client.snapshot?.model ?? null);
 const apiConfig = computed(() => saved.value && (saved.value.protocol === 'openai-responses' || saved.value.protocol === 'openai-chat-completions') ? saved.value : null);
 const planConfig = computed(() => saved.value?.protocol === 'chatgpt' ? saved.value : null);
@@ -194,6 +195,16 @@ function leaveEditor(restore=false) {
 function cancelEditor() {
   if (!savingModel.value) leaveEditor(true);
 }
+// Stop rendering the draft as soon as it closes. Reka keeps the dialog in the
+// DOM until after-leave, while loadDraft restores the settings page immediately.
+function leaveEditorForm(form: Element, done: () => void) {
+  form.setAttribute('inert', '');
+  const key = form.querySelector<HTMLInputElement>('#model-key');
+  if (key) key.value = '';
+  const dialog = form.closest('[role="dialog"]');
+  if (dialog) dialog.addEventListener('after-leave', () => done(), { once: true });
+  else done();
+}
 function revertChoices() {
   apiModel.value = savedModel('name'); routes.value = {...saved.value?.models};
 }
@@ -212,7 +223,7 @@ async function startLogin(newAccount=false) {
   if(guard.accepts(generation)&&loginWaiting.value) await login.open();
 }
 async function saveApi() {
-  if(!allowSave.value||client.busy) return;
+  if(!allowSave.value||busy.value) return;
   const tested = mode.value === 'api' ? { endpoint:base.value, models:catalog.value,
     model:apiModel.value.trim(), alias:client.snapshot?.connection.accountAlias } : null;
   const result=mode.value==='api'
@@ -283,11 +294,11 @@ async function confirmDialog() {
         <DropdownMenuRoot v-if="saved" :modal="false">
           <DropdownMenuTrigger class="btn square" aria-label="更多操作" title="管理已保存的连接"><Icon name="moreh"/></DropdownMenuTrigger>
           <DropdownMenuContent class="model-tools" align="end" :side-offset="6">
-            <DropdownMenuItem as-child :disabled="client.busy || !client.modelReady || loginBlocked">
-              <button :disabled="client.busy || !client.modelReady || loginBlocked" @click="openDialog('test')"><Icon name="send"/>发送测试文本</button>
+            <DropdownMenuItem as-child :disabled="busy || !client.modelReady || loginBlocked">
+              <button :disabled="busy || !client.modelReady || loginBlocked" @click="openDialog('test')"><Icon name="send"/>发送测试文本</button>
             </DropdownMenuItem>
-            <DropdownMenuItem as-child :disabled="client.busy">
-              <button class="danger" :disabled="client.busy" @click="openDialog('delete')"><Icon name="trash"/>删除模型配置</button>
+            <DropdownMenuItem as-child :disabled="busy">
+              <button class="danger" :disabled="busy" @click="openDialog('delete')"><Icon name="trash"/>删除模型配置</button>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenuRoot>
@@ -319,89 +330,91 @@ async function confirmDialog() {
       <small><Icon name="info"/>{{ !catalog.length && !loading ? '请先刷新模型列表' : '保存不会调用模型' }}</small>
       <div class="btns">
         <button class="text" :disabled="savingModel" @click="revertChoices">取消</button>
-        <button class="btn primary" :disabled="client.busy || !allowSave" @click="saveApi">保存修改</button>
+        <button class="btn primary" :disabled="busy || !allowSave" @click="saveApi">保存修改</button>
       </div>
     </div>
   </section>
 
   <Modal surface :open="editing" :title="connectionTitle" @update:open="!$event && cancelEditor()">
-    <form class="settings-dialog" autocomplete="off" @submit.prevent="saveApi">
-      <header class="dlg-title">
-        <h2 aria-hidden="true">{{ connectionTitle }}</h2>
-        <button type="button" class="cross" aria-label="关闭" :disabled="savingModel" @click="cancelEditor"><Icon name="x"/></button>
-      </header>
-      <div class="inside">
-        <div v-if="showModels" class="assign">
-          <div class="summary">
-            <b>{{ mode==='api' ? 'API' : 'ChatGPT' }}</b>
-            <span>{{ mode==='api' ? addressLabel(base) : 'ChatGPT 账号已授权' }}</span>
-          </div>
-          <div class="between">
-            <p class="ok" role="status"><Icon name="verified"/>{{ mode==='api' ? '测试通过' : '授权成功' }} · {{ catalog.length }} 个可用模型</p>
-            <button type="button" class="text" :disabled="savingModel" @click="resetCatalog">修改连接</button>
-          </div>
-          <div class="formgrid">
-            <div v-for="field in fields" :key="field.key" class="field">
-              <label :for="'model-'+field.key">{{ field.label }}</label>
-              <ChoiceMenu v-bind="picker(field)" :class="{inherit:!selected(field.key)}" icon="model" search="搜索模型"
-                placeholder="选择模型" @update:model-value="setModel(field.key,$event)"/>
+    <Transition :css="false" @leave="leaveEditorForm">
+      <form v-if="editing" class="settings-dialog" autocomplete="off" @submit.prevent="saveApi">
+        <header class="dlg-title">
+          <h2 aria-hidden="true">{{ connectionTitle }}</h2>
+          <button type="button" class="cross" aria-label="关闭" :disabled="savingModel" @click="cancelEditor"><Icon name="x"/></button>
+        </header>
+        <div class="inside">
+          <div v-if="showModels" class="assign">
+            <div class="summary">
+              <b>{{ mode==='api' ? 'API' : 'ChatGPT' }}</b>
+              <span>{{ mode==='api' ? addressLabel(base) : 'ChatGPT 账号已授权' }}</span>
             </div>
+            <div class="between">
+              <p class="ok" role="status"><Icon name="verified"/>{{ mode==='api' ? '测试通过' : '授权成功' }} · {{ catalog.length }} 个可用模型</p>
+              <button type="button" class="text" :disabled="savingModel" @click="resetCatalog">修改连接</button>
+            </div>
+            <div class="formgrid">
+              <div v-for="field in fields" :key="field.key" class="field">
+                <label :for="'model-'+field.key">{{ field.label }}</label>
+                <ChoiceMenu v-bind="picker(field)" :class="{inherit:!selected(field.key)}" icon="model" search="搜索模型"
+                  placeholder="选择模型" @update:model-value="setModel(field.key,$event)"/>
+              </div>
+            </div>
+            <p v-if="needsSelection" class="warning">所选模型不在当前列表中，请重新选择。</p>
           </div>
-          <p v-if="needsSelection" class="warning">所选模型不在当前列表中，请重新选择。</p>
+          <template v-else>
+            <div class="tabs" role="group" aria-label="连接方式">
+              <button v-for="item in modes" :key="item.key" class="tab" type="button" :aria-pressed="mode===item.key"
+                :disabled="savingModel || loginStopping" @click="selectMode(item.key)">
+                <Icon :name="item.key==='api'?'key':'messages'"/>{{ item.label }}
+              </button>
+            </div>
+            <div v-if="mode==='api'" class="inputs">
+              <div class="field">
+                <label for="model-endpoint">API 地址</label>
+                <div class="input"><Icon name="globe"/>
+                  <input id="model-endpoint" v-model="endpoint" type="url" placeholder="https://api.example.com/v1"
+                    required spellcheck="false" :disabled="savingModel" @keydown.enter.prevent>
+                </div>
+              </div>
+              <div class="field">
+                <label for="model-key">API Key</label>
+                <div class="input"><Icon name="lock"/>
+                  <input id="model-key" v-model="apiKey" type="password" :placeholder="reuse ? '留空沿用已保存的密钥' : '输入 API Key'"
+                    autocomplete="new-password" autocapitalize="off" spellcheck="false" :disabled="savingModel" @keydown.enter.prevent>
+                </div>
+              </div>
+            </div>
+            <div v-else class="auth">
+              <div class="portal" aria-hidden="true">
+                <div class="orbits"/>
+                <span class="browser-window">
+                  <i class="strip"><i/><i/><i/></i><Icon :name="loginWaiting?'clock':'shieldcheck'"/>
+                  <b class="little"><Icon :name="loginWaiting?'clock':'external'"/></b>
+                </span>
+                <Icon class="twinkle" name="spark"/>
+              </div>
+              <h3 role="status">{{ loginAttempt ? loginLabels[loginAttempt.status] : planConfig?.ready ? '已连接 ChatGPT' : '连接 ChatGPT' }}</h3>
+              <p v-if="loginWaiting && loginAttempt">请在浏览器完成授权，{{ dateLabel(loginAttempt.expiresAtMs) }} 到期。</p>
+              <p v-else-if="loginAttempt?.reason">{{ loginAttempt.reason }}</p>
+              <p v-else-if="loginAttempt?.status==='complete' || planConfig?.ready">使用已授权的 ChatGPT 账号。</p>
+              <p v-else>在浏览器中授权 Vesivo 使用你的 ChatGPT 套餐。</p>
+              <button v-if="!loginWaiting && (planConfig || loginAttempt?.status==='complete')" type="button" class="text"
+                :disabled="loginPending || loginStopping || loginBlocked || savingModel || loading" @click="startLogin(true)">更换账号</button>
+            </div>
+          </template>
+          <p v-if="catalogError || loginError || saveError" role="alert" class="warning">{{ catalogError || loginError || saveError }}</p>
         </div>
-        <template v-else>
-          <div class="tabs" role="group" aria-label="连接方式">
-            <button v-for="item in modes" :key="item.key" class="tab" type="button" :aria-pressed="mode===item.key"
-              :disabled="savingModel || loginStopping" @click="selectMode(item.key)">
-              <Icon :name="item.key==='api'?'key':'messages'"/>{{ item.label }}
-            </button>
-          </div>
-          <div v-if="mode==='api'" class="inputs">
-            <div class="field">
-              <label for="model-endpoint">API 地址</label>
-              <div class="input"><Icon name="globe"/>
-                <input id="model-endpoint" v-model="endpoint" type="url" placeholder="https://api.example.com/v1"
-                  required spellcheck="false" :disabled="savingModel" @keydown.enter.prevent>
-              </div>
-            </div>
-            <div class="field">
-              <label for="model-key">API Key</label>
-              <div class="input"><Icon name="lock"/>
-                <input id="model-key" v-model="apiKey" type="password" :placeholder="reuse ? '留空沿用已保存的密钥' : '输入 API Key'"
-                  autocomplete="new-password" autocapitalize="off" spellcheck="false" :disabled="savingModel" @keydown.enter.prevent>
-              </div>
-            </div>
-          </div>
-          <div v-else class="auth">
-            <div class="portal" aria-hidden="true">
-              <div class="orbits"/>
-              <span class="browser-window">
-                <i class="strip"><i/><i/><i/></i><Icon :name="loginWaiting?'clock':'shieldcheck'"/>
-                <b class="little"><Icon :name="loginWaiting?'clock':'external'"/></b>
-              </span>
-              <Icon class="twinkle" name="spark"/>
-            </div>
-            <h3 role="status">{{ loginAttempt ? loginLabels[loginAttempt.status] : planConfig?.ready ? '已连接 ChatGPT' : '连接 ChatGPT' }}</h3>
-            <p v-if="loginWaiting && loginAttempt">请在浏览器完成授权，{{ dateLabel(loginAttempt.expiresAtMs) }} 到期。</p>
-            <p v-else-if="loginAttempt?.reason">{{ loginAttempt.reason }}</p>
-            <p v-else-if="loginAttempt?.status==='complete' || planConfig?.ready">使用已授权的 ChatGPT 账号。</p>
-            <p v-else>在浏览器中授权 Vesivo 使用你的 ChatGPT 套餐。</p>
-            <button v-if="!loginWaiting && (planConfig || loginAttempt?.status==='complete')" type="button" class="text"
-              :disabled="loginPending || loginStopping || loginBlocked || savingModel || loading" @click="startLogin(true)">更换账号</button>
-          </div>
-        </template>
-        <p v-if="catalogError || loginError || saveError" role="alert" class="warning">{{ catalogError || loginError || saveError }}</p>
-      </div>
-      <div class="actions">
-        <small v-if="showModels">保存不会调用模型</small><div class="push"/>
-        <button type="button" class="btn" :disabled="savingModel || loginStopping" @click="cancelEditor">{{ loginWaiting ? '取消登录' : '取消' }}</button>
-        <button v-if="showModels" type="submit" class="btn primary" :disabled="client.busy || !allowSave">保存连接</button>
-        <button v-else-if="mode==='api'" type="button" class="btn primary" :disabled="!source || loading || !client.nativeAvailable || savingModel" @click="refreshModels">{{ loading ? '测试中…' : '测试连接' }}</button>
-        <button v-else-if="loginWaiting" type="button" class="btn primary" :disabled="loginPending || !loginAttempt?.canOpen" @click="login.open()">重新打开浏览器</button>
-        <button v-else-if="loginAttempt?.status==='complete'" type="button" class="btn primary" :disabled="loading || !source || !client.nativeAvailable" @click="refreshModels">{{ loading ? '获取中…' : '获取模型' }}</button>
-        <button v-else type="button" class="btn primary" :disabled="!client.nativeAvailable || loginPending || loginStopping || loginBlocked || savingModel" @click="startLogin()">{{ planConfig ? '重新登录' : '登录 ChatGPT' }}</button>
-      </div>
-    </form>
+        <div class="actions">
+          <small v-if="showModels">保存不会调用模型</small><div class="push"/>
+          <button type="button" class="btn" :disabled="savingModel || loginStopping" @click="cancelEditor">{{ loginWaiting ? '取消登录' : '取消' }}</button>
+          <button v-if="showModels" type="submit" class="btn primary" :disabled="busy || !allowSave">保存连接</button>
+          <button v-else-if="mode==='api'" type="button" class="btn primary" :disabled="!source || loading || !client.nativeAvailable || savingModel" @click="refreshModels">{{ loading ? '测试中…' : '测试连接' }}</button>
+          <button v-else-if="loginWaiting" type="button" class="btn primary" :disabled="loginPending || !loginAttempt?.canOpen" @click="login.open()">重新打开浏览器</button>
+          <button v-else-if="loginAttempt?.status==='complete'" type="button" class="btn primary" :disabled="loading || !source || !client.nativeAvailable" @click="refreshModels">{{ loading ? '获取中…' : '获取模型' }}</button>
+          <button v-else type="button" class="btn primary" :disabled="!client.nativeAvailable || loginPending || loginStopping || loginBlocked || savingModel" @click="startLogin()">{{ planConfig ? '重新登录' : '登录 ChatGPT' }}</button>
+        </div>
+      </form>
+    </Transition>
   </Modal>
 
   <Modal surface :open="dialog !== null" :title="dialog === 'test' ? '发送测试文本' : '删除模型配置'" @update:open="closeDialog">
@@ -419,7 +432,7 @@ async function confirmDialog() {
       </div>
       <div class="actions">
         <button class="btn" @click="closeDialog(false)">取消</button>
-        <button class="btn" :class="dialog === 'test' ? 'primary' : 'danger fill'" :disabled="client.busy || (dialog === 'test' && (!testConsent || !client.modelReady || testFingerprint !== saved?.fingerprint))" @click="confirmDialog">{{ dialog === 'test' ? '发送测试' : '删除配置' }}</button>
+        <button class="btn" :class="dialog === 'test' ? 'primary' : 'danger fill'" :disabled="busy || (dialog === 'test' && (!testConsent || !client.modelReady || testFingerprint !== saved?.fingerprint))" @click="confirmDialog">{{ dialog === 'test' ? '发送测试' : '删除配置' }}</button>
       </div>
     </div>
   </Modal>

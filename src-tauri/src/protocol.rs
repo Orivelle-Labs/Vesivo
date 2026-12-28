@@ -339,10 +339,9 @@ fn wiki_source(source: &str) -> bool {
         })
 }
 fn memory_category(value: &Value) -> bool {
-    matches!(
-        value.as_str(),
-        Some("knowledge" | "experience" | "habit" | "style")
-    )
+    value
+        .as_str()
+        .is_some_and(vesivo_core::valid_memory_category)
 }
 
 fn memory_scope(p: &Value) -> bool {
@@ -351,8 +350,7 @@ fn memory_scope(p: &Value) -> bool {
             Some("chat") => true,
             Some("global") => {
                 p["allowedChatIds"].as_array().is_some_and(Vec::is_empty)
-                    && p.get("category")
-                        .is_none_or(|c| matches!(c.as_str(), Some("style" | "habit")))
+                    && p.get("category").is_none_or(|c| c == "preference")
             }
             _ => false,
         }
@@ -763,31 +761,20 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             if let Some(o) = q.as_object_mut() {
                 o.remove("memoryId");
                 if o.remove("scope").is_some() {
-                    ensure(p.get("category").is_some() && memory_scope(p))?;
+                    ensure(memory_scope(p))?;
                 }
             }
-            if p.get("category").is_some() {
-                fields(
-                    &q,
-                    &[
-                        "chatId",
-                        "text",
-                        "category",
-                        "expiresAtMs",
-                        "allowedChatIds",
-                    ],
-                )?;
-                ensure(memory_category(&p["category"]))?;
-            } else {
-                fields(
-                    &q,
-                    &["chatId", "text", "kind", "expiresAtMs", "allowedChatIds"],
-                )?;
-                ensure(matches!(
-                    p["kind"].as_str(),
-                    Some("owner_preference" | "fact" | "relationship")
-                ))?;
-            }
+            fields(
+                &q,
+                &[
+                    "chatId",
+                    "text",
+                    "category",
+                    "expiresAtMs",
+                    "allowedChatIds",
+                ],
+            )?;
+            ensure(memory_category(&p["category"]))?;
             ensure(
                 p.get("memoryId")
                     .is_none_or(|s| s.as_str().is_some_and(valid_id))
@@ -1511,6 +1498,31 @@ mod tests {
         json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[]})
     }
     #[test]
+    fn selected_summary_accepts_only_evidence_and_no_category_override() {
+        let params = json!({"modelFingerprint":"f".repeat(64),"selection":{
+            "id":"one-shot","chatId":"oc_chat","grantId":"grant-1","scope":"b".repeat(64),
+            "samples":[{"id":"om_one","hash":"a".repeat(64)}]
+        }});
+        let valid = |p| validate_request(&request("agent.learnNow", p)).is_ok();
+        assert!(valid(params.clone()));
+        for category in ["knowledge", "preference", "experience", "auto"] {
+            let mut bad = params.clone();
+            bad["selection"]["category"] = json!(category);
+            assert!(!valid(bad));
+        }
+        for key in ["text", "speaker", "index", "category"] {
+            let mut bad = params.clone();
+            bad["selection"]["samples"][0][key] = json!("unreviewed");
+            assert!(!valid(bad));
+        }
+        let mut bad = params.clone();
+        bad["selection"]["samples"]
+            .as_array_mut()
+            .unwrap()
+            .push(params["selection"]["samples"][0].clone());
+        assert!(!valid(bad));
+    }
+    #[test]
     fn reply_review_and_conversation_activity_reject_forged_fields() {
         let valid =
             |method: &str, params: Value| validate_request(&request(method, params)).is_ok();
@@ -1725,16 +1737,27 @@ mod tests {
         weekly["weekly"] = json!(true);
         weekly["weeklyHour"] = json!(8);
         assert!(valid("agent.learning", weekly));
-        for category in ["knowledge", "experience", "habit", "style"] {
-            assert!(valid(
-                "memory.save",
-                json!({"category":category,"text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})
-            ));
-            assert!(valid(
-                "memory.manage",
-                json!({"memoryId":"note1","action":"confirm","category":category,"text":"内容"})
-            ));
+        for category in ["knowledge", "preference", "experience", "habit", "style"] {
+            let supported = matches!(category, "knowledge" | "preference");
+            assert_eq!(
+                valid(
+                    "memory.save",
+                    json!({"category":category,"text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})
+                ),
+                supported
+            );
+            assert_eq!(
+                valid(
+                    "memory.manage",
+                    json!({"memoryId":"note1","action":"confirm","category":category,"text":"内容"})
+                ),
+                supported
+            );
         }
+        assert!(!valid(
+            "memory.save",
+            json!({"kind":"owner_preference","text":"内容","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null})
+        ));
         assert!(valid(
             "memory.manage",
             json!({"memoryId":"note1","action":"dismiss"})
@@ -1757,7 +1780,7 @@ mod tests {
         }
         assert!(!valid(
             "memory.manage",
-            json!({"memoryId":"note1","action":"global","category":"style","text":"内容"})
+            json!({"memoryId":"note1","action":"global","category":"preference","text":"内容"})
         ));
         assert!(!valid(
             "memory.manage",
@@ -1783,13 +1806,13 @@ mod tests {
             params["memoryId"] = json!("note1");
             assert!(!valid("memory.manage", params));
         }
-        for category in ["style", "habit", "experience", "knowledge"] {
+        for category in ["style", "habit", "experience", "knowledge", "preference"] {
             assert_eq!(
                 valid(
                     "memory.save",
                     json!({"chatId":"oc_test","category":category,"text":"内容","expiresAtMs":null,"scope":"global","allowedChatIds":[]})
                 ),
-                matches!(category, "style" | "habit")
+                category == "preference"
             );
         }
         for section in ["samples", "proposals"] {

@@ -10,7 +10,7 @@ const grant = computed(() => client.globalRead);
 const collecting = computed(() => grant.value?.automatic === true && !grant.value.collectionPaused);
 const enabled = computed(() => !!client.snapshot?.agent.enabled);
 const needsCollection = computed(() => !enabled.value && grant.value?.automatic && grant.value.collectionPaused);
-const locked = computed(() => client.busy || client.snapshot?.runtime.sleeping);
+const locked = computed(() => client.busyFor('controls') || client.snapshot?.runtime.sleeping);
 function manage() {
   client.error = null;
   client.conversationPanel = {kind:'agent'};
@@ -45,7 +45,7 @@ async function switchAgent() {
     <button v-if="!client.feishuReady" :disabled="!client.snapshot || client.snapshot.connection.identityState==='restoring' || client.busy" @click="client.connectionOpen=true">
       <Icon name="plug"/>{{client.connectionPrompt.action}}
     </button>
-    <button v-else-if="client.snapshot?.runtime.paused" :disabled="locked" @click="client.call('runtime.pause',{paused:false})">
+    <button v-else-if="client.snapshot?.runtime.paused" :disabled="client.busy || client.snapshot.runtime.sleeping" @click="client.call('runtime.pause',{paused:false})">
       <Icon name="play"/>继续活动
     </button>
     <template v-else>

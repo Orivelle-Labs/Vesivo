@@ -56,7 +56,7 @@ function snapshot() {
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
   return structuredClone(state);
 }
-let undo, held, changed, next=0;
+let undo, held, changed, completing, next=0;
 const mutations=[], reads=[], faults=[];
 async function invoke({method,requestId,params:p,expectedRevision}) {
   const revision=state.revision;
@@ -81,6 +81,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   }
   assert.equal(expectedRevision,state.revision);
   mutations.push({method,...p});
+  if (method==='tasks.local' && p.action==='complete' && completing) await completing.promise;
   const receipt={};
   if (method==='tasks.local') {
     if (p.action==='undo') {
@@ -114,6 +115,11 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
     Object.assign(t,p);
   } else if (method==='tasks.control') {
     t.status=p.action==='pause'?'paused':'running';
+  } else if (method==='tasks.inbox') {
+    assert.equal(p.action,'answer');
+    assert.equal(p.version,t.informationVersion);
+    assert.ok(t.question && p.note.trim());
+    Object.assign(t,{status:'queued',question:undefined,questionKind:undefined,suggestions:undefined});
   } else if (method==='approvals.decide') {
     state.agent.approvals=[];
     work.find(t=>t.taskId==='notice').status=p.decision==='approve'?'queued':'paused';
@@ -290,8 +296,18 @@ try {
   assert.deepEqual(mutations.at(-1).entries.map(e=>e.choice),['edit','remove','remove']);
   await undoLast();
   await el('.review-open').waitFor();
-  await click('标记完成 整理并发送项目周报');
+  completing=Promise.withResolvers();
+  const finishReport=button('标记完成 整理并发送项目周报');
+  await finishReport.click();
+  try {
+    assert.ok(await finishReport.isDisabled());
+    assert.ok(await button('标记完成 核对会议室预订信息').isEnabled());
+    await click('新建任务',el('.head'));
+    await dialog.getByLabel('任务标题').fill('尚未提交的新任务');
+  } finally { completing.resolve(); completing=undefined; }
   await el('.snack').getByText(/已标记完成/).waitFor();
+  assert.equal(await dialog.getByLabel('任务标题').inputValue(),'尚未提交的新任务');
+  await click('取消',dialog);
   assert.equal(await el('.vt .task').count(),3);
   await undoLast();
   await heading('整理并发送项目周报');
@@ -381,6 +397,45 @@ try {
   await click('确认发送',dialog);
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(mutations.at(-1),{method:'approvals.decide',approvalId:'draft-id',decision:'approve',replyText:changedDraft,review:true});
+  const delegated=work.at(-1);
+  Object.assign(delegated,{status:'waiting_owner',question:'这次要调整交付范围吗？',informationVersion:7,suggestions:['保持原范围','先了解新增需求']});
+  state.agent.workVersion++;
+  await push();
+  await tab('confirm');
+  const decision=page.getByLabel('你的决定');
+  await decision.waitFor();
+  assert.equal(await decision.inputValue(),'');
+  assert.equal(await button('重新核验').count(),0);
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  await click('保持原范围');
+  assert.equal(await decision.inputValue(),'保持原范围');
+  assert.ok(await button('提交并继续跟进',el('.foot')).isEnabled());
+  await shot('task-decision');
+  delegated.informationVersion++;
+  state.agent.workVersion++;
+  await push();
+  await page.waitForFunction(()=>document.querySelector('.task-answer textarea')?.value==='');
+  await decision.fill('   ');
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  await decision.fill('  等我看完需求再定  ');
+  await click('提交并继续跟进');
+  await decision.waitFor({state:'hidden'});
+  assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:8,note:'等我看完需求再定'});
+  Object.assign(delegated,{status:'waiting_owner',questionKind:'fact',question:'你见到小林了吗？',
+    informationVersion:9,suggestions:['见到了','没见到']});
+  state.agent.workVersion++;
+  await push();
+  await tab('confirm');
+  const factInput=page.getByRole('textbox',{name:'实际情况'});
+  await factInput.waitFor();
+  assert.equal(await factInput.inputValue(),'');
+  assert.equal(await page.getByRole('group',{name:'实际情况'}).locator('[aria-pressed=true]').count(),0);
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  await click('没见到');
+  assert.equal(await factInput.inputValue(),'没见到');
+  await click('提交并继续跟进');
+  await factInput.waitFor({state:'hidden'});
+  assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:9,note:'没见到'});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));

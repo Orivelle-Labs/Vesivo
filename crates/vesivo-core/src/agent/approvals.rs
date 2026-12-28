@@ -211,6 +211,10 @@ impl Service {
     }
     pub(super) fn authorize_tool(&self, t: &V, name: &str, args: &V, expected: &V) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
+        allow(
+            !reply_action(name) || t["question"].is_null(),
+            "请先回答本轮问题。",
+        )?;
         let a = self.matching_approval(t, name, args, &p, "approved")?;
         if name == "messages_react" {
             allow(
@@ -362,6 +366,9 @@ impl Service {
                     && rule["delivery"] == "auto"
                     && stable_id(&rule["id"])
                     && t["autoRuleId"] == rule["id"]
+                    && self.agent.automatic_reply.as_ref().is_some_and(|binding| {
+                        *binding == owner_decision::automatic_binding(t, &p, args)
+                    })
                     && contains(&self.connection["scopeGranted"], feishu::REACTION_READ)
                     && !draft_for_review(t)
                     && confirmed_recipient
@@ -616,6 +623,7 @@ impl Service {
                 && t["source"]["type"] == "message"
                 && !yes(&t["bodyDeleted"])
                 && t["ownerReview"].is_null()
+                && t["question"].is_null()
                 && reply_action(s(&a["toolName"]))
                 && args["chatId"] == t["chatId"]
                 && !self.uncertain(id)?,

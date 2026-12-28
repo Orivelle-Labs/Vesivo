@@ -9,32 +9,35 @@ import * as external from '../../../client/external-state.ts';
 import * as models from '../../../client/model-state.ts';
 import { componentScript } from './component-script-fixture.mjs';
 
-test('memory columns preserve category, source order and legacy rows while searching saved notes', () => {
-  const row = (id, category, kind = 'owner_preference', source = 'manual') => ({
-    memoryId:id, category, kind, source:{ type:source }, text:'note '+id, allowedChatIds:[id],
+test('the same two categories drive editors, saved lists, search and the independent review queues', () => {
+  const row=(id, category) => ({
+    memoryId:id, category, kind:category==='knowledge'?'fact':'owner_preference',
+    text:'note '+id, allowedChatIds:[id],
   });
-  const rows = [
-    row('case', 'experience'), row('style', 'style'), row('old-rule', undefined, 'fact'),
-    row('old-case', undefined, 'owner_preference', 'reply_review'), row('old-habit'), row('rule', 'knowledge', 'fact'),
-  ];
-  const proposals = rows.map(r => ({ ...r, pending:true })).reverse();
-  const names = new Map([['case','Design'],['style','Design']]);
-  const ids = values => values.map(m => m.memoryId);
-  const [library, preferences] = memory.memorySections(rows, proposals, {}, '', names);
-  assert.deepEqual(ids(library.saved), ['case','old-rule','old-case','rule']);
-  assert.deepEqual(ids(preferences.saved), ['style','old-habit']);
-  const [left,right] = memory.memorySections(rows, proposals, {preferences:'habit'}, ' design ', names);
-  assert.deepEqual(ids(left.saved), ['case']);
-  assert.deepEqual(ids(right.saved), []);
-  assert.deepEqual([left.total,right.total], [4,2]);
-  assert.deepEqual(ids(left.pending), ['rule','old-case','old-rule','case']);
-  assert.deepEqual(ids(right.pending), ['old-habit','style']);
-  assert.deepEqual(ids(memory.memorySections(rows, proposals, {}, '处理经验', names)[0].saved), ['case','old-case']);
-  assert.equal(rows[3].category, undefined);
-  assert.deepEqual(memory.memoryOptions.map(o => o.value), ['knowledge','experience','habit','style']);
+  const rows=[row('case','knowledge'),row('tone','preference'),row('rule','knowledge'),row('timing','preference')];
+  const proposals=rows.map(r=>({...r,pending:true})).reverse();
+  const names=new Map([['case','Design'],['tone','Design']]);
+  const ids=values=>values.map(m=>m.memoryId);
+  const search=query=>memory.memorySections(rows,proposals,query,names);
+  const labels=[['knowledge','知识库'],['preference','个人偏好']];
+  assert.deepEqual(memory.memoryOptions.map(({value,label})=>[value,label]),labels);
+  assert.deepEqual(search('').map(({value,label})=>[value,label]),labels);
+  assert.deepEqual(search('').map(g=>ids(g.saved)),[['case','rule'],['tone','timing']]);
+  assert.deepEqual(search('知识库').map(g=>ids(g.saved)),[['case','rule'],[]]);
+  assert.deepEqual(search('个人偏好').map(g=>ids(g.saved)),[[],['tone','timing']]);
+  assert.deepEqual(search(' NOTE ruLe ').map(g=>ids(g.saved)),[['rule'],[]]);
+  const [left,right]=search(' design ');
+  assert.deepEqual(ids(left.saved),['case']);
+  assert.deepEqual(ids(right.saved),['tone']);
+  assert.deepEqual([left.total,right.total],[2,2]);
+  assert.deepEqual(ids(left.pending),['rule','case']);
+  assert.deepEqual(ids(right.pending),['timing','tone']);
+  assert.equal(memory.canUseGlobal('preference'),true);
+  assert.equal(memory.canUseGlobal('knowledge'),false);
 });
 
 function setup(t, name, props, client, emit) {
+  client.busyFor = () => client.busy;
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
   const { descriptor } = parse(readFileSync(new URL('../../../client/components/'+name+'.vue', import.meta.url), 'utf8'));
@@ -211,7 +214,7 @@ test('a previously enabled weekly plan loads unchanged and requires a save with 
 
 function organizationPair(kind,first='先核对范围。',second='先核对范围。再确认时间。'){
   const rows=[first,second].map((text,i)=>({
-    accountKey:'a',memoryId:kind+i,category:'style',kind:'owner_preference',trust:'owner',chatId:'chat'+i,
+    accountKey:'a',memoryId:kind+i,category:'preference',kind:'owner_preference',trust:'owner',chatId:'chat'+i,
     scope:'chat',allowedChatIds:i?['chat0','chat1']:['chat1','chat0'],text,
     source:{type:'scheduled',messageIds:['m'+i]},updatedAtMs:1000,expiresAtMs:null,
   }));
@@ -228,7 +231,7 @@ test('organization pairs only join matching active originals, including across s
   assert.equal(join({...b,scope:'global',allowedChatIds:[]},{...a,scope:'global'}).length,1);
   for(const change of [
     {text:'  '},{pending:true},{trust:'third_party'},{accountKey:'b'},{disabled:true},{expiresAtMs:1000},
-    {category:'habit'},{kind:'fact'},{allowedChatIds:['chat0']},{scope:'global'},{expiresAtMs:2000},
+    {category:'knowledge'},{kind:'fact'},{allowedChatIds:['chat0']},{scope:'global'},{expiresAtMs:2000},
   ])assert.deepEqual(join({...b,...change}),[]);
   assert.deepEqual(join({...b,expiresAtMs:1000},{...a,expiresAtMs:1000}),[]);
   const all=[a,...Array.from({length:100},(_,i)=>({...a,memoryId:'row-'+i})),b];
@@ -457,7 +460,7 @@ test('stale or oversize groups cannot be confirmed and an ambiguous write is not
 test('narrowing a global memory restores selected chats or save-only without adding its source', async t => {
   for (const allowedChatIds of [['b','c'], []]) {
     const saved = { scope:'global', allowedChatIds };
-    const props = Vue.reactive({ modelValue:memory.copyScope(saved), chatId:'a', category:'habit' });
+    const props = Vue.reactive({ modelValue:memory.copyScope(saved), chatId:'a', category:'preference' });
     const ui = setup(t, 'MemoryScopePicker', props, {}, (_, value) => { props.modelValue = value; });
     ui.pick();
     assert.deepEqual(ui.ids.value, allowedChatIds);
@@ -467,7 +470,7 @@ test('narrowing a global memory restores selected chats or save-only without add
     assert.deepEqual(props.modelValue, { scope:'chat', allowedChatIds });
     assert.notEqual(Vue.toRaw(props.modelValue.allowedChatIds), allowedChatIds);
     ui.pick();
-    props.category = 'style';
+    props.category = 'preference';
     await Vue.nextTick();
     ui.mode.value = 'global';
     ui.apply();
@@ -476,8 +479,39 @@ test('narrowing a global memory restores selected chats or save-only without add
   }
 });
 
+test('confirming migrated proposals retains explicit chat selections and never assumes global access', async t => {
+  for (const category of ['knowledge','preference']) {
+    for (const allowedChatIds of [[],['other'],['third','second']]) {
+      const row={memoryId:'p',chatId:'a',category,scope:'global',allowedChatIds,pending:true,text:'确认范围',source:{messageIds:['m']}};
+      const props=Vue.reactive({ready:true,items:[row]});
+      const calls=[];
+      const ui=setup(t,'MemoryReview',props,{busy:false,call:async (_,params)=>{calls.push(params);return true;}});
+      assert.deepEqual(ui.scope.value,{scope:'chat',allowedChatIds});
+      assert.notEqual(Vue.toRaw(ui.scope.value.allowedChatIds),allowedChatIds);
+      ui.edit(row);
+      await ui.decide(row.memoryId,'confirm');
+      assert.deepEqual(calls,[{memoryId:'p',action:'confirm',category,text:row.text,scope:'chat',allowedChatIds}]);
+    }
+  }
+});
+
+test('review keeps a manual choice on refresh but respects a changed selection on the same proposal ID', async t => {
+  const row={memoryId:'p',chatId:'a',category:'preference',scope:'chat',allowedChatIds:['b'],pending:true,text:'建议',source:{messageIds:['m']}};
+  const props=Vue.reactive({ready:true,items:[row]});
+  const calls=[];
+  const ui=setup(t,'MemoryReview',props,{busy:false,call:async (_,params)=>{calls.push(params);return true;}});
+  ui.scope.value={scope:'global',allowedChatIds:['b']};
+  props.items=[{...row,allowedChatIds:['b']}];
+  await Vue.nextTick();
+  assert.equal(ui.scope.value.scope,'global');
+  props.items=[{...row,allowedChatIds:[]}];
+  await Vue.nextTick();
+  await ui.decide(row.memoryId,'confirm');
+  assert.deepEqual(calls,[{memoryId:'p',action:'confirm',scope:'chat',allowedChatIds:[]}]);
+});
+
 test('stale proposal rows and edits cannot be submitted during or after a source refresh', async t => {
-  const old = { memoryId:'p', chatId:'a', category:'habit', pending:true, text:'简洁回答', source:{messageIds:['m1']} };
+  const old = { memoryId:'p', chatId:'a', category:'preference', pending:true, text:'简洁回答', source:{messageIds:['m1']} };
   const props = Vue.reactive({ ready:true, items:[old], latestProposals:async () => props.items });
   const calls = [];
   const client = { busy:false, call:async (method, params) => { calls.push({method, params}); return true; } };
@@ -495,11 +529,11 @@ test('stale proposal rows and edits cannot be submitted during or after a source
   ui.edit(props.items[0]);
   await ui.decide('p', 'confirm');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].params, {memoryId:'p',action:'confirm',category:'habit',text:'简洁回答',scope:'chat',allowedChatIds:['a']});
+  assert.deepEqual(calls[0].params, {memoryId:'p',action:'confirm',category:'preference',text:'简洁回答',scope:'chat',allowedChatIds:['a']});
 });
 
 test('the original review, edit and chosen scope must still be visible before confirming', async t => {
-  const row = {memoryId:'p',chatId:'a',category:'habit',pending:true,text:'简短回答',source:{messageIds:['m1']}};
+  const row = {memoryId:'p',chatId:'a',category:'preference',pending:true,text:'简短回答',source:{messageIds:['m1']}};
   const props = Vue.reactive({ready:true,items:[row]});
   let verify;
   const client = {busy:false,call:async (_,params,options)=>{verify=options?.canRetryConfirm;}};

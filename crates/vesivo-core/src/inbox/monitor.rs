@@ -1,10 +1,12 @@
 use super::*;
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Monitor {
     grant: String,
     recent: Vec<String>,
     priority: Vec<String>,
+    pub(super) pending: VecDeque<poll::Pending>,
     token: V,
     last_discovery: Option<i64>,
     last_read: Option<i64>,
@@ -62,14 +64,21 @@ impl Monitor {
         if due.is_empty() || chats.is_empty() {
             return None;
         }
-        let mut selected = None;
-        if self.turn != 2 {
-            selected = self
-                .priority
+        // Rotate unfinished reads with recently active chats. Keep every
+        // third turn for the directory, even with a long backlog.
+        let pending = || {
+            self.pending
                 .iter()
-                .find(|id| due.contains(id.as_str()))
-                .cloned();
+                .find(|p| due.contains(p.chat.as_str()))
+                .map(|p| &p.chat)
+        };
+        let recent = || self.priority.iter().find(|id| due.contains(id.as_str()));
+        let mut selected = match self.turn {
+            0 => pending().or_else(recent),
+            1 => recent().or_else(pending),
+            _ => None,
         }
+        .cloned();
         self.turn = (self.turn + 1) % 3;
         if selected.is_none() {
             let start = chats
@@ -111,6 +120,7 @@ impl Service {
         // An interrupted read may have a queued stop. Its handoff remains
         // valid until a non-bookkeeping revision or a new grant supersedes it.
         self.inbox.monitor.due = None;
+        self.inbox.monitor.pending.clear();
     }
     pub(super) fn current_inbox(&self) -> Result<Option<V>> {
         if self.cancelled()
@@ -203,6 +213,18 @@ impl Service {
                     && yes(&c["actions"]["read_context"])
             })
             .collect();
+        if !self.inbox.monitor.pending.is_empty() {
+            // A per-chat grant can expire between windows without a stop.
+            let allowed: HashSet<_> = chats
+                .iter()
+                .filter(|c| self.has_message_scope(c))
+                .map(|c| s(&c["chatId"]))
+                .collect();
+            self.inbox
+                .monitor
+                .pending
+                .retain(|p| allowed.contains(p.chat.as_str()));
+        }
         if refresh {
             // Discovery has just verified the user binding. Reconcile even
             // when no individual chat is due for a new history window.

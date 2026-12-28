@@ -32,7 +32,14 @@ export const useUpdates = defineStore('updates', () => {
   const offered = computed(() => status.value === 'available' || ready.value);
   const percent = computed(() => progress.value?.total
     ? Math.min(100, Math.floor(100 * progress.value.downloaded / progress.value.total)) : undefined);
-  const downloadedMB = computed(() => ((progress.value?.downloaded ?? 0) / 1048576).toFixed(1));
+  const progressLabel = computed(() => {
+    if (percent.value !== undefined) return percent.value + '%';
+    const bytes = progress.value?.downloaded;
+    if (!bytes) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return Math.floor(bytes / 1024) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  });
 
   async function perform(action: Action, background = false) {
     if (operation.value || status.value === 'disabled') return;
@@ -106,6 +113,6 @@ export const useUpdates = defineStore('updates', () => {
   }
   return {
     version: __VESIVO_VERSION__, status, automatic, operation, target, error, ready, offered,
-    cancelling, percent, downloadedMB, perform, cancel, start, dispose,
+    cancelling, percent, progressLabel, perform, cancel, start, dispose,
   };
 });

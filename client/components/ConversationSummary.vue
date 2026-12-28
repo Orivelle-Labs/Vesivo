@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import type { Chat, SummaryFilter, SummaryPreview, SummarySelection } from '../../shared/ipc';
-import type { AgentMemory } from '../../shared/agent';
+import type { Chat, SummaryFilter, SummaryPreview, SummaryRow, SummarySelection } from '../../shared/ipc';
+import type { AgentMemory, SummaryProposal } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { withinTextLimit } from '../agent';
-import { chatScope, scopeParams } from '../memory';
+import { canUseGlobal, memoryOptions, memoryTypes, proposalScope, scopeParams, type MemoryScope } from '../memory';
 import { savedModelName } from '../model-state';
 import { sourceDate } from '../composables/useMemorySource';
 import MemoryScopePicker from './MemoryScopePicker.vue';
@@ -16,11 +16,13 @@ import Modal from './Modal.vue';
 const props = defineProps<{chat: Chat; anchorId?: string; at?: number}>();
 const emit = defineEmits<{close:[]}>();
 const client = useClientStore();
+const submitting = ref(false);
+const busy = computed(() => submitting.value || client.busyFor('memory'));
 const chatId = props.chat.chatId;
 const model = computed(() => client.snapshot?.model);
 const modelName = computed(() => savedModelName(model.value,model.value?.models?.learning));
 const learning = computed(() => client.snapshot?.agent.learning);
-const phase = ref<'select'|'running'|'review'|'stopped'>('select');
+const phase = ref<'select'|'running'|'review'|'empty'|'stopped'>('select');
 const tab = ref<'current'|'find'>('current');
 const query = ref(''), foundId = ref(''), useDates = ref(false);
 const searchField = ref<HTMLInputElement>();
@@ -28,8 +30,6 @@ const finding = computed(()=>tab.value==='find' && !foundId.value);
 const keywords = computed(()=>query.value.trim());
 const queryTooLong = computed(()=>!!keywords.value && !withinTextLimit(keywords.value,160));
 const canSearch = computed(()=>!queryTooLong.value && (!!keywords.value || useDates.value));
-const categories = [{value:'experience',label:'经验'},{value:'knowledge',label:'知识'}] as const;
-const category = ref<(typeof categories)[number]['value']>('experience');
 const preview = shallowRef<SummaryPreview>();
 const checked = ref<string[]>([]);
 const rows = computed(() => preview.value?.messages ?? []);
@@ -37,20 +37,26 @@ const showingHits = computed(()=>finding.value && !!keywords.value);
 const canSelect = computed(()=>!showingHits.value && rows.value.length>0);
 const selected = computed(() => rows.value.filter(m => checked.value.includes(m.messageId)));
 const large = computed(() => selected.value.reduce((sum,m)=>sum+m.bytes,0) > (preview.value?.maxBytes ?? 0));
-const loading = ref(false), error = ref(''), requestId = ref('');
-const note = shallowRef<AgentMemory>();
-const draft = ref(''), scope = ref(chatScope(chatId));
-const editable = computed(() => draft.value.trim() && withinTextLimit(draft.value.trim(),2000));
+const loading = ref(false), error = ref(''), emptyReason = ref('');
+const pending = shallowRef<{id:string; messages:SummaryRow[]}>();
+type Review = {
+  memoryId:string; category:AgentMemory['category']; draft:string; scope:MemoryScope;
+  sources:SummaryRow[]; original:string; version?:string;
+};
+const reviews = ref<Review[]>([]), index = ref(0);
+const current = computed(() => reviews.value[index.value]);
+const editor = ref<HTMLTextAreaElement>();
+const editable = computed(() => current.value?.draft.trim() && withinTextLimit(current.value.draft.trim(),2000));
 const stamp = (ms:number) => new Date(ms-new Date(ms).getTimezoneOffset()*60_000).toISOString().slice(0,16);
 const end = props.at || Date.now();
 const from = ref(stamp(end-3600_000)), to = ref(stamp(end));
 let serial=0, closed=false;
 onBeforeUnmount(() => {closed=true; serial++;});
 const fingerprint = model.value?.fingerprint;
-const session = client.snapshot?.connection.sessionId;
+const session = client.snapshot?.connection.sessionId, account = client.snapshot?.connection.accountAlias;
 const permission = props.chat.permissionRevision;
 const available = computed(() => client.canRunAgent && !client.snapshot?.runtime.paused && !client.snapshot?.runtime.sleeping
-  && session===client.snapshot?.connection.sessionId && model.value?.fingerprint===fingerprint
+  && account===client.snapshot?.connection.accountAlias && session===client.snapshot?.connection.sessionId && model.value?.fingerprint===fingerprint
   && props.chat.chatId===chatId && props.chat.permissionRevision===permission && props.chat.selected && !props.chat.paused
   && (props.chat.expiresAtMs===null || props.chat.expiresAtMs>client.now)
   && (!preview.value || !!client.snapshot?.readGrants.some(g=>g.grantId===preview.value?.grantId && g.decision==='allowed'
@@ -108,45 +114,105 @@ onMounted(currentConversation);
 
 async function generate(){
   const p=preview.value;
-  if(!p || !canSelect.value || !selected.value.length || large.value || !available.value || phase.value!=='select' || client.busy || learning.value?.running) return;
-  const id=crypto.randomUUID();
-  const selection:SummarySelection={id,chatId,category:'auto',scope:p.scope,grantId:p.grantId,
-    samples:selected.value.map(m=>({id:m.messageId,hash:m.hash}))};
+  if(!p || !canSelect.value || !selected.value.length || large.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
+  const id=crypto.randomUUID(), messages=selected.value;
+  const selection:SummarySelection={id,chatId,scope:p.scope,grantId:p.grantId,
+    samples:messages.map(m=>({id:m.messageId,hash:m.hash}))};
   error.value='';phase.value='running';
   const ok=await client.call('agent.learnNow',{modelFingerprint:p.modelFingerprint,selection});
-  if(closed)return;
+  if(closed || !available.value)return;
   if(!ok){phase.value='select';error.value='未能开始总结，请重新核对所选原文和授权。';return;}
-  requestId.value=id;
+  pending.value={id,messages};
 }
-watch([requestId,()=>learning.value?.running],async ([id,running])=>{
-  if(!id || running || phase.value!=='running')return;
+
+// Bind every citation to the submitted selection, never to the unfiltered preview.
+function validProposals(items:SummaryProposal[], count:number) {
+  return Array.isArray(items) && items.length<=2 && items.every((p,i) =>
+    typeof p?.memoryId==='string' && !!p.memoryId && (!i || p.memoryId!==items[0].memoryId)
+    && (items.length===2 ? p.category===(i?'preference':'knowledge') : p.category==='knowledge' || p.category==='preference')
+    && Array.isArray(p.indices) && p.indices.length>0
+    && p.indices.every((n,j)=>Number.isInteger(n) && n>=0 && n<count && (!j || n>p.indices[j-1]))
+  );
+}
+async function readProposal(memoryId:string) {
+  const data=await client.call('memory.list',{section:'proposal',memoryId},
+    {isCurrent:()=>!closed && available.value}) as (AgentMemory & {version?:string})|undefined;
+  if(data?.memoryId!==memoryId || data.chatId!==chatId || data.pending!==true || data.disabled
+    || typeof data.text!=='string' || !data.text.trim()
+    || data.source?.type!=='conversation_summary' || !Array.isArray(data.allowedChatIds)) return;
+  const {version,...note}=data;
+  return {note,version,original:JSON.stringify(note)};
+}
+watch([pending,()=>learning.value?.running],async ([run,running])=>{
+  if(!run || running || closed || !available.value || phase.value!=='running')return;
+  pending.value=undefined;
   const result=learning.value?.conversation;
-  if(result?.id!==id || result.chatId!==chatId || result.status!=='completed' || !result.memoryId){
+  if(result?.id!==run.id || result.chatId!==chatId || result.status!=='completed' || !validProposals(result.proposals,run.messages.length)){
     phase.value='stopped';
-    error.value=result?.id===id && result.reason || '本次总结已停止，请重新核对原文和授权。';
+    error.value=result?.id===run.id && result.chatId===chatId && result.reason || '本次总结已停止，请重新核对原文和授权。';
     return;
   }
-  const memoryId=result.memoryId;
-  const data=await client.call('memory.list',{section:'proposal',memoryId},{isCurrent:()=>!closed && available.value}) as AgentMemory|undefined;
-  if(closed)return;
-  if(data?.memoryId!==memoryId || data.chatId!==chatId || (data.category!=='experience' && data.category!=='knowledge') || !data.pending || data.disabled
-    || data.source.type!=='conversation_summary' || JSON.stringify(data.source.messageIds)!==JSON.stringify(selected.value.map(m=>m.messageId))){
-    phase.value='stopped'; error.value='请到「记忆」查看这条建议的最新状态。'; return;
+  if(!result.proposals.length){
+    emptyReason.value=result.reason || '这次没有需要新增的记忆。';
+    phase.value='empty';
+    return;
   }
-  note.value=data;category.value=data.category;draft.value=data.text;phase.value='review';
+  const drafts:Review[]=[];
+  for (const proposal of result.proposals) {
+    const row=await readProposal(proposal.memoryId);
+    if(closed || !available.value)return;
+    const sources=proposal.indices.map(i=>run.messages[i]);
+    if(!row || row.note.category!==proposal.category
+      || JSON.stringify(row.note.source.messageIds)!==JSON.stringify(sources.map(m=>m.messageId))){
+      error.value='建议已变化，请到「记忆」核对最新内容。';
+      continue;
+    }
+    drafts.push({memoryId:proposal.memoryId,category:proposal.category,draft:row.note.text,
+      sources,scope:proposalScope(row.note),original:row.original,version:row.version});
+  }
+  reviews.value=drafts;
+  phase.value=drafts.length?'review':'stopped';
 });
 
+function choose(i:number){
+  if(busy.value || !reviews.value[i])return;
+  index.value=i;
+  error.value='';
+}
 async function decide(action:'confirm'|'dismiss'){
-  const memoryId=note.value?.memoryId;
-  if(!memoryId || client.busy || !available.value || phase.value!=='review' || (action==='confirm'&&!editable.value))return;
-  const changes=()=>({text:draft.value.trim(),category:category.value,...scopeParams(scope.value)});
+  const item=current.value;
+  if(!item || closed || busy.value || !available.value || phase.value!=='review')return;
+  if(action==='confirm' && (!editable.value || item.scope.scope==='global' && !canUseGlobal(item.category)))return;
+  const changes=()=>({text:item.draft.trim(),category:item.category,...scopeParams(item.scope)});
   const seen=JSON.stringify(changes());
-  const same=()=>!closed && !!available.value && memoryId===note.value?.memoryId && seen===JSON.stringify(changes());
-  const version=client.snapshot?.data.proposalVersion;
-  const canRetryDismiss=async()=>!!version && client.snapshot?.data.proposalVersion===version && same();
-  const ok=await client.call('memory.manage',{memoryId,action,...(action==='confirm'?changes():{})},{canRetryConfirm:same,canRetryDismiss});
-  if(ok){client.notify(action==='confirm'?'已写入记忆。':'已忽略这条建议。');emit('close');}
-  else if(!closed)error.value=client.error||'未能保存，请核对这条建议。';
+  const same=()=>!closed && !!available.value && current.value===item && seen===JSON.stringify(changes());
+  submitting.value=true;
+  error.value='';
+  try {
+    // Deciding the sibling advances the queue version. Re-read only this
+    // original when the list changed, without replacing either local draft.
+    const version=client.snapshot?.data.proposalVersion;
+    if(!version || version!==item.version){
+      const row=await readProposal(item.memoryId);
+      if(!same())return;
+      if(row?.original!==item.original || row.version!==client.snapshot?.data.proposalVersion){
+        error.value='建议已变化，请到「记忆」核对最新内容。';
+        return;
+      }
+    }
+    const canRetryDismiss=async()=>!!version && client.snapshot?.data.proposalVersion===version && same();
+    const ok=await client.call('memory.manage',{memoryId:item.memoryId,action,...(action==='confirm'?changes():{})},
+      {canRetryConfirm:same,canRetryDismiss});
+    if(closed || !available.value || current.value!==item)return;
+    if(!ok){error.value=client.error||'未能保存，请核对这条建议。';return;}
+    client.notify(action==='confirm'?'已写入记忆。':'已忽略这条建议。');
+    reviews.value.splice(index.value,1);
+    index.value=0;
+    if(!reviews.value.length)emit('close');
+    else void nextTick(()=>editor.value?.focus());
+  } finally {
+    submitting.value=false;
+  }
 }
 </script>
 
@@ -198,29 +264,36 @@ async function decide(action:'confirm'|'dismiss'){
       <div v-if="phase==='running'" class="summary-wait" role="status"><Icon name="wand"/>
         <strong>正在总结 {{selected.length}} 条消息…</strong><p>可以先关闭窗口，稍后在「记忆」里核对建议。</p>
       </div>
-      <template v-if="phase==='review'">
-        <div class="summary-caption">
-          <label for="summary-kind">记忆类型</label>
-          <ChoiceMenu id="summary-kind" v-model="category" label="记忆类型" :options="categories" :disabled="client.busy"/>
-          <small>{{category==='experience'?'这次如何处理、结果如何':'哪些规则适用、有哪些例外'}}</small>
+      <p v-if="phase==='empty'" role="status">{{emptyReason}}</p>
+      <template v-if="phase==='review' && current">
+        <div v-if="reviews.length>1" class="summary-tools">
+          <div class="summary-tabs" role="group" aria-label="待核对建议">
+            <button v-for="(item,i) in reviews" :key="item.memoryId" :aria-pressed="index===i"
+              :disabled="busy" @click="choose(i)">
+              <Icon :name="memoryTypes[item.category].icon"/>{{i+1}} · {{memoryTypes[item.category].label}}
+            </button>
+          </div>
+          <small>请分别确认或忽略</small>
         </div>
-        <textarea class="vs-input" v-model="draft" rows="8" aria-label="记忆内容" :disabled="client.busy"></textarea>
+        <span class="sr-only" aria-live="polite">待核对 {{reviews.length}} 条，当前为{{memoryTypes[current.category].label}}</span>
+        <textarea :key="'text-'+current.memoryId" ref="editor" class="vs-input" v-model="current.draft" rows="7" aria-label="记忆内容" :disabled="busy"></textarea>
         <p v-if="!editable" class="warning">请输入有效内容，最多 2,000 字节。</p>
-        <details><summary>查看选中的 {{selected.length}} 条原文</summary>
-          <div class="summary-rows"><div v-for="m of selected" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span></div></div>
+        <details :key="'quotes-'+current.memoryId"><summary>查看本条引用的 {{current.sources.length}} 条原文</summary>
+          <div class="summary-rows"><div v-for="m of current.sources" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span></div></div>
         </details>
-        <p>关闭后仍可在「记忆」核对原建议。确认写入不会向会话发消息。</p>
+        <p>关闭后仍可在「记忆」核对未处理的原建议。确认写入不会向会话发消息。</p>
       </template>
       <p v-if="error" class="warning" role="alert">{{error}}</p>
-      <footer v-if="phase==='review'">
-        <MemoryScopePicker v-model="scope" :chat-id="chatId" :category="category"/>
-        <button class="vs-button push" :disabled="client.busy" @click="decide('dismiss')">忽略</button>
-        <button class="vs-button vs-primary" :disabled="client.busy || !editable || !available" @click="decide('confirm')">确认写入</button>
+      <footer v-if="phase==='review' && current" :key="current.memoryId" class="summary-caption" :inert="submitting">
+        <ChoiceMenu id="summary-kind" v-model="current.category" label="记忆类型" :options="memoryOptions" :disabled="busy"/>
+        <MemoryScopePicker v-model="current.scope" :chat-id="chatId" :category="current.category"/>
+        <button class="vs-button push" :disabled="busy" @click="decide('dismiss')">忽略</button>
+        <button class="vs-button vs-primary" :disabled="busy || !editable || !available" @click="decide('confirm')">确认写入</button>
       </footer>
-      <footer v-else-if="phase==='stopped' || phase==='select' && (canSelect || !finding)">
+      <footer v-else-if="phase==='stopped' || phase==='empty' || phase==='select' && (canSelect || !finding)">
         <span v-if="phase==='select'">已选 {{selected.length}} 条</span>
-        <button class="vs-button push" @click="emit('close')">{{phase==='stopped'?'关闭':'取消'}}</button>
-        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || loading || client.busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
+        <button class="vs-button push" @click="emit('close')">{{phase==='select'?'取消':'完成'}}</button>
+        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || loading || busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
       </footer>
     </section>
   </Modal>

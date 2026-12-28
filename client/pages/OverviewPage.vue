@@ -6,7 +6,8 @@ import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { type ConversationItem, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
-import { dueLabel, learningStatus, noteLabel } from '../overview';
+import { dueLabel, learningStatus } from '../overview';
+import { memoryTypes } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
@@ -91,17 +92,18 @@ function reviewAction(row:ConversationItem) {
   if (row.heldDraft) return '核对草稿';
   if (row.approval) return reply(row) ? '审阅回复' : '审阅操作';
   if (row.review?.kind === 'progress') return '查看进度';
+  if (row.review?.kind === 'question' && row.task?.questionKind === 'fact') return '补充信息';
   if (row.review?.kind === 'question' || row.review?.kind === 'check-reply') return '处理来信';
   return '查看详情';
 }
 function canComplete(t:UpcomingTask) {
-  return !['unknown','completed','cancelled'].includes(t.status);
+  return !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
 }
 async function complete() {
   const t = task.value;
-  if (!t || client.busy || !canComplete(t)) return;
+  if (!t || !canComplete(t)) return;
   if (await client.call('tasks.control',{taskId:t.taskId,action:'complete'})) {
-    completeId.value='';
+    if (completeId.value===t.taskId) completeId.value='';
     client.notify('任务已完成。');
   }
 }
@@ -154,7 +156,7 @@ async function complete() {
                     </div>
                     <div v-if="noReply" :key="r.key" class="no-reply-actions" @click.capture="guardTurnClick($event,r.key)">
                       <button class="more" @click="showReview(r)">查看详情</button>
-                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.busy" @click="r===expanded && client.confirmNoReply(r)">
+                      <button class="btn primary" title="结束本轮处理，不发送消息" :disabled="client.reviewBusy(r)" @click="r===expanded && client.confirmNoReply(r)">
                         <Icon name="check"/>确认无需回复
                       </button>
                     </div>
@@ -176,7 +178,7 @@ async function complete() {
         </div>
         <div class="upcoming">
           <div v-for="t in tasks" :key="t.taskId" class="job">
-            <button class="todo" :aria-label="'完成'+t.title" :disabled="client.busy || !canComplete(t)" @click="completeId=t.taskId"><i/></button>
+            <button class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
             <RouterLink class="jobinfo" :to="{name:'tasks',query:{task:t.taskId}}">
               <div><strong>{{t.title}}</strong><small class="source">{{chatName(t.chatId)}}</small></div>
               <span :class="{today:dueLabel(t,client.now).startsWith('今天')}">{{dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进')}}</span>
@@ -191,8 +193,8 @@ async function complete() {
         </div>
         <div class="notes">
           <button v-for="n in notes" :key="n.memoryId" class="note" @click="noteId=n.memoryId">
-            <span class="stamp"><Icon :name="n.category==='style'||n.category==='habit'?'messages':'book'"/></span>
-            <span><b>{{noteLabel(n)}}</b><span class="summary">{{n.text}}</span></span>
+            <span class="stamp"><Icon :name="memoryTypes[n.category].icon"/></span>
+            <span><b>{{memoryTypes[n.category].label}}</b><span class="summary">{{n.text}}</span></span>
           </button>
           <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
         </div>
@@ -216,10 +218,10 @@ async function complete() {
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     <div class="vs-form-actions">
       <button class="vs-button" @click="completeId=''">取消</button>
-      <button class="vs-button vs-primary" :disabled="client.busy || !canComplete(task)" @click="complete">标记完成</button>
+      <button class="vs-button vs-primary" :disabled="!canComplete(task)" @click="complete">标记完成</button>
     </div>
   </Modal>
-  <Modal v-if="note" :open="true" :title="noteLabel(note)" @update:open="noteId=''">
+  <Modal v-if="note" :open="true" :title="memoryTypes[note.category].label" @update:open="noteId=''">
     <p class="vs-preserve-text">{{note.text}}</p>
     <div class="vs-form-actions"><RouterLink to="/memory" class="vs-button">查看记忆</RouterLink></div>
   </Modal>

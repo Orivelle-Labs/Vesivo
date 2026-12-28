@@ -12,7 +12,11 @@ use std::{collections::HashMap, sync::LazyLock};
 
 mod schema;
 use schema::*;
+mod owner_decision;
+mod owner_facts;
 mod policy;
+pub use owner_decision::{OWNER_DECISION_PROMPT, owner_decision_turn};
+pub use owner_facts::OWNER_FACT_REVIEW_PROMPT;
 mod reply;
 mod requests;
 pub(crate) mod retention;
@@ -35,6 +39,7 @@ use image_batches::{ImageJob, ImageStep};
 mod learning_jobs;
 pub use learning_jobs::REPLY_REVIEW_PROMPT;
 mod local_tasks;
+mod memory_migration;
 mod organization;
 use local_tasks::legacy_candidate;
 pub use local_tasks::valid_local_task_change;
@@ -71,6 +76,9 @@ pub(crate) struct Agent {
     images: RefCell<HashMap<String, ImageJob>>,
     reaction_cursor: HashMap<String, String>,
     image_request: RefCell<V>,
+    // A stored plan (including one from an older version) cannot authorize
+    // automatic delivery. Only the currently checked, exact reply may do so.
+    automatic_reply: Option<String>,
     active: bool,
     last_read: String,
     deadline: Option<i64>,

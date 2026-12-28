@@ -458,6 +458,14 @@ fn reaction_addition_verifies_the_owner_and_emoji_before_confirming_a_write() {
     let mut numeric = receipt.clone();
     numeric["action_time"] = json!(1730000000123u64);
     assert_eq!(envelope(name, &p, numeric), expected);
+    for seconds in [json!("1798449759"), json!(1798449759)] {
+        let mut raw = receipt.clone();
+        raw["action_time"] = seconds;
+        let result = envelope(name, &p, raw);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["data"]["actionTimeMs"], 1_798_449_759_000_u64);
+        assert_eq!(result["data"]["actionTimeMaxMs"], 1_798_449_759_999_u64);
+    }
     for (path, value) in [
         ("/reaction_id", V::Null),
         ("/reaction_id", json!("")),
@@ -468,6 +476,8 @@ fn reaction_addition_verifies_the_owner_and_emoji_before_confirming_a_write() {
         ("/action_time", json!("0")),
         ("/action_time", json!(-1)),
         ("/action_time", json!("1.5")),
+        ("/action_time", json!(1798449759.5)),
+        ("/action_time", json!("1798449759s")),
         ("/action_time", json!("9007199254740992")),
         ("/reaction_type/emoji_type", json!("ok_2-x")),
     ] {
@@ -534,6 +544,41 @@ fn reactions_are_one_fixed_read_only_batch_without_an_operator_or_emoji_filter()
         json!({"messageIds":["om_a","om_b"],"userOpenId":"ou_owner","pageTokens":{"om_b":"b"}}),
     ] {
         assert!(build::plan(name, &params).is_none(), "{params}");
+    }
+}
+
+#[test]
+fn reactions_normalize_second_and_millisecond_times_for_the_owner_only() {
+    let p = json!({"messageIds":["om_a"],"userOpenId":"ou_me"});
+    let at = 1_798_449_759_000_u64;
+    for (time, expected, upper) in [
+        (json!("1798449759"), at, Some(at + 999)),
+        (json!(1798449759), at, Some(at + 999)),
+        (json!("1798449759123"), at + 123, None),
+        (json!(at + 123), at + 123, None),
+        (json!(at), at, None),
+    ] {
+        let response = json!({
+            "success_msg_reaction_details":[{"message_id":"om_a","has_more":false,
+                "message_reaction_items":[
+                    {"operator":{"operator_type":"user","operator_id":"ou_other"},
+                     "action_time":"1798449758","emoji_type":"OK"},
+                    {"operator":{"operator_type":"user","operator_id":"ou_me"},
+                     "action_time":time,"emoji_type":"OK"}
+                ]}],
+            "success_msg_reaction_counts":[{"message_id":"om_a",
+                "reaction_count":[{"reaction_type":"OK","count":"2"}]}]
+        });
+        let result = envelope("messageReactions", &p, response);
+        let mine = result["data"]["om_a"].as_array().unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0]["emojiType"], "OK");
+        assert_eq!(mine[0]["actionTimeMs"], expected, "{time}");
+        assert_eq!(
+            mine[0].get("actionTimeMaxMs"),
+            upper.map(V::from).as_ref(),
+            "{time}"
+        );
     }
 }
 
@@ -715,6 +760,12 @@ fn reactions_never_turn_malformed_or_incomplete_results_into_empty_lists() {
         ("emoji_type", json!("x".repeat(65))),
         ("action_time", json!("0")),
         ("action_time", json!(-1)),
+        ("action_time", json!(1798449759.5)),
+        ("action_time", json!("1798449759s")),
+        ("action_time", json!("0001798449759")),
+        ("action_time", json!("17984497590")),
+        ("action_time", json!(179844975900_u64)),
+        ("action_time", json!(1798449759000000_u64)),
         ("action_time", json!("9007199254740992")),
         ("operator", V::Null),
         (

@@ -7,9 +7,13 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
         t,
         &[
             "question",
+            "questionKind",
+            "openQuestion",
             "suggestions",
             "autoRuleId",
             "ownerNote",
+            "ownerQuestion",
+            "priorOwnerAnswers",
             "rewrite",
             "pauseSource",
             "renewedAtMs",
@@ -487,6 +491,7 @@ impl Service {
         }
         for m in &turn[1..] {
             if !has(&task["imageFollowUps"], &m["messageId"]) {
+                owner_decision::remember_unanswered(&mut task, &m["messageId"]);
                 push(&mut task["imageFollowUps"], m["messageId"].clone())?;
             }
         }
@@ -512,6 +517,7 @@ impl Service {
                 "ownerReactions",
                 "imageSources",
                 "question",
+                "questionKind",
                 "suggestions",
                 "ownerReview",
                 "rewrite",
@@ -599,6 +605,7 @@ impl Service {
             || t["status"] == "waiting_owner"
             || current.is_some() && t["autoRuleId"] != rule["id"];
         if !has(&t["source"]["messageIds"], &m["messageId"]) {
+            owner_decision::remember_unanswered(&mut t, &m["messageId"]);
             push(&mut t["source"]["messageIds"], m["messageId"].clone())?
         }
         inc(&mut t, "informationVersion", 1);
@@ -610,9 +617,12 @@ impl Service {
             &mut t,
             &[
                 "ownerNote",
+                "ownerQuestion",
+                "priorOwnerAnswers",
                 "ownerReactions",
                 "rewrite",
                 "question",
+                "questionKind",
                 "suggestions",
                 "autoRuleId",
                 "renewedAtMs",
@@ -683,6 +693,7 @@ impl Service {
             [&account],
         )? {
             if reply_only(&task) && items(&task["pendingCalls"]).is_empty()
+                && task["question"].is_null() && task["openQuestion"].is_null()
                 && task["renewedAtMs"].is_null()
                 && (task["ownerReview"].is_null() || one_of(&task["ownerReview"], &["owner_speaking","aged","skip"]))
                 && !items(&task["source"]["messageIds"]).is_empty()
@@ -746,6 +757,7 @@ impl Service {
                         &[
                             "autoRuleId",
                             "question",
+                            "questionKind",
                             "suggestions",
                             "imageSources",
                             "ownerReactions",

@@ -28,6 +28,11 @@ impl Retained {
 
     fn task(&mut self, task: &V) {
         add(&mut self.tasks, &task["taskId"]);
+        // A completed summary no longer needs the whole input. Pending
+        // proposals already keep their own citations and the task receipt.
+        if task["status"] == "completed" && task["learning"]["selection"].is_object() {
+            return;
+        }
         for ids in [
             &task["source"]["messageIds"],
             &task["contextMessageIds"],
@@ -251,7 +256,8 @@ impl Service {
             self.db.execute(
                 "UPDATE agent_tasks SET task_json=CASE WHEN json_extract(task_json,'$.localOnly')=1
                     THEN json_set(json_remove(task_json,'$.lastProgress','$.incoming'),'$.instruction','')
-                    ELSE json_remove(task_json,'$.incoming') END
+                    ELSE json_remove(task_json,'$.incoming','$.question','$.questionKind','$.suggestions','$.ownerQuestion',
+                        '$.ownerNote','$.priorOwnerAnswers') END
                  WHERE account_key=? AND task_id IN (SELECT value FROM json_each(?))",
                 params![account,json!(quotes).to_string()],
             )?;

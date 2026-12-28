@@ -212,6 +212,22 @@ try {
   await page.emulateMedia({colorScheme:'light'});
   const byButton = (name,scope=page)=>scope.getByRole('button',{name,exact:true});
   const dialog=page.getByRole('dialog');
+  const checkEditorExit = async close => {
+    const before = await dialog.evaluate(el => {
+      // offsetHeight ignores the transform used by the dialog's own exit animation.
+      const form = () => ({height:el.offsetHeight, text:el.querySelector('form').innerText});
+      globalThis.__editorExit = [];
+      el.addEventListener('animationstart', event => {
+        if (event.target !== el || el.dataset.state !== 'closed') return;
+        globalThis.__editorExit.push({...form(), hasKey:!!el.querySelector('#model-key')?.value});
+      });
+      return form();
+    });
+    await close();
+    await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>globalThis.__editorExit),[{...before,hasKey:false}],
+      'the closing editor must keep the visible step and height while restoring the settings page');
+  };
   assert.equal(await page.locator('#model-endpoint').count(),0);
   await byButton('连接模型').click();
   await byButton('ChatGPT',dialog).click();
@@ -313,7 +329,20 @@ try {
   await dialog.locator('#model-key').fill('unsaved');
   await keyError.waitFor({state:'hidden'});
   assert.deepEqual(await apiGeometry(),beforeError,'clearing the key error must preserve the layout');
+  await checkEditorExit(()=>byButton('取消',dialog).click());
+  await byButton('编辑连接').click();
+  assert.equal(await dialog.locator('#model-key').inputValue(),'');
+  await byButton('ChatGPT',dialog).click();
+  await checkEditorExit(()=>page.keyboard.press('Escape'));
+  await byButton('编辑连接').click();
+  await checkEditorExit(()=>byButton('关闭',dialog).click());
+  await byButton('编辑连接').click();
+  await checkEditorExit(()=>page.locator('.vs-reka-overlay').click({position:{x:12,y:12}}));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await byButton('编辑连接').click();
   await byButton('取消',dialog).click();
+  await dialog.waitFor({state:'detached'});
+  await page.emulateMedia({reducedMotion:'no-preference'});
   assert.equal(await settings.locator('#saved-task').innerText(),'GPT-5.2');
   await byButton('保存修改').click();
   await byButton('保存修改').waitFor({state:'hidden'});
@@ -348,8 +377,7 @@ try {
   await byButton('重新打开浏览器',dialog).waitFor();
   await byButton('保存连接',dialog).waitFor();
   await pick(dialog,'默认模型','GPT-5.4');
-  await byButton('保存连接',dialog).click();
-  await dialog.waitFor({state:'hidden'});
+  await checkEditorExit(()=>byButton('保存连接',dialog).click());
   assert.match(await settings.locator('.hero p').innerText(),/ChatGPT/);
   assert.deepEqual(await page.evaluate(()=>globalThis.__vesivoFixtureCalls.find(c=>c.method==='model.saveChatGPT').params),
     {catalogId:'fixture-catalog',model:'gpt-5.4',models:{}});

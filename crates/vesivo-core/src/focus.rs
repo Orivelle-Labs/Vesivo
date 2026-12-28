@@ -587,14 +587,24 @@ impl Service {
             .filter(|w| dedup.insert(*w))
             .take(80)
             .collect::<Vec<_>>();
-        let mut memories = learning::applicable(self.memories(a)?, c, self.now());
-        memories.retain(|m| m["category"] != "style");
-        memories.sort_by_cached_key(|m| {
-            let t = s(&m["text"]).to_lowercase();
-            std::cmp::Reverse(words.iter().filter(|w| t.contains(**w)).count())
-        });
-        for m in memories.iter().take(4) {
-            add(&mut data, "memories", json!(excerpt(&m["text"], 140)))
+        // A general writing preference need not accompany every watch.
+        // Include preferences only when relevant to this rule or message.
+        let memories = learning::applicable(self.memories(a)?, c, self.now());
+        let mut ranked = memories
+            .iter()
+            .filter_map(|m| {
+                let t = s(&m["text"]).to_lowercase();
+                let score = words.iter().filter(|w| t.contains(**w)).count();
+                (m["category"] == "knowledge" || score > 0).then_some((score, m))
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        for (_, m) in ranked.into_iter().take(4) {
+            add(
+                &mut data,
+                "memories",
+                learning::model_note(m, &excerpt(&m["text"], 140)),
+            )
         }
         for x in prior.iter().filter(|x| !yes(&x["ignored"])).take(10) {
             add(

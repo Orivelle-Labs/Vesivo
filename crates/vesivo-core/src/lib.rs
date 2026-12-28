@@ -11,9 +11,10 @@ use std::{
 };
 mod agent;
 pub use agent::{
-    MAX_REPLY_CHARS, MEMORY_ORGANIZATION_PROMPT, REPLY_REVIEW_BYTES, REPLY_REVIEW_PROMPT,
-    TASK_EXTRACTION_PROMPT, memory_organization_input, memory_organization_weekly_slot,
-    valid_local_task_change, valid_memory_resolution, valid_reply_text,
+    MAX_REPLY_CHARS, MEMORY_ORGANIZATION_PROMPT, OWNER_DECISION_PROMPT, OWNER_FACT_REVIEW_PROMPT,
+    REPLY_REVIEW_BYTES, REPLY_REVIEW_PROMPT, TASK_EXTRACTION_PROMPT, memory_organization_input,
+    memory_organization_weekly_slot, owner_decision_turn, valid_local_task_change,
+    valid_memory_resolution, valid_reply_text,
 };
 mod diagnostics;
 pub use diagnostics::{ModelProtocolDiagnostic, valid_diagnostic_request};
@@ -38,7 +39,10 @@ pub use learning::conversation::{
     SUMMARY_PROMPT, matches_summary_prompt, retired_summary_policy, valid_summary_filter,
     valid_summary_selection,
 };
-pub use learning::{LEARNING_BATCH_LIMIT, learning_hints, plan_binding as learning_plan_binding};
+pub use learning::{
+    LEARNING_BATCH_LIMIT, LEARNING_PROMPT, learning_hints, plan_binding as learning_plan_binding,
+    valid_category as valid_memory_category,
+};
 pub use request::{internal_method, protective_control};
 pub use storage::Owner;
 

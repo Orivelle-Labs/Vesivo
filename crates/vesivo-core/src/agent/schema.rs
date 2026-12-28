@@ -175,7 +175,6 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
         "memory_search" => valid(text(&a["query"], 200), "记忆查询无效。"),
         "memory_remember" => valid(
             text(&a["text"], 2000)
-                && one_of(&a["kind"], &["fact", "relationship"])
                 && list(&a["sourceMessageIds"], stable_id, 50)
                 && !items(&a["sourceMessageIds"]).is_empty()
                 && future(&a["expiresAtMs"], now),
@@ -224,6 +223,14 @@ mod tests {
         a["approvalId"] = json!("forged");
         assert!(validate_tool("messages_reply", &a, 0).is_err());
         assert!(validate_tool("messages_reconcile", &a, 0).is_err());
+        let mut proposal =
+            json!({"text":"试运行","sourceMessageIds":["om_one"],"expiresAtMs":null});
+        assert!(validate_tool("memory_remember", &proposal, 0).is_ok());
+        proposal["category"] = json!("preference");
+        assert!(validate_tool("memory_remember", &proposal, 0).is_err());
+        remove(&mut proposal, &["category"]);
+        proposal["kind"] = json!("relationship");
+        assert!(validate_tool("memory_remember", &proposal, 0).is_err());
         assert!(!list(&json!(["a", "a"]), doc_id, 10));
         assert!(!text(&json!("😀😀"), 7));
         assert!(!text(&json!("a\u{0001}"), 40));

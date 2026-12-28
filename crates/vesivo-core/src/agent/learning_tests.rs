@@ -3,8 +3,12 @@
 use super::*;
 #[path = "learning_experience_tests.rs"]
 mod experience_tests;
+#[path = "learning_migration_tests.rs"]
+mod migration_tests;
 #[path = "learning_organization_tests.rs"]
 mod organization_tests;
+#[path = "learning_summary_tests.rs"]
+mod summary_tests;
 
 fn config(enabled: bool, scheduled: bool) -> V {
     json!({"enabled":enabled,"scheduled":scheduled,"hour":22,"weekDay":0,"modelFingerprint":enabled.then(fp)})
@@ -32,7 +36,10 @@ fn chosen(preview: &V, indices: &[usize]) -> V {
             json!({"id":m["messageId"],"hash":m["hash"]})
         })
         .collect();
-    json!({"modelFingerprint":preview["modelFingerprint"],"selection":{"id":"selected-turn","chatId":preview["chatId"],"grantId":preview["grantId"],"scope":preview["scope"],"category":"experience","samples":samples}})
+    json!({"modelFingerprint":preview["modelFingerprint"],"selection":{"id":"selected-turn","chatId":preview["chatId"],"grantId":preview["grantId"],"scope":preview["scope"],"samples":samples}})
+}
+fn knowledge_summary(case: &V, indices: &[usize]) -> V {
+    answer(&json!({"notes":[{"category":"knowledge","case":case,"indices":indices}]}).to_string())
 }
 #[test]
 fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() {
@@ -59,8 +66,9 @@ fn manual_takeover_preserves_summary_selection_local_commitments_and_learning() 
     let work = call(&mut v, "tasks.work", json!({}));
     assert_eq!(work["tasks"][0]["title"], "整理日报");
     assert_eq!(sample_texts(&mut v), [json!("我明天整理日报")]);
-    h.push(answer(
-        r#"{"problem":"日报未完成","cause":"尚未整理","action":"核对时间","result":"等待确认"}"#,
+    h.push(knowledge_summary(
+        &json!({"problem":"日报未完成","conditions":"尚未整理","action":"核对时间","result":"等待确认"}),
+        &[0],
     ));
     call(&mut v, "agent.learnNow", selection);
     v.agent_tick().unwrap();
@@ -113,14 +121,28 @@ fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
     assert_eq!(page["total"], 3);
     let choice = chosen(&page, &[0, 2]);
     h.feed(&mut v, incoming(GROUP, "om_late", "后来才到的消息"));
-    h.push(answer(
-        &json!({"problem":"任务卡住","cause":"重复锁","action":"修复锁","result":"恢复"})
-            .to_string(),
+    h.push(knowledge_summary(
+        &json!({"problem":"任务卡住","conditions":"重复锁","action":"修复锁","result":"恢复"}),
+        &[0, 1],
     ));
-    call(&mut v, "agent.learnNow", choice);
+    call(&mut v, "agent.learnNow", choice.clone());
     v.agent_tick().unwrap();
     assert_eq!(h.count(), 2);
-    let query = h.requests.lock().unwrap().last().unwrap()["messages"][1]["content"].clone();
+    let messages = h.requests.lock().unwrap().last().unwrap()["messages"].clone();
+    let instruction = s(&messages[0]["content"]);
+    assert!(instruction.contains("knowledge（知识库）"));
+    assert!(instruction.contains("preference（个人偏好）"));
+    assert!(instruction.contains("本人") && instruction.contains("indices"));
+    let query = messages[1]["content"].clone();
+    let data = parse(s(&query)).unwrap();
+    assert!(matches_summary_prompt(&choice["selection"], &data));
+    assert_eq!(data, json!({"messages":data["messages"]}));
+    for (i, row) in items(&data["messages"]).iter().enumerate() {
+        assert_eq!(
+            row,
+            &json!({"index":i,"speaker":row["speaker"],"time":row["time"],"text":row["text"]})
+        );
+    }
     assert!(s(&query).contains("卡住") && s(&query).contains("重复锁"));
     for forbidden in [
         PEER,
@@ -140,13 +162,18 @@ fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
     assert_eq!(cfg["enabled"], false);
     assert_eq!(cfg["ready"], 0);
     assert_eq!(snapshot["data"]["memoryCount"], 0);
-    let id = &cfg["conversation"]["memoryId"];
+    let proposals = &cfg["conversation"]["proposals"];
+    let id = &proposals[0]["memoryId"];
+    assert_eq!(
+        proposals,
+        &json!([{"memoryId":id,"category":"knowledge","indices":[0,1]}])
+    );
     let proposal = call(
         &mut v,
         "memory.list",
         json!({"section":"proposal","memoryId":id}),
     );
-    assert_eq!(proposal["category"], "experience");
+    assert_eq!(proposal["category"], "knowledge");
     assert_eq!(
         proposal["source"]["messageIds"],
         json!(["om_one", "om_two"])
@@ -161,7 +188,7 @@ fn conversation_summary_is_scoped_editable_and_leaves_other_work_untouched() {
     let saved = call(
         &mut v,
         "memory.manage",
-        json!({"action":"confirm","memoryId":id,"text":"队列卡住时先核对重复锁","category":"experience","scope":"chat","allowedChatIds":[GROUP]}),
+        json!({"action":"confirm","memoryId":id,"text":"队列卡住时先核对重复锁","category":"knowledge","scope":"chat","allowedChatIds":[GROUP]}),
     );
     assert_eq!(
         saved["agent"]["memories"][0]["text"],
@@ -221,9 +248,8 @@ fn conversation_summary_read_only_regrant_does_not_require_old_drafts() {
         json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
     );
     assert_eq!(page["total"], 1);
-    let mut choice = chosen(&page, &[0]);
-    choice["selection"]["category"] = json!("knowledge");
-    h.push(answer(&json!({"rule":"设备入库需要登记","conditions":"入库前","exceptions":"借用设备","evidence":"群内说明"}).to_string()));
+    let choice = chosen(&page, &[0]);
+    h.push(knowledge_summary(&json!({"problem":"设备入库","conditions":"入库前，借用设备除外","action":"群内说明要求登记","result":"未说明"}), &[0]));
     call(&mut v, "agent.learnNow", choice);
     v.agent_tick().unwrap();
     let snapshot = v.agent_snapshot().unwrap();
@@ -234,7 +260,7 @@ fn conversation_summary_read_only_regrant_does_not_require_old_drafts() {
     let note = call(
         &mut v,
         "memory.list",
-        json!({"section":"proposal","memoryId":result["memoryId"]}),
+        json!({"section":"proposal","memoryId":result["proposals"][0]["memoryId"]}),
     );
     assert_eq!(note["category"], "knowledge");
     assert!(s(&note["text"]).contains("借用设备"));
@@ -292,7 +318,7 @@ fn conversation_summary_rechecks_sources_privacy_and_revocation_before_inference
             bad["selection"][key] = match key {
                 "chatId" => json!(PERSON),
                 "scope" => json!(fp()),
-                _ => json!("style"),
+                _ => json!("preference"),
             };
             assert_eq!(request(&mut v, "agent.learnNow", bad)["ok"], false);
         }
@@ -323,6 +349,128 @@ fn next(v: &mut Service, h: &Mock, body: &str) {
     h.push(answer(body));
     call(v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap()
+}
+
+fn contextual_learning_reply(v: &mut Service, h: &Mock, question: &str, reply: &str) {
+    enable(v);
+    h.push(answer("未发送的草稿"));
+    h.feed(v, incoming(PERSON, "om_question", question));
+    let mut owner = mine("om_owner", reply);
+    owner["parentId"] = json!("om_question");
+    h.feed(v, owner);
+    h.expect_extraction();
+    extraction_tests::flush(v, h);
+    assert_eq!(sample_texts(v), [json!(reply)]);
+}
+
+#[test]
+fn immediate_and_scheduled_learning_review_both_categories_from_one_reply_independently() {
+    let question = "报销提交前要核对什么？";
+    let rule = "报销提交前要核对发票占用。";
+    let preference = "我习惯先给结论，再列步骤。";
+    let reply = format!("{rule}{preference}");
+    let notes = [("knowledge", rule), ("preference", preference)].map(
+        |(category, text)| json!({"category":category,"text":text,"indices":[0],"conflict":false}),
+    );
+    let response = json!({"notes":notes}).to_string();
+    for (scheduled, keep) in [(false, "knowledge"), (true, "preference")] {
+        let (_dir, h, mut v) = setup();
+        let account = v.active_key().unwrap();
+        contextual_learning_reply(&mut v, &h, question, &reply);
+        let before = h.count();
+        if scheduled {
+            call(&mut v, "agent.learning", config(true, true));
+            h.advance(DAY + HOUR);
+            h.push(answer(&response));
+            v.agent_tick().unwrap();
+        } else {
+            next(&mut v, &h, &response);
+        }
+        let messages = h.requests.lock().unwrap()[before]["messages"].clone();
+        let instruction = s(&messages[0]["content"]);
+        assert!(instruction.contains("同一条样本可以同时提炼知识库和个人偏好"));
+        assert!(instruction.contains("每批两类合计最多六条"));
+        let samples = parse(s(&messages[1]["content"])).unwrap();
+        assert_eq!(items(&samples).len(), 1);
+        assert_eq!(samples[0]["index"], 0);
+        assert_eq!(samples[0]["incoming"], question);
+        assert_eq!(samples[0]["actual"], reply);
+        assert_eq!(v.learning_view().unwrap()["last"]["count"], 1);
+        assert!(sample_texts(&mut v).is_empty());
+        let proposals = v.proposals(&account, None).unwrap();
+        assert_eq!(proposals.len(), 2);
+        assert_ne!(proposals[0]["memoryId"], proposals[1]["memoryId"]);
+        assert!(v.memories(&account).unwrap().is_empty());
+        for note in &proposals {
+            let expected = notes
+                .iter()
+                .find(|n| n["category"] == note["category"])
+                .unwrap();
+            assert_eq!(note["text"], expected["text"]);
+            assert_eq!(note["pending"], true);
+            assert_eq!(note["scope"], "chat");
+            assert_eq!(note["allowedChatIds"], json!([PERSON]));
+            assert_eq!(note["source"]["messageIds"], json!(["om_owner"]));
+            let source = call(
+                &mut v,
+                "memory.list",
+                json!({"section":"source","memoryId":note["memoryId"]}),
+            );
+            assert_eq!(source["messages"][0]["text"], question);
+            assert_eq!(source["messages"][1]["text"], reply);
+        }
+        let confirmed = proposals.iter().find(|m| m["category"] == keep).unwrap();
+        let dismissed = proposals.iter().find(|m| m["category"] != keep).unwrap();
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":confirmed["memoryId"]}),
+        );
+        assert_eq!(v.proposals(&account, None).unwrap(), [dismissed.clone()]);
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"dismiss","memoryId":dismissed["memoryId"]}),
+        );
+        assert!(v.proposals(&account, None).unwrap().is_empty());
+        let saved = v.memories(&account).unwrap();
+        assert_eq!(saved.len(), 1);
+        for field in ["memoryId", "category", "source", "scope", "allowedChatIds"] {
+            assert_eq!(saved[0][field], confirmed[field]);
+        }
+        assert_eq!((h.count(), h.writes()), (before + 1, 0));
+    }
+}
+
+#[test]
+fn learning_counts_both_categories_towards_the_same_six_note_limit() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let rules = ["核对发票", "检查金额", "登记主体", "复核税率"];
+    let preferences = ["先给结论", "分条列出", "措辞简短"];
+    let mut notes = vec![];
+    for (category, texts) in [
+        ("knowledge", rules.as_slice()),
+        ("preference", preferences.as_slice()),
+    ] {
+        for text in texts {
+            notes.push(json!({"category":category,"text":text,"indices":[0],"conflict":false}));
+        }
+    }
+    let reply = format!(
+        "报销前须{}。我习惯{}。",
+        rules.join("、"),
+        preferences.join("、")
+    );
+    contextual_learning_reply(&mut v, &h, "报销该怎么处理？", &reply);
+    next(&mut v, &h, &json!({"notes":notes}).to_string());
+    assert!(s(&v.agent_snapshot().unwrap()["learning"]["error"]).contains("超过 6 条"));
+    assert!(v.proposals(&account, None).unwrap().is_empty());
+    assert_eq!(sample_texts(&mut v), [json!(reply)]);
+    next(&mut v, &h, &json!({"notes":&notes[..6]}).to_string());
+    assert_eq!(v.proposals(&account, None).unwrap().len(), 6);
+    assert!(sample_texts(&mut v).is_empty());
+    assert_eq!(h.writes(), 0);
 }
 
 #[test]
@@ -357,9 +505,8 @@ fn retention_keeps_one_link_to_a_selected_cached_quote_only_until_review() {
             json!({"chatId":GROUP,"summary":{"mode":"search","query":"业务主体"}}),
         );
         assert_eq!(page["messages"][0]["messageId"], "om_cached");
-        let mut selection = chosen(&page, &[0]);
-        selection["selection"]["category"] = json!("knowledge");
-        h.push(answer(r#"{"rule":"核对业务主体","conditions":"导入前","exceptions":"未说明","evidence":"原文要求"}"#));
+        let selection = chosen(&page, &[0]);
+        h.push(knowledge_summary(&json!({"problem":"核对业务主体","conditions":"导入前","action":"按原文核对","result":"未说明"}), &[0]));
         call(&mut v, "agent.learnNow", selection);
         v.agent_tick().unwrap();
         let req = h.requests.lock().unwrap()[0].clone();
@@ -427,7 +574,7 @@ fn retention_keeps_both_sides_until_learning_and_review_finish() {
         next(
             &mut v,
             &h,
-            r#"{"notes":[{"category":"experience","text":"核对范围","indices":[0],"conflict":false}]}"#,
+            r#"{"notes":[{"category":"knowledge","text":"核对范围","indices":[0],"conflict":false}]}"#,
         );
         assert_eq!(v.learning_view().unwrap()["ready"], 0);
         let id = v.proposals(&v.active_key().unwrap(), None).unwrap()[0]["memoryId"].clone();
@@ -444,7 +591,7 @@ fn retention_keeps_both_sides_until_learning_and_review_finish() {
         call(
             &mut v,
             "memory.manage",
-            json!({"action":"confirm","memoryId":id,"text":"核对范围","category":"experience","scope":"chat","allowedChatIds":[PERSON]}),
+            json!({"action":"confirm","memoryId":id,"text":"核对范围","category":"knowledge","scope":"chat","allowedChatIds":[PERSON]}),
         );
         h.advance(HOUR);
         v.retention_tick().unwrap();
@@ -493,7 +640,7 @@ fn idle_inbox_progress_does_not_invalidate_pending_owner_actions() {
     ] {
         let (_dir, h, mut v) = setup();
         let proposal = merged(
-            note(&v, "简短回答", "style", &["om_one"]),
+            note(&v, "简短回答", "preference", &["om_one"]),
             &json!({"memoryId":"p","pending":true,"updatedAtMs":NOW}),
         );
         v.save_proposal(&proposal).unwrap();
@@ -527,7 +674,7 @@ fn memory_scope_survives_idle_collection_with_one_receipt_per_click() {
     let saved = call(
         &mut v,
         "memory.save",
-        json!({"chatId":PERSON,"category":"style","text":"先说结论","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+        json!({"chatId":PERSON,"category":"preference","text":"先说结论","expiresAtMs":null,"allowedChatIds":[PERSON]}),
     );
     let id = &saved["agent"]["memories"][0]["memoryId"];
     let grant = s(&saved["readGrants"][0]["grantId"]);
@@ -564,7 +711,7 @@ fn diagnostic_retry_merges_a_refused_memory_click_without_duplicating_the_write(
     let saved = call(
         &mut v,
         "memory.save",
-        json!({"chatId":PERSON,"category":"style","text":"仅测试的记忆内容","expiresAtMs":null,"allowedChatIds":[PERSON]}),
+        json!({"chatId":PERSON,"category":"preference","text":"仅测试的记忆内容","expiresAtMs":null,"allowedChatIds":[PERSON]}),
     );
     let id = &saved["agent"]["memories"][0]["memoryId"];
     let mut r = json!({"requestId":"initial","method":"memory.manage","params":{"action":"global","memoryVersion":"old","memoryId":id},"expectedRevision":v.revision().unwrap()});
@@ -606,7 +753,7 @@ fn saved_memory_version_fails_closed_before_claim_even_if_the_caller_has_a_new_r
     let first = call(
         &mut v,
         "memory.save",
-        json!({"chatId":PERSON,"category":"habit",
+        json!({"chatId":PERSON,"category":"preference",
         "text":"仅在本群使用","expiresAtMs":null,"allowedChatIds":[PERSON]}),
     );
     let id = &first["agent"]["memories"][0]["memoryId"];
@@ -615,7 +762,7 @@ fn saved_memory_version_fails_closed_before_claim_even_if_the_caller_has_a_new_r
     let changed = call(
         &mut v,
         "memory.save",
-        json!({"memoryId":id,"chatId":PERSON,"category":"habit",
+        json!({"memoryId":id,"chatId":PERSON,"category":"preference",
         "text":"更新后的内容","expiresAtMs":null,"allowedChatIds":[]}),
     );
     let rev = changed["revision"].clone();
@@ -752,7 +899,7 @@ fn stale_memory_deletion_is_unclaimed_and_a_fresh_confirmation_survives_restart(
 fn proposal_pages_track_content_even_if_count_id_and_timestamp_are_unchanged() {
     let (_dir, h, mut v) = setup();
     let mut proposal = merged(
-        note(&v, "简短回答", "style", &["om_one"]),
+        note(&v, "简短回答", "preference", &["om_one"]),
         &json!({"memoryId":"p","pending":true,"updatedAtMs":NOW}),
     );
     v.save_proposal(&proposal).unwrap();
@@ -858,13 +1005,16 @@ fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_
             v.aget(&format!("maintenance:{a}"), V::Null).unwrap(),
             json!({"weekly":123})
         );
-        assert_eq!(v.memories(&a).unwrap(), [owner.clone()]);
+        assert_eq!(
+            v.memories(&a).unwrap(),
+            [merged(owner.clone(), &json!({"category":"knowledge"}))]
+        );
         let notes = v.proposals(&a, None).unwrap();
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[0]["text"], "先讲重点。");
-        assert_eq!(notes[0]["category"], "style");
+        assert_eq!(notes[0]["category"], "preference");
         assert_eq!(notes[1]["text"], "核实进度。");
-        assert_eq!(notes[1]["category"], "experience");
+        assert_eq!(notes[1]["category"], "knowledge");
         assert!(
             notes
                 .iter()
@@ -879,7 +1029,8 @@ fn migration_rescreens_legacy_candidates_and_splits_previously_implicit_reviews_
     next(&mut v, &h, r#"{"notes":[]}"#);
     assert_eq!(
         parse(s(&h.requests.lock().unwrap()[3]["messages"][1]["content"])).unwrap(),
-        json!({"samples":[{"actual":"old","styleOnly":true,"index":0}],"existing":["由本人确认"]})
+        json!({"samples":[{"actual":"old","preferenceOnly":true,"index":0}],
+               "existing":[{"category":"knowledge","text":"由本人确认"}]})
     );
     assert!(sample_texts(&mut v).is_empty());
     assert_eq!(h.writes(), 0);
@@ -930,7 +1081,7 @@ fn pending_source_uses_the_related_turn_and_respects_revocation() {
     next(
         &mut v,
         &h,
-        r#"{"notes":[{"category":"experience","text":"先核实范围","indices":[0],"conflict":false}]}"#,
+        r#"{"notes":[{"category":"knowledge","text":"先核实范围","indices":[0],"conflict":false}]}"#,
     );
     let page = call(&mut v, "memory.list", json!({"section":"proposals"}));
     let proposal = &page["memories"][0];
@@ -999,7 +1150,7 @@ fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
     next(
         &mut v,
         &h,
-        r#"{"notes":[{"category":"experience","text":"先核实范围","indices":[0],"conflict":false}]}"#,
+        r#"{"notes":[{"category":"knowledge","text":"先核实范围","indices":[0],"conflict":false}]}"#,
     );
     let id = v.proposals(&v.active_key().unwrap(), None).unwrap()[0]["memoryId"].clone();
     let query = json!({"section":"source","memoryId":id});
@@ -1044,11 +1195,11 @@ fn owner_reusing_the_same_short_text_in_a_later_turn_is_not_the_earlier_draft() 
     next(
         &mut v,
         &h,
-        r#"{"notes":[{"category":"knowledge","text":"不应入库","indices":[0],"conflict":false},{"category":"style","text":"短句","indices":[0],"conflict":true}]}"#,
+        r#"{"notes":[{"category":"knowledge","text":"不应入库","indices":[0],"conflict":false},{"category":"preference","text":"短句","indices":[0],"conflict":true}]}"#,
     );
     let notes = v.proposals(&v.active_key().unwrap(), None).unwrap();
     assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0]["category"], "style");
+    assert_eq!(notes[0]["category"], "preference");
     assert_eq!(notes[0]["conflict"], true);
     assert_eq!(notes[0]["source"]["messageIds"], json!(["om_later"]));
     assert_eq!(h.writes(), 0);
@@ -1196,7 +1347,7 @@ fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_num
     h.feed(&mut v, mine("om_a", "第一条回复"));
     h.expect_extraction();
     h.feed(&mut v, mine("om_b", "第二条回复"));
-    let body = r#"{"notes":[{"category":"style","text":"不可泄漏的原文","indices":[2],"conflict":false}]}"#;
+    let body = r#"{"notes":[{"category":"preference","text":"不可泄漏的原文","indices":[2],"conflict":false}]}"#;
     next(&mut v, &h, body);
     let view = v.agent_snapshot().unwrap();
     let reason = s(&view["learning"]["error"]);
@@ -1232,7 +1383,7 @@ fn invalid_evidence_is_reported_without_model_text_and_retry_preserves_batch_num
     next(
         &mut v,
         &h,
-        "```json\r\n{\"notes\":[{\"category\":\"style\",\"text\":\"简明扼要\",\"indices\":[1],\"conflict\":false}]}\r\n```",
+        "```json\r\n{\"notes\":[{\"category\":\"preference\",\"text\":\"简明扼要\",\"indices\":[1],\"conflict\":false}]}\r\n```",
     );
     let view = v.agent_snapshot().unwrap();
     assert_eq!(view["learning"]["ready"], 0);
@@ -1251,10 +1402,12 @@ fn malformed_model_output_keeps_all_samples_and_cannot_leave_partial_notes_or_in
     h.feed(&mut v, mine("om_x", "实际回复"));
     for reply in [
         answer(
-            r#"{"notes":[{"category":"style","text":"有效","indices":[0],"conflict":false},{"category":"style","text":"无效","indices":[1],"conflict":false}]}"#,
+            r#"{"notes":[{"category":"preference","text":"有效","indices":[0],"conflict":false},{"category":"preference","text":"无效","indices":[1],"conflict":false}]}"#,
         ),
-        answer(r#"{"notes":[{"category":"habit","text":"无效","indices":[],"conflict":false}]}"#),
-        answer(r#"{"notes":[{"category":"style","text":"无效","indices":[0],"conflict":0}]}"#),
+        answer(
+            r#"{"notes":[{"category":"preference","text":"无效","indices":[],"conflict":false}]}"#,
+        ),
+        answer(r#"{"notes":[{"category":"preference","text":"无效","indices":[0],"conflict":0}]}"#),
         answer(r#"{"notes":[{"category":"fake","text":"无效","indices":[0],"conflict":false}]}"#),
         tool("messages_reply", json!({"text":"不得发送"})),
         answer("[{}]"),
@@ -1393,6 +1546,40 @@ fn scheduled_learning_has_a_bounded_batch_and_failed_head_waits_until_next_civil
 }
 
 #[test]
+fn learning_task_results_cannot_substitute_for_the_owners_own_words() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    let account = v.active_key().unwrap();
+    let policy = v.policy(&account, PERSON).unwrap();
+    let mut task = v
+        .new_task(&json!({
+            "chatId":PERSON,"title":"检查导入","businessKey":"owner:import",
+            "source":{"type":"owner_gui","messageIds":[]}
+        }))
+        .unwrap();
+    task["status"] = json!("completed");
+    task["result"] = json!({"summary":"修正列名后导入成功"});
+    v.save_task(&task).unwrap();
+    v.learning_add(&policy, "outcome", s(&task["taskId"]), NOW, None)
+        .unwrap();
+    next(
+        &mut v,
+        &h,
+        &json!({"notes":[
+            {"category":"knowledge","text":"本次修正列名后导入成功","indices":[0],"conflict":false},
+            {"category":"preference","text":"本人偏好手动改列名","indices":[0],"conflict":false}
+        ]})
+        .to_string(),
+    );
+    let pending = v.proposals(&account, None).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["category"], "knowledge");
+    assert_eq!(pending[0]["allowedChatIds"], json!([PERSON]));
+    assert!(v.memories(&account).unwrap().is_empty());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn confirmed_task_outcome_must_still_be_live_complete_and_within_scope() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
@@ -1426,10 +1613,10 @@ fn confirmed_task_outcome_must_still_be_live_complete_and_within_scope() {
 fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombstones() {
     let (dir, h, mut v) = setup();
     let a = v.active_key().unwrap();
-    let original = note(&v, "OK，简洁。", "style", &["om_1"]);
+    let original = note(&v, "OK，简洁。", "preference", &["om_1"]);
     assert!(v.learning_propose(&original).unwrap());
     let repeat = merged(
-        note(&v, " ok 简洁 ", "style", &["om_1", "om_2"]),
+        note(&v, " ok 简洁 ", "preference", &["om_1", "om_2"]),
         &json!({"conflict":true}),
     );
     assert!(v.learning_propose(&repeat).unwrap());
@@ -1442,7 +1629,7 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
     let id = &notes[0]["memoryId"];
     for action in [
         json!({"action":"global"}),
-        json!({"action":"confirm","category":"style"}),
+        json!({"action":"confirm","category":"preference"}),
         json!({"action":"disable","text":"fake"}),
     ] {
         assert_eq!(
@@ -1457,7 +1644,7 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
     call(
         &mut v,
         "memory.manage",
-        json!({"memoryId":id,"action":"confirm","text":"先给结论。","category":"habit"}),
+        json!({"memoryId":id,"action":"confirm","text":"先给结论。","category":"preference"}),
     );
     assert_eq!(
         request(
@@ -1474,7 +1661,7 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
     assert!(applied(&v, GROUP).is_empty());
     assert!(!v.learning_propose(&original).unwrap());
     assert!(
-        !v.learning_propose(&note(&v, "先给结论", "habit", &["om_3"]))
+        !v.learning_propose(&note(&v, "先给结论", "preference", &["om_3"]))
             .unwrap()
     );
     for (op, count) in [("global", 1), ("disable", 0), ("enable", 1), ("chat", 0)] {
@@ -1517,15 +1704,15 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
     drop(v);
     let v = restore(&dir, &h);
     assert!(
-        !v.learning_propose(&note(&v, "改写同一来源", "experience", &["om_2"]))
+        !v.learning_propose(&note(&v, "改写同一来源", "knowledge", &["om_2"]))
             .unwrap()
     );
     assert!(
-        !v.learning_propose(&note(&v, "先给结论。", "style", &["om_new"]))
+        !v.learning_propose(&note(&v, "先给结论。", "preference", &["om_new"]))
             .unwrap()
     );
     assert!(
-        v.learning_propose(&note(&v, "新来源", "experience", &["om_new"]))
+        v.learning_propose(&note(&v, "新来源", "knowledge", &["om_new"]))
             .unwrap()
     );
     assert_eq!(
@@ -1578,7 +1765,7 @@ fn daily_learning_and_weekly_organization_have_independent_slots_and_keep_manual
 
 fn confirmed_row(v: &Service, id: &str, body: &str) -> V {
     merged(
-        note(v, body, "style", &[&format!("om_{id}")]),
+        note(v, body, "preference", &[&format!("om_{id}")]),
         &json!({
             "memoryId":id, "kind":"owner_preference", "trust":"owner",
             "pending":false, "scope":"chat", "allowedChatIds":[PERSON],
@@ -1653,8 +1840,8 @@ fn organization_is_durable_and_one_click_can_only_change_one_confirmed_pair() {
         v.save_memory(&row).unwrap();
     }
     let pending = merged(
-        note(&v, "先给结论，再说明理由。", "style", &["om_p"]),
-        &json!({"memoryId":"pending","pending":true}),
+        note(&v, "先给结论，再说明理由。", "preference", &["om_p"]),
+        &json!({"memoryId":"pending","pending":true,"kind":"owner_preference"}),
     );
     v.save_proposal(&pending).unwrap();
     let before = v.memories(&account).unwrap();
@@ -1711,7 +1898,7 @@ fn organization_is_durable_and_one_click_can_only_change_one_confirmed_pair() {
 
 #[test]
 fn organization_uses_the_whole_library_and_preserves_inferred_categories_and_scope() {
-    let (_dir, h, mut v) = setup();
+    let (dir, h, v) = setup();
     let a = v.active_key().unwrap();
     let mut old = confirmed_row(&v, "old", "先明确问题范围，再制定处理方案。");
     remove(&mut old, &["category", "scope"]);
@@ -1727,6 +1914,8 @@ fn organization_uses_the_whole_library_and_preserves_inferred_categories_and_sco
     new["memoryId"] = json!("new");
     new["allowedChatIds"] = json!([GROUP, PERSON]);
     v.save_memory(&new).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
     let scan = scan_with(&mut v, &h, &["duplicate"]);
     assert_eq!(scan["agent"]["memoryOrganization"]["groups"], 1);
     assert_eq!(items(&scan["agent"]["memories"]).len(), 100);
@@ -1743,11 +1932,11 @@ fn organization_uses_the_whole_library_and_preserves_inferred_categories_and_sco
         json!({"action":"merge","groupId":group["groupId"],"text":"先了解问题范围，再确定应对方法。"}),
     );
     let combined = &out["agent"]["memories"][0];
-    assert_eq!(combined["category"], "experience");
+    assert_eq!(combined["category"], "knowledge");
     assert_eq!(combined["allowedChatIds"], json!([GROUP, PERSON]));
     assert_eq!(v.memories(&a).unwrap().len(), 101);
     assert!(
-        !v.learning_propose(&note(&v, s(&old["text"]), "experience", &["om_later"]))
+        !v.learning_propose(&note(&v, s(&old["text"]), "knowledge", &["om_later"]))
             .unwrap()
     );
     assert!(v.proposals(&a, None).unwrap().is_empty());
@@ -1860,7 +2049,7 @@ fn organization_guards_scope_type_expiry_and_the_full_original_including_its_sou
     let first = confirmed_row(&v, "old", "开会前一天，把议题发到群里。");
     v.save_memory(&first).unwrap();
     for (i, delta) in [
-        json!({"category":"habit"}),
+        json!({"category":"knowledge","kind":"fact"}),
         json!({"scope":"global"}),
         json!({"allowedChatIds":[]}),
         json!({"allowedChatIds":[GROUP,PERSON]}),
@@ -1964,7 +2153,7 @@ fn organization_preserves_distinct_citations_and_cannot_restore_an_owner_deletio
     }
     assert!(!v.db.exists("SELECT 1 FROM agent_memory_source_tombstones WHERE chat_id=? AND message_id='om_direct'",[GROUP]).unwrap());
     assert!(
-        !v.learning_propose(&note(&v, text, "style", &["om_fresh"]))
+        !v.learning_propose(&note(&v, text, "preference", &["om_fresh"]))
             .unwrap()
     );
 }
@@ -2022,7 +2211,7 @@ fn manual_organization_no_eligible_pairs_costs_no_call_and_never_rewrites_pendin
     let account = v.active_key().unwrap();
     let settings = v.learning_config(&account).unwrap();
     let proposal = merged(
-        note(&v, "先核对进度。", "experience", &["om_1"]),
+        note(&v, "先核对进度。", "knowledge", &["om_1"]),
         &json!({"memoryId":"original","pending":true,"updatedAtMs":NOW}),
     );
     v.save_proposal(&proposal).unwrap();
@@ -2033,7 +2222,7 @@ fn manual_organization_no_eligible_pairs_costs_no_call_and_never_rewrites_pendin
         json!({"memoryId":"expired","expiresAtMs":NOW}),
         json!({"memoryId":"old","updatedAtMs":NOW-90*DAY-1}),
         json!({"memoryId":"off","disabled":true,"expiresAtMs":NOW}),
-        json!({"memoryId":"other-category","category":"knowledge","updatedAtMs":NOW-90*DAY}),
+        json!({"memoryId":"other-category","category":"preference","kind":"owner_preference","updatedAtMs":NOW-90*DAY}),
         json!({"memoryId":"other-chat","chatId":GROUP}),
         json!({"memoryId":"selected","source":{"type":"conversation_summary","messageIds":["om_a"]}}),
         json!({"memoryId":"other-selection","source":{"type":"conversation_summary","messageIds":["om_b"]}}),
@@ -2108,7 +2297,7 @@ fn manual_organization_leaves_the_weekly_slot_and_samples_intact() {
     let before = v.learning_view().unwrap();
     assert_eq!(before["ready"], 1);
     let stale = merged(
-        note(&v, "查进度", "experience", &["om_p"]),
+        note(&v, "查进度", "knowledge", &["om_p"]),
         &json!({"memoryId":"first","pending":true,"updatedAtMs":NOW,"expiresAtMs":NOW}),
     );
     v.save_proposal(&stale).unwrap();
@@ -2132,7 +2321,7 @@ fn manual_organization_rejects_stale_clicks_and_rolls_back_failed_scan() {
     let account = v.active_key().unwrap();
     for id in ["original", "copy"] {
         let row = merged(
-            note(&v, "先说结论", "style", &[id]),
+            note(&v, "先说结论", "preference", &[id]),
             &json!({"memoryId":id,"pending":true,"updatedAtMs":NOW}),
         );
         v.save_proposal(&row).unwrap();
@@ -2188,7 +2377,7 @@ fn weekly_organization_publishes_only_confirmed_groups_and_leaves_pending_untouc
         merged(config(true, false), &json!({"weekly":true,"weeklyHour":8})),
     );
     let a = v.active_key().unwrap();
-    let initial = note(&v, "优先查进度。", "experience", &["om_1"]);
+    let initial = note(&v, "优先查进度。", "knowledge", &["om_1"]);
     assert!(v.learning_propose(&initial).unwrap());
     let prior = v.proposals(&a, None).unwrap()[0].clone();
     v.save_proposal(&merged(prior.clone(),&json!({"memoryId":"other","text":"优先 查进度","source":{"messageIds":["om_2"]},"conflict":true}))).unwrap();
@@ -2404,7 +2593,10 @@ fn manual_learning_keeps_chats_separate_and_does_not_absorb_late_replies() {
     assert_eq!(requests.len(), 3);
     for (request, text) in requests[1..].iter().zip(["先给结论", "小组规划"]) {
         let input = parse(s(&request["messages"][1]["content"])).unwrap();
-        assert_eq!(input, json!([{"actual":text,"styleOnly":true,"index":0}]));
+        assert_eq!(
+            input,
+            json!([{"actual":text,"preferenceOnly":true,"index":0}])
+        );
     }
 }
 
@@ -2458,7 +2650,7 @@ fn changed_notification_channel_keeps_separate_proposal_sources() {
         let text =
             format!("项目进度有变化时先同步当前进度再通过{channel}通知项目组成员核对预计完成时间");
         assert!(
-            v.learning_propose(&note(&v, &text, "habit", &[source]))
+            v.learning_propose(&note(&v, &text, "preference", &[source]))
                 .unwrap()
         );
     }
@@ -2474,6 +2666,84 @@ fn changed_notification_channel_keeps_separate_proposal_sources() {
 }
 
 #[test]
+fn typed_learning_hints_fit_with_a_full_batch_including_json_escaping() {
+    let (_dir, _h, mut v) = setup();
+    // Escaped quotes and backslashes cost more in a nested JSON message.
+    for i in 0..10 {
+        let category = if i % 2 == 0 {
+            "knowledge"
+        } else {
+            "preference"
+        };
+        let text = format!("{i}{}", "\"\\\n".repeat(40));
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":PERSON,"category":category,"text":text,
+            "expiresAtMs":null,"allowedChatIds":[PERSON]}),
+        );
+    }
+    let job = json!({"accountKey":v.active_key().unwrap(),"chatId":PERSON});
+    let mut messages = v.learning_prompt(&job, &json!([])).unwrap();
+    let mut body = parse(s(&messages[1]["content"])).unwrap();
+    let existing = body["existing"].take();
+    assert!(items(&existing).len() >= 2 && items(&existing).len() < 10);
+    assert!(json!(existing.to_string()).to_string().len() <= learning::HINT_BYTES + 4);
+    // Reserve the entire sample and hint budgets, even if the last note
+    // did not fit. Count the actual envelope, prompt and current tool.
+    body["existing"] = json!([]);
+    messages[1]["content"] = json!(body.to_string());
+    let frame = json!({"messages":messages,"tools":tools(Some("memory_search"))});
+    assert!(frame.to_string().len() + learning::SAMPLE_BYTES + learning::HINT_BYTES <= MODEL_BYTES);
+}
+
+#[test]
+fn learning_preserves_identical_text_in_both_categories_without_sharing_other_chats() {
+    let (_dir, h, mut v) = setup();
+    enable(&mut v);
+    let text = "先核实再同步";
+    let save = |v: &mut Service, category: &str, text: &str, ids: V, scope: &str| {
+        call(
+            v,
+            "memory.save",
+            json!({"chatId":GROUP,"category":category,"text":text,
+            "expiresAtMs":null,"allowedChatIds":ids,"scope":scope}),
+        );
+    };
+    save(&mut v, "knowledge", text, json!([PERSON]), "chat");
+    // A shared rule cannot suppress a preference in another chat.
+    let preference = note(&v, text, "preference", &["om_new"]);
+    assert!(v.learning_propose(&preference).unwrap());
+    save(&mut v, "preference", text, json!([]), "global");
+    save(&mut v, "knowledge", text, json!([PERSON]), "chat");
+    save(
+        &mut v,
+        "preference",
+        "未授权给本会话",
+        json!([GROUP]),
+        "chat",
+    );
+    save(&mut v, "knowledge", "仅保存", json!([]), "chat");
+    h.feed(&mut v, mine("om_1", "好的"));
+    next(&mut v, &h, r#"{"notes":[]}"#);
+    let request = h.requests.lock().unwrap()[0].clone();
+    let instruction = s(&request["messages"][0]["content"]);
+    assert!(instruction.contains("同类内排重"));
+    assert!(instruction.contains("knowledge（知识库）"));
+    assert!(instruction.contains("preference（个人偏好）"));
+    let data = parse(s(&request["messages"][1]["content"])).unwrap();
+    assert_eq!(
+        data["existing"],
+        json!([
+            {"category":"knowledge","text":text},
+            {"category":"preference","text":text}
+        ])
+    );
+    assert!(!v.learning_propose(&preference).unwrap());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merged() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
@@ -2483,33 +2753,41 @@ fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merg
         call(
             &mut v,
             "memory.save",
-            json!({"chatId":chat,"category":"style","text":text,"expiresAtMs":null,"allowedChatIds":[chat]}),
+            json!({"chatId":chat,"category":"preference","text":text,"expiresAtMs":null,"allowedChatIds":[chat]}),
         );
     }
     h.feed(&mut v, mine("om_1", "好的"));
     next(
         &mut v,
         &h,
-        r#"{"notes":[{"category":"style","text":"喜欢简短回复，先给出结论","conflict":false,"indices":[0]}]}"#,
+        r#"{"notes":[{"category":"preference","text":"喜欢简短回复，先给出结论","conflict":false,"indices":[0]}]}"#,
     );
     let input = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
-    assert_eq!(input["existing"], json!([saved]));
+    assert_eq!(
+        input["existing"],
+        json!([{"category":"preference","text":saved}])
+    );
     assert_eq!(input["samples"][0]["actual"], "好的");
     assert_eq!(v.learning_view().unwrap()["ready"], 0);
     assert!(v.proposals(&account, None).unwrap().is_empty());
-    let first = note(&v, "核实进度，然后同步风险", "experience", &["om_2"]);
-    let reworded = note(&v, "核实进度，再同步风险。", "habit", &["om_3"]);
+    let first = note(&v, "核实进度，然后同步风险", "knowledge", &["om_2"]);
+    let reworded = note(&v, "核实进度，再同步风险。", "knowledge", &["om_3"]);
     assert!(v.learning_propose(&first).unwrap());
     assert!(v.learning_propose(&reworded).unwrap());
     let pending = v.proposals(&account, None).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0]["observations"], 2);
     assert!(
-        v.learning_propose(&note(&v, "不喜欢简短回复，先给出结论", "style", &["om_4"]))
-            .unwrap()
+        v.learning_propose(&note(
+            &v,
+            "不喜欢简短回复，先给出结论",
+            "preference",
+            &["om_4"]
+        ))
+        .unwrap()
     );
     let other = merged(
-        note(&v, saved, "habit", &["om_5"]),
+        note(&v, saved, "preference", &["om_5"]),
         &json!({"chatId":GROUP}),
     );
     assert!(v.learning_propose(&other).unwrap());
@@ -2528,7 +2806,7 @@ fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_catego
     let (_dir, _host, mut v) = setup();
     let a = v.active_key().unwrap();
     let active = |v: &Service, c: &str| learning::applicable(v.memories(&a).unwrap(), c, v.now());
-    v.learning_propose(&note(&v, "核实进度再同步", "experience", &["om_scoped"]))
+    v.learning_propose(&note(&v, "核实进度再同步", "knowledge", &["om_scoped"]))
         .unwrap();
     let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
     for invalid in [
@@ -2562,23 +2840,53 @@ fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_catego
     assert_eq!(saved["source"]["messageIds"], json!(["om_scoped"]));
     assert_eq!(saved["allowedChatIds"], json!([GROUP]));
 
-    v.learning_propose(&note(&v, "回复偏好", "experience", &["om_other"]))
+    v.learning_propose(&note(&v, "回复偏好", "knowledge", &["om_other"]))
         .unwrap();
     let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
     call(
         &mut v,
         "memory.manage",
-        json!({"memoryId":id,"action":"confirm","category":"style","text":"先给结论","scope":"global","allowedChatIds":[]}),
+        json!({"memoryId":id,"action":"confirm","category":"preference","text":"先给结论","scope":"global","allowedChatIds":[]}),
     );
     assert_eq!(active(&v, PERSON)[0]["text"], "先给结论");
     assert_eq!(active(&v, GROUP).len(), 2);
 }
 
 #[test]
+fn legacy_categories_are_upgraded_on_disk_but_rejected_on_new_writes() {
+    let (_dir, _h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    v.learning_propose(&note(&v, "先核对依据", "knowledge", &["om_old"]))
+        .unwrap();
+    let waiting = v.proposals(&account, None).unwrap();
+    let id = &waiting[0]["memoryId"];
+    for input in [
+        json!({"category":"style"}),
+        json!({"category":"habit"}),
+        json!({"category":"experience"}),
+        json!({"kind":"relationship"}),
+        json!({"category":"knowledge","kind":"owner_preference"}),
+    ] {
+        let create = json!({"chatId":PERSON,"text":"先核对依据","allowedChatIds":[PERSON],"expiresAtMs":null});
+        assert_eq!(
+            request(&mut v, "memory.save", merged(create, &input))["ok"],
+            false
+        );
+        let confirm = json!({"action":"confirm","memoryId":id,"text":"核对依据"});
+        assert_eq!(
+            request(&mut v, "memory.manage", merged(confirm, &input))["ok"],
+            false
+        );
+    }
+    assert!(v.memories(&account).unwrap().is_empty());
+    assert_eq!(v.proposals(&account, None).unwrap(), waiting);
+}
+
+#[test]
 fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
     let (_dir, _host, mut v) = setup();
     let a = v.active_key().unwrap();
-    let save = json!({"chatId":PERSON,"category":"habit","text":"预约时给两个时间","expiresAtMs":null,"allowedChatIds":[],"scope":"global"});
+    let save = json!({"chatId":PERSON,"category":"preference","text":"预约时给两个时间","expiresAtMs":null,"allowedChatIds":[],"scope":"global"});
     for bad in [
         json!({"category":"knowledge"}),
         json!({"scope":"typo"}),
@@ -2615,7 +2923,7 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
 fn editing_a_disabled_memory_keeps_it_disabled_until_explicitly_enabled() {
     let (_dir, _host, mut v) = setup();
     let a = v.active_key().unwrap();
-    let save = json!({"chatId":PERSON,"category":"habit","text":"简洁答复","scope":"chat","allowedChatIds":[PERSON],"expiresAtMs":null});
+    let save = json!({"chatId":PERSON,"category":"preference","text":"简洁答复","scope":"chat","allowedChatIds":[PERSON],"expiresAtMs":null});
     call(&mut v, "memory.save", save.clone());
     let id = v.memories(&a).unwrap()[0]["memoryId"].clone();
     call(
@@ -2651,7 +2959,7 @@ fn restore_selected_memory_scope_after_global_use_and_a_text_edit() {
     let (_dir, _host, mut v) = setup();
     let a = v.active_key().unwrap();
     for ids in [json!([GROUP]), json!([PERSON, GROUP]), json!([])] {
-        let save = json!({"chatId":PERSON,"category":"style","text":"先讲重点","scope":"chat","allowedChatIds":ids,"expiresAtMs":null});
+        let save = json!({"chatId":PERSON,"category":"preference","text":"先讲重点","scope":"chat","allowedChatIds":ids,"expiresAtMs":null});
         call(&mut v, "memory.save", save.clone());
         let id = v.memories(&a).unwrap()[0]["memoryId"].clone();
         call(

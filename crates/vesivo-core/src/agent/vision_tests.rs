@@ -322,8 +322,16 @@ fn group_image_after_an_owner_question_cannot_enable_automatic_delivery() {
     let previous = first(&v);
     assert_eq!(previous["status"], "waiting_owner");
     assert!(previous["question"].is_string());
-    h.push(answer("我核对一下。"));
+    h.decide(answer(
+        r#"{"basis":"resolved","followUpId":"om_more","facts":[]}"#,
+    ));
+    h.push(answer("截图里标出的是第二栏。"));
     h.feed(&mut v, photo(GROUP, "om_more"));
+    let check = h.decision_requests.lock().unwrap()[1].clone();
+    assert_eq!(check["images"][0]["messageId"], "om_more");
+    let data = parse(s(&check["messages"][1]["content"])).unwrap();
+    assert_eq!(data["openQuestion"]["followUpId"], "om_more");
+    assert_eq!(data["latestMessageId"], "om_ask");
     assert_eq!(h.writes(), 0);
     assert_eq!(seen(&h), vec![json!("om_more")]);
     let draft = approval(&v);
@@ -649,6 +657,11 @@ fn a_late_caption_reopens_a_visual_question_or_skip_but_not_a_declined_draft() {
         h.feed(&mut v, photo(PERSON, "om_picture"));
         let old = first(&v);
         assert_eq!(old["status"], "waiting_owner");
+        if old["question"].is_string() {
+            h.decide(answer(
+                r#"{"basis":"resolved","followUpId":"om_explain","facts":[]}"#,
+            ));
+        }
         h.push(answer("第二栏显示的是未提交。"));
         h.feed(&mut v, incoming(PERSON, "om_explain", "请看第二栏的状态"));
         let a = approval(&v);
@@ -818,8 +831,15 @@ fn large_turn_orders_all_images_and_combines_both_captions_in_a_single_auto_repl
     assert_eq!(h.count(), 3, "{t}");
     assert_eq!(h.image_reads.lock().unwrap().len(), 6);
     assert_eq!(h.writes(), 1, "{t}");
-    assert_eq!(t["usage"]["modelCalls"], 3);
-    assert_eq!(t["usage"]["tokens"], 450);
+    assert_eq!(h.checks(), 1);
+    assert_eq!(h.fact_requests.lock().unwrap().len(), 1);
+    assert_eq!(t["usage"]["modelCalls"], 5);
+    assert_eq!(t["usage"]["tokens"], 450 + 50 + 50);
+    let decision = h.decision_requests.lock().unwrap()[0].clone();
+    assert!(decision["images"].is_null());
+    let input = parse(s(&decision["messages"][1]["content"])).unwrap();
+    assert_eq!(input["imageCount"], 6);
+    assert_eq!(items(&input["imageAnalysis"]).len(), 2);
     let calls = h.requests.lock().unwrap();
     for (call, start, end) in [(&calls[0], 0, 4), (&calls[1], 4, 6)] {
         assert_eq!(call["tools"], json!([]));

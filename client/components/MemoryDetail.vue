@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
-import { canUseGlobal, category, memorySourceLabel, scopeLabel } from '../memory';
+import { canUseGlobal, memorySourceLabel, scopeLabel } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -12,10 +12,11 @@ import Toggle from './Toggle.vue';
 const props = defineProps<{ memory: AgentMemory; ready:boolean; latestItems:()=>Promise<AgentMemory[]|undefined> }>();
 const emit = defineEmits<{close: []; edit: []; remove: []}>();
 const client = useClientStore();
+const busy = computed(() => client.busyFor('memory'));
 const openRange = ref(false);
 const openSources = ref(false);
 const actionError = ref<string|null>(null);
-const locked = computed(()=>client.busy || !props.ready);
+const locked = computed(()=>busy.value || !props.ready);
 let closed = false;
 onBeforeUnmount(()=>{closed=true;});
 const expired = computed(() => props.memory.expiresAtMs != null && props.memory.expiresAtMs <= client.now);
@@ -47,7 +48,7 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
     <section class="memory-detail">
       <header class="dlg-title">
         <h2 aria-hidden="true">记忆详情</h2>
-        <MemoryTypeTag :type="category(memory)"/>
+        <MemoryTypeTag :type="memory.category"/>
         <button aria-label="关闭" class="cross" @click="emit('close')"><Icon name="x"/></button>
       </header>
       <p class="memory-body vs-preserve-text">{{memory.text}}</p>
