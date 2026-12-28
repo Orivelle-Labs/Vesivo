@@ -4909,6 +4909,7 @@ dependencies = [
  "lopdf",
  "objc2",
  "objc2-foundation",
+ "png",
  "quick-xml",
  "rawzip",
  "regex",

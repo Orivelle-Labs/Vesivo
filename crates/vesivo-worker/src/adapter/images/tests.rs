@@ -5,6 +5,9 @@ use fixture::Fixture;
 #[cfg(any(windows, target_os = "macos"))]
 const PNG: &[u8] = include_bytes!("../../../../../src-tauri/icons/icon.png");
 
+#[cfg(any(windows, target_os = "macos"))]
+mod large;
+
 #[test]
 fn vision_download_arguments_are_fixed_and_only_allow_user_message_images() {
     let mut p = json!({"messageId":"om_fixture","imageKey":"img_v3_fixture"});

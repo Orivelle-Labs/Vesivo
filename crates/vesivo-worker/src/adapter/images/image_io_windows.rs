@@ -1,6 +1,10 @@
 //! Keep the worker's WinRT objects and all encoded and decoded bytes in memory.
 //! Only the PDF renderer may supply a stream without the image signature check.
-use super::{MAX_SOURCE, vision::MAX_JPEG};
+use super::{
+    MAX_SOURCE,
+    limits::{self, Format, ImageError, ImageError::Decode, static_png},
+    vision::MAX_JPEG,
+};
 use ::windows::{
     Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions},
     Foundation::{PropertyType, PropertyValue},
@@ -21,6 +25,12 @@ use zeroize::Zeroize;
 #[cfg(test)]
 #[path = "image_io_windows/tests.rs"]
 mod tests;
+
+impl From<::windows::core::Error> for ImageError {
+    fn from(_: ::windows::core::Error) -> Self {
+        Decode
+    }
+}
 
 // Thread-affine even though the decoder itself is agile. The service runs on
 // blocking workers and the desktop can independently request a smaller image.
@@ -79,7 +89,11 @@ fn read(stream: &Stream, limit: usize) -> Option<Vec<u8>> {
 }
 
 pub(in crate::adapter) fn jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
-    image(bytes, MAX_JPEG, &[(2048, 0.89), (1600, 0.80), (1200, 0.74)])
+    normalize(bytes, MAX_JPEG).ok()
+}
+
+pub(super) fn normalize(bytes: &[u8], limit: usize) -> Result<Vec<u8>, ImageError> {
+    image(bytes, limit, &[(2048, 0.89), (1600, 0.80), (1200, 0.74)])
 }
 
 pub(super) fn smaller(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -94,95 +108,63 @@ pub(super) fn smaller(bytes: &[u8]) -> Option<Vec<u8>> {
             (640, 0.67),
         ],
     )
-}
-
-// Some Windows codecs expose only the first frame of an animated container.
-// Reject APNG's animation control chunk before the first IDAT, even on these hosts.
-fn static_png(mut chunks: &[u8]) -> bool {
-    while let Some(header) = chunks.get(..8) {
-        match &header[4..] {
-            b"acTL" | b"IEND" => return false,
-            b"IDAT" => return true,
-            _ => (),
-        }
-        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
-        let Some(rest) = len.checked_add(12).and_then(|n| chunks.get(n..)) else {
-            return false;
-        };
-        chunks = rest;
-    }
-    false
-}
-
-fn decoder_id(bytes: &[u8]) -> Option<GUID> {
-    if bytes.starts_with(&[255, 216, 255]) {
-        BitmapDecoder::JpegDecoderId()
-    } else if let Some(chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
-        if !static_png(chunks) {
-            return None;
-        }
-        BitmapDecoder::PngDecoderId()
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        if bytes.get(12..16) == Some(b"VP8X") && bytes.get(20)? & 2 != 0 {
-            return None;
-        }
-        BitmapDecoder::WebpDecoderId()
-    } else if matches!(
-        bytes.get(4..12),
-        Some(b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypavif")
-    ) {
-        BitmapDecoder::HeifDecoderId()
-    } else if matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) {
-        BitmapDecoder::GifDecoderId()
-    } else {
-        return None;
-    }
     .ok()
 }
 
-fn image(bytes: &[u8], limit: usize, scales: &[(u32, f32)]) -> Option<Vec<u8>> {
+fn decoder_id(bytes: &[u8]) -> Result<GUID, ImageError> {
+    Ok(match limits::format(bytes)? {
+        Format::Jpeg => BitmapDecoder::JpegDecoderId()?,
+        Format::Png => {
+            static_png(&bytes[8..])?;
+            BitmapDecoder::PngDecoderId()?
+        }
+        Format::Webp => {
+            if bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).ok_or(Decode)? & 2 != 0 {
+                return Err(ImageError::Frames);
+            }
+            BitmapDecoder::WebpDecoderId()?
+        }
+        Format::Heif => BitmapDecoder::HeifDecoderId()?,
+        Format::Gif => BitmapDecoder::GifDecoderId()?,
+    })
+}
+
+fn image(bytes: &[u8], limit: usize, scales: &[(u32, f32)]) -> Result<Vec<u8>, ImageError> {
     if bytes.len() as u64 > MAX_SOURCE {
-        return None;
+        return Err(Decode);
     }
-    let _apartment = Apartment::enter()?;
+    let _apartment = Apartment::enter().ok_or(Decode)?;
     let id = decoder_id(bytes)?;
-    let stream = input(bytes)?;
+    let stream = input(bytes).ok_or(Decode)?;
     transcode(&stream, id, limit, scales)
 }
 
-fn valid_size(width: u32, height: u32) -> bool {
-    (1..=32768).contains(&width)
-        && (1..=32768).contains(&height)
-        && u64::from(width) * u64::from(height) <= 64_000_000
-}
-
-fn transcode(stream: &Stream, id: GUID, limit: usize, scales: &[(u32, f32)]) -> Option<Vec<u8>> {
-    let decoder = BitmapDecoder::CreateWithIdAsync(id, stream)
-        .ok()?
-        .join()
-        .ok()?;
-    let (w, h) = (decoder.PixelWidth().ok()?, decoder.PixelHeight().ok()?);
-    if decoder.FrameCount().ok()? != 1 || !valid_size(w, h) {
-        return None;
-    }
+fn transcode(
+    stream: &Stream,
+    id: GUID,
+    limit: usize,
+    scales: &[(u32, f32)],
+) -> Result<Vec<u8>, ImageError> {
+    let decoder = BitmapDecoder::CreateWithIdAsync(id, stream)?.join()?;
+    let (w, h) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
+    limits::frames(decoder.FrameCount()?.into())?;
+    limits::dimensions(w.into(), h.into())?;
     let oriented = (
-        decoder.OrientedPixelWidth().ok()?,
-        decoder.OrientedPixelHeight().ok()?,
+        decoder.OrientedPixelWidth()?,
+        decoder.OrientedPixelHeight()?,
     );
     if oriented != (w, h) && oriented != (h, w) {
-        return None;
+        return Err(Decode);
     }
     for &(bound, quality) in scales {
         // Scaling precedes EXIF orientation. The encoder consumes the rotated shape.
         let side = w.max(h);
         let scale = |n: u32| ((n * side.min(bound) + side / 2) / side).max(1);
         let (width, height) = (scale(w), scale(h));
-        let transform = BitmapTransform::new().ok()?;
-        transform.SetScaledWidth(width).ok()?;
-        transform.SetScaledHeight(height).ok()?;
-        transform
-            .SetInterpolationMode(BitmapInterpolationMode::Fant)
-            .ok()?;
+        let transform = BitmapTransform::new()?;
+        transform.SetScaledWidth(width)?;
+        transform.SetScaledHeight(height)?;
+        transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
         let mut pixels = decoder
             .GetPixelDataTransformedAsync(
                 BitmapPixelFormat::Bgra8,
@@ -190,14 +172,11 @@ fn transcode(stream: &Stream, id: GUID, limit: usize, scales: &[(u32, f32)]) -> 
                 &transform,
                 ExifOrientationMode::RespectExifOrientation,
                 ColorManagementMode::ColorManageToSRgb,
-            )
-            .ok()?
-            .join()
-            .ok()?
-            .DetachPixelData()
-            .ok()?;
+            )?
+            .join()?
+            .DetachPixelData()?;
         if pixels.len() != width as usize * height as usize * 4 {
-            return None;
+            return Err(Decode);
         }
         for pixel in pixels.chunks_exact_mut(4) {
             let white = 255 - pixel[3];
@@ -213,16 +192,17 @@ fn transcode(stream: &Stream, id: GUID, limit: usize, scales: &[(u32, f32)]) -> 
         };
         let output = encode(width, height, &pixels, quality);
         pixels[..].zeroize();
-        let output = output.ok()?;
-        if output.Size().ok()? <= limit as u64 {
-            let bytes = read(&output, limit)?;
+        let output = output?;
+        if output.Size()? <= limit as u64 {
+            let bytes = read(&output, limit).ok_or(Decode)?;
             return (bytes.len() >= 32
                 && bytes.starts_with(&[255, 216, 255])
                 && bytes.ends_with(&[255, 217]))
-            .then_some(bytes);
+            .then_some(bytes)
+            .ok_or(Decode);
         }
     }
-    None
+    Err(ImageError::EncodeSize)
 }
 
 fn encode(width: u32, height: u32, pixels: &[u8], quality: f32) -> WinResult<Stream> {
@@ -288,7 +268,7 @@ impl PdfRaster {
         page.Close().ok()?;
         let output = output?;
         let id = BitmapDecoder::PngDecoderId().ok()?;
-        transcode(&output, id, MAX_JPEG, &[(1600, 0.82), (1200, 0.70)])
+        transcode(&output, id, MAX_JPEG, &[(1600, 0.82), (1200, 0.70)]).ok()
     }
 }
 
