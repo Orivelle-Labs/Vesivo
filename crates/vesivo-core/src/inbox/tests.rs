@@ -176,6 +176,7 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
     r["data"].clone()
 }
 mod accounts;
+mod pagination;
 mod quotes;
 mod read_status;
 mod retention;

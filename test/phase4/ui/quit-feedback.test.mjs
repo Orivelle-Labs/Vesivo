@@ -99,6 +99,15 @@ test('owned Feishu users can resume manual finite reading without a model while 
   }
   client.snapshot = { ...s, runtime:{...s.runtime,paused:false,inbox:{}},readGrants:[{scope:'global',automatic:true,decision:'allowed',expiresAtMs:null}] };
   assert.match(await shell(true), /自主代理.*已暂停.*自动收集.*运行中/);
+  const updateInbox = error => {
+    client.snapshot = { ...client.snapshot, runtime: { ...client.snapshot.runtime, inbox: { error } } };
+  };
+  updateInbox('部分会话暂时无法读取');
+  assert.match(await shell(true), /title="部分会话暂时无法读取".*is-warning.*自动收集.*异常/);
+  updateInbox(null);
+  const resumed = await shell(true);
+  assert.match(resumed, /自动收集.*运行中/);
+  assert.doesNotMatch(resumed, /部分会话暂时无法读取/);
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false, activeReads: 1 } };
   assert.equal(client.runtimeLabel, '正在读取消息');
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false } };
