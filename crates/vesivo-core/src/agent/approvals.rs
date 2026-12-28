@@ -202,7 +202,7 @@ impl Service {
                     && a["policyId"] == p["policyId"]
                     && a["policyVersion"] == p["version"]
                     && a["status"] == status
-                    && (name != "messages_reply"
+                    && (!reply_action(name)
                         || a["turn"] == reply_turn(t) && a["callId"] == t["pendingCalls"][0]["id"])
                     && n(&a["expiresAtMs"]) > self.now()
                     && a["informationVersion"] == n(&t["informationVersion"])
@@ -212,6 +212,17 @@ impl Service {
     pub(super) fn authorize_tool(&self, t: &V, name: &str, args: &V, expected: &V) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
         let a = self.matching_approval(t, name, args, &p, "approved")?;
+        if name == "messages_react" {
+            allow(
+                a["status"] == "approved"
+                    && integer(&a["approvedAtMs"], n(&a["createdAtMs"]), self.now())
+                    && self.now() - reply_review_start(t, n(&t["lastMessageMs"])) <= 6 * HOUR,
+                "表情回应需要你逐条确认。",
+            )?;
+            self.check_reaction_approval(t, &p, &a)?;
+            self.check_reply_sources(t, &a)?;
+            return Ok(json!({"policy":p,"approval":a,"automatic":null}));
+        }
         let mut automatic = V::Null;
         // Only a bounded exception may be requested. Other failures cannot be
         // overridden by merely adding an approval.
@@ -416,8 +427,8 @@ impl Service {
         let p = &ctx["policy"];
         let name = s(&ctx["toolName"]);
         let args = &ctx["arguments"];
-        if matches!(name, "messages_reconcile" | "calendar_reconcile") {
-            let pol = if name == "messages_reconcile" {
+        if reply_receipt(name) || name == "calendar_reconcile" {
+            let pol = if reply_receipt(name) {
                 self.receipt_base(t, Some(p))?
             } else {
                 self.agent_base(t, Some(p), true)?
@@ -454,10 +465,10 @@ impl Service {
         if a.is_null() {
             a = json!({"approvalId":self.id(),"taskId":t["taskId"],"chatId":t["chatId"],"toolName":name,"arguments":args,"digest":call_digest(name,args),"createdAtMs":self.now(),
                 "policyId":p["policyId"],"policyVersion":p["version"],"expiresAtMs":policy_deadline(p).min(self.now()+600000),"status":"pending","reason":reason,"informationVersion":t["informationVersion"]});
-            if name == "messages_reply" {
+            if reply_action(name) {
                 a["turn"] = json!(reply_turn(t));
                 a["callId"] = t["pendingCalls"][0]["id"].clone();
-                if is_inbox(t) && reply_draft(t, p) {
+                if is_inbox(t) && (name == "messages_react" || reply_draft(t, p)) {
                     let limit = reply_review_start(t, n(&t["lastMessageMs"])) + 6 * HOUR;
                     a["expiresAtMs"] = json!(limit.min(n(&a["expiresAtMs"])));
                 }
@@ -605,7 +616,7 @@ impl Service {
                 && t["source"]["type"] == "message"
                 && !yes(&t["bodyDeleted"])
                 && t["ownerReview"].is_null()
-                && a["toolName"] == "messages_reply"
+                && reply_action(s(&a["toolName"]))
                 && args["chatId"] == t["chatId"]
                 && !self.uncertain(id)?,
             "草稿已变化，请重新核对。",
@@ -635,7 +646,7 @@ impl Service {
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
         t["draftCheck"] = json!({"version":t["informationVersion"],"at":self.now()});
         let mut fresh =
-            self.request_approval(t, p, "messages_reply", &a["arguments"], s(&a["reason"]))?;
+            self.request_approval(t, p, s(&a["toolName"]), &a["arguments"], s(&a["reason"]))?;
         if a.get("previousDraft").is_some() || a.get("rewriteFailed").is_some() {
             extend(&mut fresh, selected(a, &["previousDraft", "rewriteFailed"]));
             self.save_approval(&fresh, s(&t["accountKey"]))?;
@@ -672,7 +683,7 @@ impl Service {
         allow(
             a["status"] == "pending"
                 && if recheck {
-                    a["toolName"] == "messages_reply"
+                    reply_action(s(&a["toolName"]))
                         && (1..=self.now()).contains(&n(&a["expiresAtMs"]))
                 } else {
                     n(&a["expiresAtMs"]) > self.now()
@@ -686,7 +697,7 @@ impl Service {
                 && !yes(&p["revoked"])
                 && yes(&p["enabled"])
                 && (!yes(&p["takenOver"])
-                    || !is_reply_task(&t) && a["toolName"] != "messages_reply")
+                    || !is_reply_task(&t) && !reply_action(s(&a["toolName"])))
                 && p["version"] == a["policyVersion"]
                 && p["policyId"] == a["policyId"]
                 && policy_deadline(&p) > self.now()
@@ -698,22 +709,27 @@ impl Service {
         )?;
         let approved = params["decision"] == "approve";
         let send = approved && a["toolName"] == "messages_reply";
+        let reaction = a["toolName"] == "messages_react";
         valid(
-            send || rewrite || params.get("replyText").is_none() && params.get("review").is_none(),
+            send || rewrite && a["toolName"] == "messages_reply"
+                || !rewrite && params.get("replyText").is_none() && params.get("review").is_none(),
             "仅确认回复时可修改正文。",
         )?;
-        if send || recheck || rewrite {
+        if send || recheck || rewrite || approved && reaction {
             self.agent_base(&t, Some(&p), true)?;
+            if reaction {
+                self.check_reaction_approval(&t, &p, &a)?;
+            }
             let call = &t["pendingCalls"][0];
             allow(
                 call["name"] == a["toolName"]
                     && stable_id(&call["id"])
-                    && call_digest("messages_reply", &call["arguments"]) == a["digest"]
+                    && call_digest(s(&a["toolName"]), &call["arguments"]) == a["digest"]
                     && (a.get("callId").is_none()
                         || a["callId"] == call["id"] && a["turn"] == reply_turn(&t)),
                 "草稿已变化，请重新核对。",
             )?;
-            if recheck || rewrite {
+            if recheck || rewrite || reaction {
                 allow(
                     items(&t["pendingCalls"]).len() == 1
                         && approvals
@@ -728,11 +744,11 @@ impl Service {
                     return self.recheck_draft(&mut t, &p, &a);
                 }
             }
-            if !rewrite && is_reply_task(&t) && a.get("sourceVersion").is_some() {
+            if !rewrite && !reaction && is_reply_task(&t) && a.get("sourceVersion").is_some() {
                 self.check_reply_sources(&t, &a)?;
             }
             allow(
-                !reply_draft(&t, &p)
+                !(reaction || reply_draft(&t, &p))
                     || !is_inbox(&t)
                     || self.now() - reply_review_start(&t, n(&t["lastMessageMs"])) <= 6 * HOUR,
                 "来信已超过 6 小时，请核对后重新起草。",
@@ -807,11 +823,15 @@ impl Service {
                 &mut t,
                 json!({"status":"paused","reason":"本人未批准此动作，任务已暂停。","pauseSource":"owner"}),
             );
-            if a["toolName"] == "messages_reply" && (is_inbox(&t) || !t["focusDraft"].is_null()) {
+            if reply_action(s(&a["toolName"])) && (is_inbox(&t) || !t["focusDraft"].is_null()) {
                 hold_for_owner(
                     &mut t,
                     "declined",
-                    "已放弃这份草稿，来信仍待处理。",
+                    if reaction {
+                        "未添加表情，来信仍待处理。"
+                    } else {
+                        "已放弃这份草稿，来信仍待处理。"
+                    },
                     self.now(),
                 );
                 self.save_context(s(&t["taskId"]), &json!([]))?

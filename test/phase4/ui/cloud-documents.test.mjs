@@ -62,16 +62,19 @@ test('automatic delivery explains missing reaction access without making it a se
   });
   const f=mount(t,'AgentDialog',{},client);
   assert.match(await f.html(), /补充表情回应权限后，才能自动发送/);
+  assert.match(await f.html(), /表情回应始终等你确认/);
   assert.doesNotMatch(await f.html(), /aria-label="[^"]*表情回应|im:message/);
   client.missingFeishuPermissions.reactions=false;
   assert.doesNotMatch(await f.html(), /补充表情回应权限/);
+  assert.match(await f.html(), /已有草稿和表情回应仍需确认/);
   client.conversationPanel={kind:'drafts'};
   const start=mount(t,'AgentDialog',{},client);
   assert.match(start.ui.description.value, /你的表情回应/);
-  assert.match(start.ui.description.value, /新消息将按回复范围自动发送/);
+  assert.match(start.ui.description.value, /文字回复将按范围自动发送。表情回应始终等你确认/);
   client.missingFeishuPermissions.reactions=true;
   assert.match(start.ui.description.value, /补充表情回应权限后，才能自动发送/);
-  assert.doesNotMatch(start.ui.description.value, /新消息将按回复范围自动发送/);
+  assert.doesNotMatch(start.ui.description.value, /文字回复将按范围自动发送/);
+  assert.match(start.ui.description.value, /表情回应始终等你确认/);
 });
 
 test('cloud reading cannot be enabled without a model but can still be turned off unless busy', async t => {

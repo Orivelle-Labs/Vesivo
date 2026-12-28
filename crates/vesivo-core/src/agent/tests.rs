@@ -68,6 +68,8 @@ struct Mock {
     reaction_pages: Mutex<VecDeque<V>>,
     reactions: Mutex<V>,
     reaction_failure: Mutex<V>,
+    reaction_writes: Mutex<Vec<V>>,
+    reaction_result: Mutex<V>,
     missing_reaction_scope: AtomicBool,
     sent: Mutex<Vec<V>>,
     cloud_calls: Mutex<Vec<V>>,
@@ -258,6 +260,26 @@ impl Host for Mock {
                 )
             }
             "messageReadStatus" => ok(self.read_status.lock().unwrap().clone()),
+            "addMessageReaction" => {
+                assert_eq!(p["userOpenId"], OWNER);
+                assert_eq!(p["dryRun"], false);
+                let mid = s(&p["messageId"]);
+                assert!(
+                    self.incoming
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["messageId"] == mid && m["sender"]["id"] == PEER)
+                );
+                self.reaction_writes.lock().unwrap().push(p.clone());
+                let result = self.reaction_result.lock().unwrap().clone();
+                if !result.is_null() {
+                    return Ok(result);
+                }
+                let action = json!({"emojiType":p["emojiType"],"actionTimeMs":self.now()});
+                self.reactions.lock().unwrap()[mid] = json!([action]);
+                ok(merged(action, &json!({"messageId":mid})))
+            }
             "messageReactions" => {
                 assert_eq!(p["userOpenId"], OWNER);
                 assert!((1..=20).contains(&items(&p["messageIds"]).len()));
@@ -2267,6 +2289,8 @@ mod cloud_tests;
 mod focus_tests;
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+#[path = "reaction_draft_tests.rs"]
+mod reaction_draft_tests;
 #[path = "reaction_tests.rs"]
 mod reaction_tests;
 #[path = "rewrite_tests.rs"]

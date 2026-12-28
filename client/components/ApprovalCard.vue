@@ -14,6 +14,8 @@ const client = useClientStore();
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
 const editing = ref(false), declining = ref(false), buffer = ref('');
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
+// Reactions may only be confirmed alongside their bound conversation turn.
+const isReaction = computed(() => props.approval.toolName === 'messages_react');
 const marker = '\n\n（由 Vesivo 代回复）';
 function replyBodyError(text: string) {
   if (!text.trim()) return '请填写回复正文。';
@@ -50,7 +52,7 @@ const instructionEditor = ref<HTMLTextAreaElement>();
 const rewriteButton = ref<HTMLButtonElement>();
 const tooLong = computed(() => new TextEncoder().encode(instruction.value.trim()).length > 1000);
 function show() {
-  if (revising.value || submitting.value) return;
+  if (isReaction.value || revising.value || submitting.value) return;
   if (!props.inline && !props.taskView) body.value = original.value.slice(0, original.value.length - suffix.value.length);
   if (!props.inline && !props.taskView) learn.value = true;
   reviewed.value = false; open.value = true;
@@ -138,7 +140,7 @@ function saveDraft() {
 function decline() { declining.value = true; }
 defineExpose({simple,show,decline,enabled,canDecide});
 async function decide(decision: 'approve' | 'reject', direct = false) {
-  if (revising.value || submitting.value) return;
+  if (isReaction.value || revising.value || submitting.value) return;
   if (decision === 'approve' && !enabled.value) return;
   if (direct && simple.value && !open.value) reviewed.value = true;
   if (!canDecide.value || (decision === 'approve' && (!reviewed.value || invalid.value))) return;
@@ -147,7 +149,8 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
 }
 </script>
 <template>
-  <template v-if="taskView && isReply">
+  <p v-if="isReaction" class="vs-field-help">请在「会话」中核对表情回应。</p>
+  <template v-else-if="taskView && isReply">
     <div class="quote-head">
       <h3>准备以你的身份发送</h3>
       <button type="button" class="textbtn" :disabled="!canDecide || client.busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
@@ -227,7 +230,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <button class="vs-button vs-primary" type="button" @click="show">{{ isReply ? '审阅回复' : '查看详情' }}<Icon name="chevron" /></button>
     </div>
   </article>
-  <Modal :open="open" :title="isReply ? '确认发送' : '审阅本次操作'" wide @update:open="open = $event">
+  <Modal v-if="!isReaction" :open="open" :title="isReply ? '确认发送' : '审阅本次操作'" wide @update:open="open = $event">
     <CloudSources v-if="isReply" :documents="task?.cloudDocuments"/>
     <dl class="vs-review-fields">
       <template v-for="field in fields" :key="field.label">

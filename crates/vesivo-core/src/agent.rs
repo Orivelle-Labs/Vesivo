@@ -25,6 +25,7 @@ mod execution;
 mod extraction;
 pub use extraction::TASK_EXTRACTION_PROMPT;
 mod inbox_queue;
+mod reaction_draft;
 mod reactions;
 use inbox_queue::hold_for_owner;
 mod cloud;
@@ -142,6 +143,12 @@ fn is_inbox(t: &V) -> bool {
 }
 fn is_reply_task(t: &V) -> bool {
     is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
+}
+fn reply_action(name: &str) -> bool {
+    matches!(name, "messages_reply" | "messages_react")
+}
+fn reply_receipt(name: &str) -> bool {
+    matches!(name, "messages_reconcile" | "messages_react_reconcile")
 }
 fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now: i64) -> bool {
     m["source"] == "self_unattributed"
@@ -277,6 +284,9 @@ fn summary(name: &str, status: &str) -> &'static str {
             "已按原会话、本人身份、正文和回复关系核对消息。"
         }
         "messages_reply" => "消息结果仍待核对。",
+        "messages_react" if status == "verified" => "已确认添加表情并核验。",
+        "messages_react" if status == "rejected" => "飞书未接受这条表情回应。",
+        "messages_react" => "表情回应仍待核对。",
         "calendar_free_busy" => "已读取指定日历的空闲信息。",
         "calendar_create" if status == "verified" => {
             "已核对日历事件、时间、时区和参会人；不代表参会人已接受。"

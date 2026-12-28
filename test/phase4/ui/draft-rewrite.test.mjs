@@ -34,6 +34,17 @@ function setup(t, changes = {}, edit) {
   return {ui,client,props,calls,edits};
 }
 
+test('the generic approval dialog cannot approve or edit a reaction',async t=>{
+  const {ui,calls}=setup(t,{toolName:'messages_react',arguments:{chatId:approval.chatId,parentMessageId:'om_m',emojiType:'OK'}});
+  ui.show();
+  assert.equal(ui.open.value,false);
+  ui.reviewed.value=true;
+  ui.startRewrite();
+  assert.equal(ui.revising.value,false);
+  await ui.decide('approve',true);
+  assert.deepEqual(calls,[]);
+});
+
 test('saving and confirming a task draft counts 4000 body code points, with or without the fixed marker', async t => {
   for (const [unit,suffix] of [['汉',marker],['𠮷',''],['🙂',marker]]) {
     const {ui,props,calls}=setup(t,{arguments:{...approval.arguments,text:'原稿'+suffix}});

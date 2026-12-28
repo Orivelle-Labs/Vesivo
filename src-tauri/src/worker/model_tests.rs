@@ -36,6 +36,7 @@ struct Mock {
     worker: Arc<Worker>,
     now: AtomicU64,
     calls: AtomicUsize,
+    reaction_at: AtomicU64,
     messages: Mutex<Vec<Value>>,
     observed: Mutex<Option<(Value, ModelRequest)>>,
 }
@@ -91,7 +92,8 @@ impl Host for Mock {
                 return Ok(self.review_memories(context, request));
             }
             let task = &context["agent"]["tasks"][0];
-            if task["source"]["messageIds"] == json!(["om_reaction_answer"]) {
+            let suggest = task["source"]["messageIds"] == json!(["om_reaction_target"]);
+            if suggest || task["source"]["messageIds"] == json!(["om_reaction_answer"]) {
                 assert!(self.worker.model_allowed(&request));
                 assert_eq!(
                     self.worker.model_purpose(&request),
@@ -101,8 +103,13 @@ impl Host for Mock {
                 assert_eq!(request.tools.len(), 1);
                 assert_eq!(request.tools[0].name, "messages_reply");
                 assert!(!context.to_string().contains("ownerReactions"));
+                let control = if suggest {
+                    r#"{"reaction":"OK"}"#
+                } else {
+                    r#"{"skip":true,"reactionResolved":true}"#
+                };
                 let result = json!({"status":"completed","output":[{"type":"message","role":"assistant",
-                    "content":[{"type":"output_text","text":r#"{"skip":true,"reactionResolved":true}"#}]}],
+                    "content":[{"type":"output_text","text":control}]}],
                     "usage":{"input_tokens":31,"output_tokens":11,"total_tokens":42}});
                 let mut reply = Value::Null;
                 for plan in [false, true] {
@@ -114,7 +121,18 @@ impl Host for Mock {
                     assert_eq!(input["messages"][0]["speaker"], "me");
                     assert_eq!(input["messages"][0]["text"], "[图片] 按上次的方案放行吗？");
                     assert_eq!(input["messages"][1]["text"], "可以呀");
-                    assert_eq!(input["messages"][1]["myReactions"], json!(["OK"]));
+                    if suggest {
+                        assert_eq!(input["messages"][1]["previousReactions"], json!(["OK"]));
+                        assert_eq!(input["messages"][2]["messageId"], "om_reaction_target");
+                        assert_eq!(
+                            input["reactionHistory"],
+                            json!([{"emojiType":"OK","uses":1}])
+                        );
+                        assert!(!body.to_string().contains("messages_react"));
+                    } else {
+                        assert_eq!(input["messages"][1]["myReactions"], json!(["OK"]));
+                        assert!(input.get("reactionHistory").is_none());
+                    }
                     for private in [OWNER, "img_caption_private", "actionTimeMs"] {
                         assert!(!body.to_string().contains(private));
                     }
@@ -414,12 +432,28 @@ impl Host for Mock {
             }
             "groupMuteStatus" => json!({}),
             "messageReadStatus" => json!({}),
+            "getMessage" if arg["params"]["messageId"] == "om_reaction_target" => {
+                json!({"message":self.messages.lock().unwrap().last().unwrap()})
+            }
+            "addMessageReaction" => {
+                assert_eq!(
+                    arg["params"],
+                    json!({"messageId":"om_reaction_target","emojiType":"OK",
+                    "userOpenId":OWNER,"dryRun":false})
+                );
+                let now = self.now() as u64;
+                assert_eq!(self.reaction_at.swap(now, Ordering::SeqCst), 0);
+                json!({"messageId":"om_reaction_target","emojiType":"OK","actionTimeMs":now})
+            }
             "messageReactions" => {
                 assert_eq!(arg["params"]["userOpenId"], OWNER);
                 let mut reactions = json!({});
+                let at = self.reaction_at.load(Ordering::SeqCst);
                 for id in arg["params"]["messageIds"].as_array().unwrap() {
                     reactions[id.as_str().unwrap()] = if id == "om_reaction_answer" {
                         json!([{"emojiType":"OK","actionTimeMs":self.now()-50}])
+                    } else if id == "om_reaction_target" && at != 0 {
+                        json!([{"emojiType":"OK","actionTimeMs":at}])
                     } else {
                         json!([])
                     };
@@ -540,6 +574,7 @@ impl Harness {
             worker,
             now: (now_ms() / 1000 * 1000).into(),
             calls: 0.into(),
+            reaction_at: 0.into(),
             messages: Default::default(),
             observed: Default::default(),
         });
@@ -914,6 +949,31 @@ fn real_core_keeps_caption_and_the_bound_reaction_on_both_model_routes() {
         assert_eq!(snap["agent"]["tasks"][0]["status"], "cancelled");
         assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 42);
         assert!(!snap.to_string().contains("ownerReactions"));
+
+        h.host.now.fetch_add(31_000, Ordering::SeqCst);
+        h.host.messages.lock().unwrap().push(json!({"messageId":"om_reaction_target","chatId":CHAT,
+            "msgType":"text","text":"改好了","sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}));
+        h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+        h.core.tick().unwrap();
+        let snap = h.core.snapshot().unwrap();
+        let a = &snap["agent"]["approvals"][0];
+        assert_eq!(a["toolName"], "messages_react");
+        assert_eq!(a["arguments"]["emojiType"], "OK");
+        assert_eq!(h.host.reaction_at.load(Ordering::SeqCst), 0);
+        h.send(
+            "approvals.decide",
+            json!({"approvalId":a["approvalId"],"decision":"approve"}),
+        );
+        h.core.tick().unwrap();
+        let snap = h.core.snapshot().unwrap();
+        assert_eq!(snap["agent"]["approvals"], json!([]));
+        assert_eq!(
+            snap["agent"]["tasks"][0]["status"], "completed",
+            "{}",
+            snap["agent"]["tasks"][0]
+        );
+        assert_ne!(h.host.reaction_at.load(Ordering::SeqCst), 0);
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
     }
 }
 

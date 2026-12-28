@@ -33,7 +33,7 @@ pub(super) fn reply_only(t: &V) -> bool {
         && !yes(&t["bodyDeleted"])
         && items(&t["pendingCalls"])
             .iter()
-            .all(|c| c["name"] == "messages_reply")
+            .all(|c| reply_action(s(&c["name"])))
         && items(&t["steps"])
             .iter()
             .all(|step| step["name"] == "model")
@@ -783,7 +783,10 @@ impl Service {
     pub(super) fn hold_changed_reply(&self, t: &mut V) -> Result<()> {
         self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
         let focus = !t["focusDraft"].is_null();
-        let reason = if t["cloudGeneration"].is_string() {
+        let reaction = t["pendingCalls"][0]["name"] == "messages_react";
+        let reason = if reaction {
+            "原消息已变化，未添加表情。请查看最新消息。"
+        } else if t["cloudGeneration"].is_string() {
             "来信、云文档或访问权限已变化，未发送。请重新起草。"
         } else {
             "原来信已修改或撤回，未发送。请查看最新消息。"
@@ -814,10 +817,12 @@ impl Service {
             ids.retain(|id| !recalled(id));
         }
         if latest(t).is_null() || focus && recalled(&t["focusDraft"]["target"]) {
-            extend(
-                t,
-                json!({"status":"cancelled","reason":"原来信已撤回，未发送。"}),
-            );
+            let reason = if reaction {
+                "原消息已撤回，未添加表情。"
+            } else {
+                "原来信已撤回，未发送。"
+            };
+            extend(t, json!({"status":"cancelled","reason":reason}));
         } else if let Some(m) = sources.iter().find(|m| {
             m["messageId"] == *latest(t)
                 && yes(&m["eligibleForReply"])
@@ -885,7 +890,7 @@ impl Service {
                 // stay in review without making its expired approval usable.
                 let waiting_draft = t["status"] == "waiting_owner"
                     && items(&t["pendingCalls"]).len() == 1
-                    && t["pendingCalls"][0]["name"] == "messages_reply"
+                    && reply_action(s(&t["pendingCalls"][0]["name"]))
                     && yes(&target["eligibleForReply"])
                     && !yes(&target["deleted"])
                     && !yes(&target["bodyDeleted"]);

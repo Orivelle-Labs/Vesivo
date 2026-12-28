@@ -191,7 +191,7 @@ impl Service {
             if n(&a["expiresAtMs"]) <= self.now() {
                 // Invalidated records were filtered out above. Never offer
                 // another review for an already approved or dispatched call.
-                if a["status"] == "pending" && a["toolName"] == "messages_reply" {
+                if a["status"] == "pending" && reply_action(s(&a["toolName"])) {
                     a["canRecheck"] = json!(true);
                 }
                 a["status"] = json!("expired")
@@ -763,7 +763,7 @@ impl Service {
                         // A decision cannot replace an explicitly requested draft.
                         // Keep the request and note even if the model suggests
                         // skipping, so a later reaction poll cannot dismiss it.
-                        let reason = if yes(&choice["skip"]) {
+                        let reason = if yes(&choice["skip"]) || choice["reaction"].is_string() {
                             "未生成回复。来信已保留，可重新起草。"
                         } else {
                             "模型只返回了提问，没有生成回复。来信已保留。"
@@ -774,6 +774,8 @@ impl Service {
                         );
                         remove(&mut t, &["question", "suggestions", "autoRuleId"]);
                         self.save_context(id, &json!([]))?;
+                    } else if let Some(emoji) = choice.get("reaction") {
+                        return self.offer_reaction(&mut t, &p, &messages, emoji);
                     } else if yes(&choice["skip"]) {
                         let resolved = yes(&choice["reactionResolved"])
                             && match self.verify_reply_reactions(&mut t, &p, true)? {

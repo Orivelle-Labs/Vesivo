@@ -111,7 +111,7 @@ impl Service {
     }
     fn begin_tool(&self, t: &mut V, p: &V, name: &str, id: &str, reconcile: bool) -> Result<()> {
         self.agent_tx(|| {
-            let mut policy = if reconcile && name == "messages_reconcile" {
+            let mut policy = if reconcile && reply_receipt(name) {
                 self.receipt_base(t, Some(p))?
             } else {
                 self.agent_base(t, Some(p), reconcile)?
@@ -131,6 +131,31 @@ impl Service {
                     json!({"stepId":id,"name":name,"status":"running","startedAtMs":self.now()}),
                 )?
             }
+            self.save_task(t)
+        })?;
+        self.changed()
+    }
+    // An approved reaction has no model follow-up. Commit the receipt,
+    // history and terminal state together, including after a lost response.
+    fn complete_reaction(&self, t: &mut V, op: &V, result: &V) -> Result<()> {
+        let id = s(&op["operationId"]);
+        let args = &op["arguments"];
+        let call_id = t["pendingCalls"][0]["id"].clone();
+        self.agent_tx(|| {
+            self.finish_operation(id, "verified", result)?;
+            if !final_state(t) && !yes(&t["bodyDeleted"]) {
+                if matches_op(&t["pendingCalls"][0], op) {
+                    step_result(t, s(&call_id), "completed", Some(self.now()),
+                        summary("messages_react","verified"), result)?;
+                }
+                let mid = s(&args["parentMessageId"]);
+                t["ownerReactions"] = json!({mid:[args["emojiType"]]});
+                extend(t, json!({"status":"completed","reason":null,"pendingCalls":[],
+                    "updatedAtMs":self.now(),"result":{"summary":summary("messages_react","verified"),
+                    "evidence":{"operationIds":[id]}}}));
+            }
+            self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
+            self.save_context(s(&t["taskId"]), &json!([]))?;
             self.save_task(t)
         })?;
         self.changed()
@@ -225,6 +250,10 @@ impl Service {
         let op = self.prepare_operation(t, p, call)?;
         if !op.is_null() {
             match s(&op["status"]) {
+                "verified" if name == "messages_react" => {
+                    self.complete_reaction(t, &op, &op["result"])?;
+                    return Ok(true);
+                }
                 "verified" => {
                     self.finish_tool(t, call, &op["result"])?;
                     return Ok(false);
@@ -315,7 +344,18 @@ impl Service {
             } else {
                 "unknown"
             };
-            self.finish_operation(op_id, status, &result)?;
+            if name == "messages_react" && status == "verified" {
+                self.complete_reaction(t, &op, &result)?;
+                return Ok(true);
+            }
+            // A stopped reaction proposal cannot be resumed. Do not retain a
+            // prepared operation after its one-shot confirmation is retired.
+            let receipt = if name == "messages_react" && status == "prepared" {
+                "rejected"
+            } else {
+                status
+            };
+            self.finish_operation(op_id, receipt, &result)?;
             if status != "verified" {
                 let msg = if status == "prepared" {
                     "动作未派发，需按当前范围重新核验。"
@@ -331,12 +371,23 @@ impl Service {
                     &merged(result.clone(), &json!({"status":status})),
                 )?;
                 if status == "prepared"
-                    && name == "messages_reply"
+                    && reply_action(name)
                     && yes(&result["sourceChanged"])
                     && is_reply_task(t)
                 {
                     self.agent_tx(|| self.hold_changed_reply(t))?;
                     self.changed()?;
+                    return Ok(true);
+                }
+                if name == "messages_react" && matches!(status, "prepared" | "rejected") {
+                    let reason = if yes(&result["alreadyReacted"]) {
+                        "你已在飞书回应，未重复添加。还需要回复吗？"
+                    } else if status == "rejected" {
+                        "飞书未接受这条表情回应，可改用文字回复。"
+                    } else {
+                        "暂时无法核对原消息或授权，未添加表情。"
+                    };
+                    self.hold_reaction(t, reason)?;
                     return Ok(true);
                 }
                 t["status"] = json!(if matches!(status, "rejected" | "prepared") {
@@ -567,6 +618,7 @@ impl Service {
             let op = self.agent_operation(&op_id)?;
             let name = match s(&op["toolName"]) {
                 "messages_reply" => "messages_reconcile",
+                "messages_react" => "messages_react_reconcile",
                 "calendar_create" => "calendar_reconcile",
                 _ => {
                     return fail(
@@ -629,6 +681,9 @@ impl Service {
                 .find(|c| matches_op(c, &op))
                 .cloned();
             if verified {
+                if op["toolName"] == "messages_react" {
+                    return self.complete_reaction(&mut task, &op, &result);
+                }
                 self.finish_operation(&op_id, "verified", &result)?;
                 self.review_verified(&task, &self.agent_operation(&op_id)?, &p)?;
                 if op["toolName"] == "messages_reply"
