@@ -5,6 +5,7 @@ import { computed, reactive, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import Modal from './Modal.vue';
+import Toggle from './Toggle.vue';
 
 const client = useClientStore();
 const mode = client.conversationPanel?.kind;
@@ -67,11 +68,12 @@ async function start() {
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
       <p v-if="settings.delivery==='auto' && !askOnBroadcast" class="vs-field-help">自动回复范围内的新消息，包括图片。已有草稿仍需确认。</p>
-      <label class="vo-cloud-option">
-        <input v-model="settings.cloudDocuments" type="checkbox" aria-describedby="cloud-help"
-          :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)">
-        <span>自动阅读云文档</span>
-      </label>
+      <div class="vo-cloud-option vx">
+        <label for="cloud-documents">自动阅读云文档</label>
+        <Toggle id="cloud-documents" label="自动阅读云文档" aria-describedby="cloud-help"
+          :model-value="!!settings.cloudDocuments" @update:model-value="settings.cloudDocuments=$event"
+          :disabled="client.busy || (!model?.fingerprint && !settings.cloudDocuments)"/>
+      </div>
       <p id="cloud-help" class="vs-field-help">
         <template v-if="!model?.fingerprint">请先连接模型。</template>
         <template v-else>
