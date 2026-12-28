@@ -304,8 +304,22 @@ pub(crate) fn id(v: &str) -> bool {
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
 }
-pub(crate) fn object(v: &Value, max: usize) -> bool {
+fn object(v: &Value, max: usize) -> bool {
     v.is_object() && v.to_string().len() <= max
+}
+pub(crate) const TOOL_ARGUMENT_BYTES: usize = 8192;
+// Only the body earns extra space. Other fields and other tools keep the
+// original limit. Core validates the character count before any action.
+pub(crate) fn valid_tool_arguments(name: &str, args: &Value) -> bool {
+    let extra = if name == "messages_reply" {
+        args["text"]
+            .as_str()
+            .map_or(0, str::len)
+            .min(4 * vesivo_core::MAX_REPLY_CHARS)
+    } else {
+        0
+    };
+    object(args, TOOL_ARGUMENT_BYTES + extra)
 }
 impl ModelRequest {
     pub fn validate(&self) -> NativeResult<()> {
@@ -365,14 +379,22 @@ impl ModelRequest {
                 return Err(invalid());
             }
         }
-        let mut chars = 0;
+        let input_limit = if self.images.is_empty()
+            && matches!(self.tools.as_slice(), [tool] if tool.name == "memory_search")
+            && self.has_analysis_messages(vesivo_core::REPLY_REVIEW_PROMPT)
+        {
+            vesivo_core::REPLY_REVIEW_BYTES
+        } else {
+            24_000
+        };
+        let mut bytes = 0;
         let mut pending = HashSet::new();
         let mut call_ids = HashSet::new();
         for m in &self.messages {
-            chars += m.content.as_ref().map_or(0, String::len);
+            bytes += m.content.as_ref().map_or(0, String::len);
             if !["system", "user", "assistant", "tool"].contains(&m.role.as_str())
                 || m.tool_calls.len() > 8
-                || m.content.as_ref().is_some_and(|s| s.len() > 24000)
+                || m.content.as_ref().is_some_and(|s| s.len() > input_limit)
                 || (m.role != "assistant" && !m.tool_calls.is_empty())
                 || (m.role != "tool" && m.tool_call_id.is_some())
                 || (m.role != "assistant" && m.content.is_none())
@@ -391,17 +413,17 @@ impl ModelRequest {
                     if !id(&c.id)
                         || !call_ids.insert(c.id.clone())
                         || !tools.contains(&c.name)
-                        || !object(&c.arguments, 8192)
+                        || !valid_tool_arguments(&c.name, &c.arguments)
                     {
                         return Err(invalid());
                     }
-                    chars += c.arguments.to_string().len();
+                    bytes += c.arguments.to_string().len();
                     pending.insert(c.id.clone());
                 }
             }
         }
         if !pending.is_empty()
-            || chars > 24000
+            || bytes > input_limit
             || serde_json::to_vec(self).map_err(|_| invalid())?.len()
                 > (131072 + image_bytes).min(vision::FRAME_BYTES)
         {
@@ -426,8 +448,10 @@ impl ModelRequest {
             && self.is_analysis(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
     }
     fn is_analysis(&self, prompt: &str) -> bool {
-        self.tools.is_empty()
-            && self.messages.len() == 2
+        self.tools.is_empty() && self.has_analysis_messages(prompt)
+    }
+    fn has_analysis_messages(&self, prompt: &str) -> bool {
+        self.messages.len() == 2
             && self.messages[0].role == "system"
             && self.messages[0].content.as_deref() == Some(prompt)
             && self.messages[1].role == "user"

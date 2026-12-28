@@ -495,6 +495,24 @@ fn deletion_revocation_pausing_and_new_grants_stop_pending_extraction() {
 }
 
 #[test]
+fn full_length_owner_approved_reply_is_one_complete_extraction_candidate() {
+    let (_dir, h, mut v) = setup();
+    v.preferences["defaultMarker"] = json!(true);
+    let body = format!("{}我明天整理日报", "汉".repeat(3993));
+    h.push(answer(&body));
+    h.feed(&mut v, incoming(PERSON, "om_long", "日报呢？"));
+    let grant = approval(&v);
+    approve(&mut v, &grant["approvalId"]);
+    h.push(daily(1));
+    flush(&mut v, &h);
+    let input = transcript(&h);
+    assert_eq!(items(&input["messages"]).len(), 1);
+    assert_eq!(input["messages"][0]["text"], body);
+    assert_eq!(work(&mut v)[0]["instruction"], body);
+    assert_eq!((h.count(), h.writes()), (2, 1));
+}
+
+#[test]
 fn a_verified_approval_can_be_recognized_but_an_auto_reply_cannot_commit_the_owner() {
     for manual in [true, false] {
         let (_dir, h, mut v) = setup();

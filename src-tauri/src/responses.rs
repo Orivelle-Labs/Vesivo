@@ -1,5 +1,7 @@
 //! Only a completed response is actionable. Streaming deltas never execute tools.
-use crate::agent_model::{Message, ModelRequest, ToolCall, id, object, validate_usage};
+use crate::agent_model::{
+    Message, ModelRequest, TOOL_ARGUMENT_BYTES, ToolCall, id, valid_tool_arguments, validate_usage,
+};
 use crate::protocol::{NativeError, NativeResult};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -114,12 +116,19 @@ pub(crate) fn normalize(r: &ModelRequest, p: &Value, plan: bool) -> NativeResult
                 {
                     return Err(invalid());
                 }
+                // A supplementary character may arrive as two \uXXXX escapes.
+                // Allow up to 48,000 bytes of escaped text plus escaped fields.
+                let wire_limit = if name == "messages_reply" {
+                    64 * 1024
+                } else {
+                    TOOL_ARGUMENT_BYTES
+                };
                 let raw = item["arguments"]
                     .as_str()
-                    .filter(|s| s.len() <= 8192)
+                    .filter(|s| s.len() <= wire_limit)
                     .ok_or_else(invalid)?;
                 let arguments: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
-                if !object(&arguments, 8192) {
+                if !valid_tool_arguments(name, &arguments) {
                     return Err(invalid());
                 }
                 calls.push(ToolCall {
@@ -350,6 +359,62 @@ mod tests {
         assert!(r.validate().is_err());
         r.images.pop();
         r.validate().unwrap();
+    }
+    #[test]
+    fn full_length_reply_arguments_survive_escaped_json_and_history_for_both_connections() {
+        for plan in [false, true] {
+            for (ch, encoded) in [("汉", "汉"), ("汉", r"\u6c49"), ("𠀀", r"\ud840\udc00")] {
+                let mut r = request();
+                r.tools[0].name = "messages_reply".into();
+                let args = json!({"chatId":"oc_test","parentMessageId":"om_1","sourceDocumentIds":[],"text":ch.repeat(4000)});
+                let raw = args.to_string().replace(ch, encoded);
+                let p = json!({"status":"completed","output":[{"type":"function_call","name":"messages_reply","call_id":"call_1","arguments":raw}]});
+                let normalized = normalize(&r, &p, plan).unwrap();
+                assert_eq!(normalized["message"]["toolCalls"][0]["arguments"], args);
+                r.messages[2] = serde_json::from_value(normalized["message"].clone()).unwrap();
+                r.validate().unwrap();
+                let next = wire(&r, "test", plan);
+                assert_eq!(next["input"][2]["arguments"], args.to_string());
+            }
+        }
+    }
+    #[test]
+    fn reply_allowance_does_not_accept_malformed_arguments_or_enlarge_other_tools() {
+        let mut r = request();
+        let mut p = json!({"status":"completed","output":[{"type":"function_call","name":"memory_search","call_id":"call_1","arguments":json!({"query":"汉".repeat(2800)}).to_string()}]});
+        assert!(normalize(&r, &p, false).is_err());
+        r.messages[2].tool_calls[0].arguments = json!({"query":"汉".repeat(2800)});
+        assert!(r.validate().is_err());
+        r.tools[0].name = "messages_reply".into();
+        p["output"][0]["name"] = json!("messages_reply");
+        for bad in [
+            json!({"text":"正文"}),
+            json!(r#"{"text":"未闭合""#),
+            json!("[]"),
+            json!("null"),
+            json!(json!({"text":"汉".repeat(9000)}).to_string()),
+            json!(json!({"text":"正常","parentMessageId":"x".repeat(8193)}).to_string()),
+        ] {
+            p["output"][0]["arguments"] = bad;
+            assert!(normalize(&r, &p, false).is_err());
+        }
+    }
+    #[test]
+    fn only_reply_review_can_compare_two_complete_long_drafts() {
+        let mut r = request();
+        r.messages.truncate(2);
+        r.messages[1].content = Some(
+            json!({"draft":"𠀀".repeat(4000),"actual":"𠀁".repeat(4000),"incoming":["你好"]})
+                .to_string(),
+        );
+        assert!(r.validate().is_err());
+        r.messages[0].content = Some(vesivo_core::REPLY_REVIEW_PROMPT.into());
+        r.validate().unwrap();
+        r.tools[0].name = "messages_reply".into();
+        assert!(r.validate().is_err());
+        r.tools[0].name = "memory_search".into();
+        r.messages[1].content = Some("x".repeat(vesivo_core::REPLY_REVIEW_BYTES));
+        assert!(r.validate().is_err());
     }
     #[test]
     fn plan_and_api_round_trip_tools_usage_and_history_without_service_state() {

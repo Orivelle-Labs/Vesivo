@@ -230,8 +230,7 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
         ),
         "sendText" | "replyText" => {
             let text = s(&p["text"]);
-            if text.is_empty()
-                || text.len() > 10_000
+            if !vesivo_core::valid_reply_text(&p["text"])
                 || !token(s(&p["uuid"]), 1, 50)
                 || p.get("dryRun").is_some_and(|v| !v.is_boolean())
             {

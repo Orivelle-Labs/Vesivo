@@ -34,6 +34,73 @@ function setup(t, changes = {}, edit) {
   return {ui,client,props,calls,edits};
 }
 
+test('saving and confirming a task draft counts 4000 body code points, with or without the fixed marker', async t => {
+  for (const [unit,suffix] of [['汉',marker],['𠮷',''],['🙂',marker]]) {
+    const {ui,props,calls}=setup(t,{arguments:{...approval.arguments,text:'原稿'+suffix}});
+    Object.assign(props,{inline:false,taskView:true});
+    const limit=unit.repeat(4000);
+    ui.editing.value=true;
+    for (const invalid of [' \n\t',limit+unit,limit+' ','手动添加'+marker]) {
+      ui.buffer.value=invalid;
+      ui.saveDraft();
+      assert.equal(ui.editing.value,true);
+      assert.equal(ui.body.value,'原稿');
+    }
+    ui.buffer.value=limit;
+    ui.saveDraft();
+    assert.equal(ui.editing.value,false);
+    assert.equal(ui.body.value,limit);
+    assert.equal(ui.finalText.value,limit+suffix);
+    ui.show();
+    await ui.decide('approve');
+    assert.deepEqual(calls,[],'saving still requires explicit review');
+    ui.reviewed.value=true;
+    await ui.decide('approve');
+    assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve',
+      replyText:limit+suffix,review:true}]]);
+  }
+});
+
+test('inline send and rewrite validate the editable body before starting and submitting', async t => {
+  const {ui,calls}=setup(t);
+  const limit='文'.repeat(3999)+'🙂';
+  for (const [invalid,reason] of [
+    ['\t\n　','请填写回复正文。'],
+    ['文'.repeat(4001),'回复正文最多 4000 个字符。'],
+    [limit+'🙂','回复正文最多 4000 个字符。'],
+    ['重复'+marker,'请移除正文中的代回复标识。'],
+    ['嵌入'+marker+'标识','请移除正文中的代回复标识。'],
+  ]) {
+    ui.body.value=invalid;
+    assert.equal(ui.bodyError.value,reason);
+    await ui.decide('approve',true);
+    ui.startRewrite();
+    assert.equal(ui.revising.value,false);
+    assert.deepEqual(calls,[]);
+  }
+  ui.body.value=limit;
+  ui.startRewrite();
+  const instruction='字'.repeat(333)+'!';
+  ui.instruction.value=instruction;
+  assert.equal(ui.readyToRewrite.value,true);
+  ui.body.value+=' ';
+  await ui.submitRewrite();
+  assert.deepEqual(calls,[]);
+  ui.body.value=limit;
+  await ui.submitRewrite();
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'rewrite',
+    replyText:limit+marker,instruction}]]);
+});
+
+test('an unchanged full-length approval sends only its ID and decision, never a second marker', async t => {
+  const body='🙂'.repeat(4000);
+  const {ui,calls}=setup(t,{arguments:{...approval.arguments,text:body+marker}});
+  assert.equal(ui.body.value,body);
+  assert.equal(ui.finalText.value,body+marker);
+  await ui.decide('approve',true);
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve'}]]);
+});
+
 test('rewrite uses the visible draft and exact marker, never sends, and permits only one outstanding request', async t => {
   const {ui,calls} = setup(t);
   ui.body.value = '手改稿';

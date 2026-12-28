@@ -19,6 +19,13 @@ const TEXT_BUDGET: usize = 11_000;
 fn encoded_size(text: &V) -> usize {
     V::String(text.to_string()).to_string().len()
 }
+fn candidate_text(value: &V, operation: Option<&str>) -> bool {
+    if operation.is_some() {
+        valid_reply_text(value)
+    } else {
+        text(value, 4000)
+    }
+}
 
 // A group can carry several independent threads in one poll. Don't even
 // place their candidate texts or outstanding titles in the same request.
@@ -133,7 +140,7 @@ impl Service {
             || cfg["modelFingerprint"] != p["modelFingerprint"]
             || at <= n(&cfg["afterMs"])
             || !stable_id(&m["messageId"])
-            || !text(&m["text"], 4000)
+            || !candidate_text(&m["text"], operation)
             || !self.grants()?.iter().any(|g| {
                 g["grantId"] == cfg["grantId"]
                     && !yes(&g["collectionPaused"])
@@ -418,7 +425,7 @@ impl Service {
                 || n(&m["createTimeMs"]) > self.now()
                 || topic_key(&m) != batch["thread"]
                 || text_hash(&m["text"]) != source["hash"]
-                || !text(&m["text"], 4000)
+                || !candidate_text(&m["text"], source["operation"].as_str())
             {
                 return Ok(None);
             }

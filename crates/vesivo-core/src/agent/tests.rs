@@ -988,6 +988,100 @@ fn manually_taking_one_independent_turn_only_closes_that_turn() {
 }
 
 #[test]
+fn reply_limit_counts_body_characters_and_rejects_invalid_or_repeated_markers() {
+    for ch in ["汉", "𠀀", "a"] {
+        let body = ch.repeat(4000);
+        for suffix in ["", MARKER] {
+            let mut args = json!({"chatId":PERSON,"parentMessageId":"om_full","sourceDocumentIds":[],"text":format!("{body}{suffix}")});
+            validate_tool("messages_reply", &args, NOW).unwrap();
+            args["text"] = json!(format!("{body}字{suffix}"));
+            assert!(validate_tool("messages_reply", &args, NOW).is_err());
+        }
+    }
+    for bad in [
+        json!(" \n"),
+        json!("有\0控制符"),
+        json!(MARKER),
+        json!(format!("正文{MARKER}{MARKER}")),
+        json!(123),
+    ] {
+        assert!(!valid_reply_text(&bad));
+    }
+}
+
+#[test]
+fn full_length_reply_survives_marker_restart_approval_and_verified_readback() {
+    let (root, h, mut v) = setup();
+    v.preferences["defaultMarker"] = json!(true);
+    let draft = "汉".repeat(4000);
+    h.push(answer(&draft));
+    h.feed(&mut v, incoming(PERSON, "om_limit", "请回复"));
+    let a = approval(&v);
+    let signed = format!("{draft}{MARKER}");
+    assert_eq!(a["arguments"]["text"], signed);
+    drop(v);
+    let mut v = restore(&root, &h);
+    assert_eq!(approval(&v)["arguments"]["text"], signed);
+    for bad in [
+        draft.clone(),
+        format!("{draft}字{MARKER}"),
+        format!("{signed}{MARKER}"),
+    ] {
+        assert_eq!(
+            request(
+                &mut v,
+                "approvals.decide",
+                json!({"approvalId":a["approvalId"],"decision":"approve","replyText":bad})
+            )["ok"],
+            false
+        );
+    }
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], signed);
+    assert_eq!(
+        v.known_ops(s(&a["taskId"])).unwrap()[0]["status"],
+        "verified"
+    );
+}
+
+#[test]
+fn full_length_tool_reply_and_single_character_edit_reach_review_intact() {
+    let (_root, h, mut v) = setup();
+    let draft = "𠀀".repeat(4000);
+    let edit = format!("{}好{}", "𠀀".repeat(2000), "𠀀".repeat(1999));
+    h.push(tool(
+        "messages_reply",
+        json!({"chatId":PERSON,"text":draft,"parentMessageId":"om_tool","sourceDocumentIds":[]}),
+    ));
+    h.feed(&mut v, incoming(PERSON, "om_tool", "请确认"));
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["text"], draft);
+    assert_eq!(h.writes(), 0);
+    h.push(answer(r#"{"style":"","experience":""}"#));
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"approve","replyText":edit,"review":true}),
+    );
+    v.agent_tick().unwrap();
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], edit);
+    assert_eq!(
+        v.known_ops(s(&a["taskId"])).unwrap()[0]["status"],
+        "verified"
+    );
+    assert_eq!(h.count(), 2);
+    let model = h.requests.lock().unwrap()[1].clone();
+    assert_eq!(
+        parse(s(&model["messages"][1]["content"])).unwrap(),
+        json!({"incoming":["请确认"],"draft":draft,"actual":edit})
+    );
+}
+
+#[test]
 fn reply_requires_turn_bound_approval_and_verified_readback() {
     check_turn_approval(setup());
 }

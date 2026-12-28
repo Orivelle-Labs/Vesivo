@@ -652,7 +652,7 @@ impl Service {
             stable_id(&params["approvalId"])
                 && if rewrite {
                     text(&params["instruction"], 1000)
-                        && text(&params["replyText"], 4000)
+                        && valid_reply_text(&params["replyText"])
                         && params.get("review").is_none()
                 } else {
                     params.get("instruction").is_none()
@@ -750,8 +750,9 @@ impl Service {
                 && *body != a["arguments"]["text"]
             {
                 valid(
-                    text(body, 4000)
-                        && !no_marker(body).trim().is_empty()
+                    valid_reply_text(body)
+                        && s(body).ends_with(MARKER)
+                            == s(&a["arguments"]["text"]).ends_with(MARKER)
                         && (!yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
                             || s(body).ends_with(MARKER)),
                     "请保留有效正文及已启用的代回复标识。",
