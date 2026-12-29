@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 // Exercise the built main window using the same isolated IPC fixture as updates.
 export async function checkLaunch(page, origin) {
@@ -141,6 +142,100 @@ export async function checkLaunch(page, origin) {
   await page.goto(origin + '/');
   await finished();
   await page.emulateMedia({reducedMotion:'no-preference'});
+  await checkBrandMotion(page, origin);
   await page.clock.resume();
   console.log('Cold launch, live window handoff, skip, menu navigation, wake, web and reduced motion passed.');
+}
+
+async function checkBrandMotion(page, origin) {
+  await page.goto(origin + '/?web#/conversations');
+  const mark = page.locator('.vs-brand-mark');
+  const image = mark.locator('img'), svg = mark.locator('svg'), path = svg.locator('path');
+  const word = page.locator('.vs-brand span');
+  const box = await image.boundingBox(), label = await word.boundingBox();
+  const cue = () => mark.getAttribute('data-motion');
+  const advance = ms => page.clock.fastForward(ms);
+  const still = async () => {
+    assert.equal(await cue(), null);
+    assert.equal(await svg.isVisible(), false);
+    assert.equal(await image.evaluate(el => getComputedStyle(el).opacity), '1');
+    assert.deepEqual(await image.boundingBox(), box);
+    assert.deepEqual(await word.boundingBox(), label);
+  };
+  assert.equal(box.width, 33);
+  assert.equal(await mark.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === el && el.hasAttribute('data-tauri-drag-region');
+  }), true);
+  // The next delay is sampled at each wing beat, even if no input occurs.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    Math.random = () => 0;
+    window.dispatchEvent(new Event('focus'));
+    Math.random = () => .9999999;
+  });
+  await advance(59_999);
+  await still();
+  await advance(1);
+  assert.equal(await cue(), 'wing');
+  const resting = await path.getAttribute('d');
+  const original = readFileSync('client/assets/vesivo-mark.svg', 'utf8').match(/ d="([^"]+)"/)[1];
+  assert.equal(resting.replace(/\s/g, ''), original.replace(/\s/g, ''), 'the animated path starts on the static logo');
+  await advance(306);
+  assert.notEqual(await path.getAttribute('d'), resting);
+  assert.deepEqual(await svg.boundingBox(), box);
+  assert.deepEqual(await word.boundingBox(), label);
+  await advance(374);
+  await still();
+  await advance(180_000 - 681);
+  await still();
+  await advance(1);
+  assert.equal(await cue(), 'wing');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await still();
+  await advance(180_000);
+  await still();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const enter = () => page.mouse.move(box.x+10,box.y+10);
+  const exit = () => page.mouse.move(400,300);
+  await enter();
+  await advance(100);
+  await exit();
+  await advance(200);
+  await still();
+  await enter();
+  await advance(160);
+  assert.equal(await cue(), 'tilt');
+  await advance(185);
+  assert.match(await path.getAttribute('transform'), /rotate\(7\)/);
+  assert.deepEqual(await word.boundingBox(), label);
+  await advance(355);
+  await still();
+  await exit();
+  await enter();
+  await page.mouse.down();
+  await advance(200);
+  await still();
+  await page.mouse.up();
+  await exit();
+  const search = page.locator('.searchbar input');
+  await search.fill('青雀');
+  await advance(180_000);
+  await enter();
+  await advance(200);
+  await still();
+  await exit();
+  await search.press('Enter');
+  await advance(180_000);
+  assert.equal(await cue(), 'wing');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.locator('.vs-brand-mark[data-motion]').waitFor({state:'detached'});
+  await enter();
+  await advance(200);
+  await still();
+  await advance(180_000);
+  await still();
+  await exit();
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  console.log('Sidebar mark, random 60–180s delays, hover, drag, typing, blur and reduced motion passed.');
 }
