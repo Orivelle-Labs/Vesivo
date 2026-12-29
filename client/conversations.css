@@ -301,7 +301,7 @@
 #vesivo-ui .vc .direction-hint {color:var(--secondary);font-size:12px}
 #vesivo-ui .vc .directions>span {color:var(--secondary);font-size:12px;margin-right:3px}
 #vesivo-ui .vc .choice {max-width:100%;padding:5px 10px;white-space:normal;text-align:left;overflow-wrap:anywhere;border:1px solid color-mix(in srgb,var(--gold) 35%,var(--paper));color:var(--gold);background:var(--paper);font-size:13px}
-#vesivo-ui .vc .choice:is(:hover:not(:disabled),[aria-pressed=true],[aria-expanded=true]) {background:var(--vs-amber-tint);border-color:var(--gold)}
+#vesivo-ui .vc .choice:is(:hover:not(:disabled),[aria-expanded=true]) {background:var(--vs-amber-tint);border-color:var(--gold)}
 #vesivo-ui .vc .askbox textarea {height:42px;padding:2px 0;margin:11px 0 7px}
 #vesivo-ui .vc .review-link {min-height:28px}
 
@@ -316,7 +316,7 @@
 #vesivo-ui .vc .issue-question .editor-title strong svg {color:var(--blue)}
 #vesivo-ui .vc .issue-question .directions {margin:4px 0 13px;gap:9px}
 #vesivo-ui .vc .issue-question .choice {color:var(--blue);border-color:color-mix(in srgb,var(--blue) 28%,var(--paper))}
-#vesivo-ui .vc .issue-question .choice:is(:hover:not(:disabled),[aria-pressed=true],[aria-expanded=true]) {background:var(--tint);border-color:var(--blue)}
+#vesivo-ui .vc .issue-question .choice:is(:hover:not(:disabled),[aria-expanded=true]) {background:var(--tint);border-color:var(--blue)}
 #vesivo-ui .vc .issue-bar {flex:none;display:flex;align-items:center;gap:13px;margin-bottom:15px;min-height:29px}
 #vesivo-ui .vc .issue-source {font-size:12.5px;line-height:1.55;color:var(--secondary);font-variant-numeric:tabular-nums}
 #vesivo-ui .vc .issue-picker {flex:none;margin-left:-6px}
