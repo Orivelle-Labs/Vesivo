@@ -15,14 +15,10 @@ pub(super) fn message_identity(m: &V) -> V {
     identity
 }
 
-// A regular message can later become a thread root. Enrich only that
-// verified identity, never reassign an existing thread or replay a body.
+// Bind a missing thread only after verifying the original message identity.
+// Never reassign an existing thread or replay a body.
 fn attach_thread(old: &mut V, fresh: &V) -> Result<()> {
-    if !old["threadId"].is_null()
-        || !topic::valid(&fresh["threadId"])
-        || required(&fresh["rootId"]) && fresh["rootId"] != fresh["messageId"]
-        || required(&fresh["parentId"]) && fresh["parentId"] != fresh["messageId"]
-    {
+    if !old["threadId"].is_null() || !topic::valid(&fresh["threadId"]) {
         return fail("protocol", "消息所属话题无法核对。");
     }
     old["threadId"] = fresh["threadId"].clone();
@@ -220,8 +216,15 @@ impl Store {
                     if thread.as_deref() != crate::topic::id(message)
                         && !(yes(&message["deleted"]) && message["threadId"].is_null())
                     {
+                        // An existing ordinary message can only become a root.
+                        if ["rootId", "parentId"].iter().any(|&key| {
+                            required(&message[key]) && message[key] != message["messageId"]
+                        }) {
+                            return fail("protocol", "消息所属话题无法核对。");
+                        }
                         let mut old = self.stored_message(id, mid)?.ok_or_else(invalid_store)?;
                         attach_thread(&mut old, message)?;
+                        summary["threadAttached"] = json!(true);
                         tx.execute(
                             "UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?",
                             params![old.to_string(), self.key, id, mid],
@@ -264,6 +267,8 @@ impl Store {
                     && !topic::same(q, message)
                     && !(yes(&message["deleted"]) && message["threadId"].is_null())
                 {
+                    // Older quote caches omitted the thread even for child
+                    // replies. The full page supplies it, including on tombstones.
                     attach_thread(q, message)?;
                 }
                 // A delayed list page cannot undo a recall or a local deletion.
@@ -301,6 +306,22 @@ impl Store {
         }
         for quote in quotes {
             self.cache_quote(id, quote)?;
+        }
+        // A full window may contain only duplicates. Release deferred mentions
+        // with its transaction, never on a partial page or an invisible thread.
+        if !baseline && chat["chatType"] == "group" && !yes(&summary["mentionBackfill"]) {
+            let ready = tx.execute(
+                "UPDATE messages SET message_json=json_remove(message_json,'$.mentionAwaitingHistory')
+                 WHERE account_key=?1 AND chat_id=?2 AND first_seen_ms<=?3
+                   AND CASE WHEN json_valid(message_json) THEN json_type(message_json,'$.mentionEnabledAtMs') END='integer'
+                   AND json_extract(message_json,'$.mentionAwaitingHistory')=1
+                   AND (json_extract(message_json,'$.threadId') IS NULL OR
+                        json_extract(message_json,'$.threadId') IN (SELECT key FROM json_each(?4) WHERE value=1))",
+                params![self.key, id, end.saturating_mul(1000), summary["threads"].to_string()],
+            )?;
+            if ready > 0 {
+                summary["mentionsReady"] = json!(ready);
+            }
         }
         if !baseline && let Some(first) = first_row {
             Self::count_incoming(&tx, &self.key, &self.owner, first)?;

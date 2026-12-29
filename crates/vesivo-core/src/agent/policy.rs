@@ -555,6 +555,53 @@ impl Service {
         Ok(changed)
     }
 
+    // v1.2.12 saved a message's thread but did not copy it to the reply.
+    // A regular group message can also acquire a thread after first delivery.
+    // Resolve the target before matching owner speech, without transferring
+    // a pending approval or an automatic send to a different destination.
+    pub(super) fn restore_reply_topics(&self, tasks: &mut [V], messages: &[V]) -> Result<bool> {
+        if tasks.is_empty() {
+            return Ok(false);
+        }
+        let threads: HashMap<_, _> = messages
+            .iter()
+            .filter(|m| topic::valid(&m["threadId"]) && yes(&m["eligibleForReply"]))
+            .map(|m| (s(&m["messageId"]), m))
+            .collect();
+        let mut changed = false;
+        for t in tasks {
+            if !active_plan(t) || !is_reply_task(t) || !t["threadId"].is_null() {
+                continue;
+            }
+            let Some(anchor) = threads.get(s(latest(t))) else {
+                continue;
+            };
+            if t["chatId"] != anchor["chatId"] || self.uncertain(s(&t["taskId"]))? {
+                continue;
+            }
+            self.agent_tx(|| {
+                t["threadId"] = anchor["threadId"].clone();
+                self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
+                if !items(&t["pendingCalls"]).is_empty() || t["rewrite"].is_object() {
+                    hold_for_owner(
+                        t,
+                        "scope",
+                        "原消息已归入话题，请核对后重新起草。",
+                        self.now(),
+                    );
+                } else {
+                    remove(t, &["autoRuleId"]);
+                    inc(t, "informationVersion", 1);
+                }
+                t["contextMessageIds"] = json!([]);
+                self.save_context(s(&t["taskId"]), &json!([]))?;
+                self.save_task(t)
+            })?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
     // Legacy rows can describe either an older unanswered question or a
     // later follow-up. Only actual, locally available owner evidence counts.
     // Do not replay ingestion, change handoff state or contact the model.
@@ -568,8 +615,9 @@ impl Service {
             }
         }
         let mut changed = false;
-        for (chat, tasks) in chats {
+        for (chat, mut tasks) in chats {
             let messages = self.list_messages(&chat, None)?;
+            changed |= self.restore_reply_topics(&mut tasks, &messages)?;
             let echoes = self.possible_reply_echoes(&account, &chat, messages.iter())?;
             let mut spoken = HashMap::<Option<&str>, i64>::new();
             for m in messages

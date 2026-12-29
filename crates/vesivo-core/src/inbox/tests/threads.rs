@@ -505,3 +505,96 @@ fn old_quote_can_become_a_thread_root_but_cannot_be_reused_by_another_topic() {
         }
     }
 }
+
+#[test]
+fn legacy_child_quote_is_superseded_once_without_restoring_removed_bodies() {
+    for flag in ["live", "deleted", "bodyDeleted"] {
+        let root = Scratch::new();
+        let h = Mock::fixture();
+        let (mut v, g) = setup(&root, &h, "group");
+        // v1.2.12 discarded thread, root and parent IDs in cached quotes.
+        let mut old = peer("om_child", 30_000);
+        if flag == "deleted" {
+            old["deleted"] = json!(true);
+        }
+        v.current_store().unwrap().cache_quote(CHAT, &old).unwrap();
+        if flag == "bodyDeleted" {
+            call(&mut v, "data.deleteBodies", json!({}));
+            call(&mut v, "runtime.pause", json!({"paused":false}));
+        }
+        let child = merged(
+            reply("om_child", "omt_a", "om_root", 30_000),
+            &json!({"text":"正式分页内容"}),
+        );
+        h.push(page(json!([topic("om_root", "omt_a", 1_000)])));
+        h.push(page(json!([child])));
+        v.read_window(&g, CHAT).unwrap();
+        let store = v.current_store().unwrap();
+        assert!(!store.db.exists("SELECT 1 FROM message_quotes", []).unwrap());
+        let rows = v.list_messages(CHAT, None).unwrap();
+        let row = rows.iter().find(|m| m["messageId"] == "om_child").unwrap();
+        assert_eq!(row["threadId"], "omt_a");
+        assert_eq!(row["eligibleForReply"], flag == "live");
+        if flag == "live" {
+            assert_eq!(row["text"], child["text"]);
+            assert_eq!(row["parentId"], "om_root");
+        } else {
+            assert_eq!(row[flag], true);
+            assert!(row["text"].is_null());
+        }
+        // The child falls inside the next window's two-second overlap.
+        h.advance(31_000);
+        h.push(page(json!([])));
+        h.push(page(json!([child])));
+        v.read_window(&g, CHAT).unwrap();
+        assert_eq!(v.list_messages(CHAT, None).unwrap(), rows);
+        let duplicates: i64 = v.current_store().unwrap().db.query_row(
+            "SELECT json_extract(summary_json,'$.duplicateCount') FROM sync_runs ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(duplicates, 1);
+    }
+}
+
+#[test]
+fn promoting_a_child_rejects_mismatched_quotes_and_existing_ordinary_messages() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let (mut v, g) = setup(&root, &h, "group");
+    h.push(page(json!([peer("om_plain", 30_000)])));
+    v.read_window(&g, CHAT).unwrap();
+    let store = v.current_store().unwrap();
+    store.cache_quote(CHAT, &peer("om_cached", 30_000)).unwrap();
+    store
+        .cache_quote(CHAT, &topic("om_other", "omt_b", 30_000))
+        .unwrap();
+    let before = store.chat(CHAT).unwrap();
+    let child = reply("om_cached", "omt_a", "om_root", 30_000);
+    for bad in [
+        merged(
+            child.clone(),
+            &json!({"sender":{"id":"ou_changed","type":"user"}}),
+        ),
+        merged(child.clone(), &json!({"msgType":"image"})),
+        reply("om_cached", "omt_a", "om_root", 30_001),
+        reply("om_other", "omt_a", "om_root", 30_000),
+        reply("om_plain", "omt_a", "om_root", 30_000),
+    ] {
+        h.advance(31_000);
+        h.push(page(json!([topic("om_root", "omt_a", 29_500)])));
+        h.push(page(json!([bad])));
+        assert_eq!(v.read_window(&g, CHAT).unwrap_err().kind, "protocol");
+        let store = v.current_store().unwrap();
+        assert_eq!(store.chat(CHAT).unwrap(), before);
+        assert!(store.stored_message(CHAT, "om_root").unwrap().is_none());
+        for mid in ["om_cached", "om_other"] {
+            assert!(store.known_message(mid).unwrap());
+            assert!(store.stored_message(CHAT, mid).unwrap().is_none());
+        }
+        assert_eq!(
+            store.stored_message(CHAT, "om_plain").unwrap(),
+            Some(peer("om_plain", 30_000))
+        );
+    }
+}

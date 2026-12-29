@@ -349,6 +349,7 @@ impl Store {
                     "mentionOpenIds",
                     "mentionRefs",
                     "mentionEnabledAtMs",
+                    "mentionAwaitingHistory",
                     "unverifiedAll",
                     "imageKeys",
                 ] {

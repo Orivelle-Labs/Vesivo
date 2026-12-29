@@ -70,6 +70,7 @@ fn an_expired_root_does_not_hide_a_new_mention_in_either_group_mode() {
         let visible = v.message_page(&json!({"chatId":CHAT})).unwrap();
         assert_eq!(visible["messages"][0]["mentionBackfill"], true);
         assert!(!visible.to_string().contains("mentionEnabledAtMs"));
+        assert!(!visible.to_string().contains("mentionAwaitingHistory"));
         assert_eq!(v.chats().unwrap()[0]["activity"]["unreadCount"], 2);
         assert_eq!(h.calls("getMessage").len(), 2);
         search(&h, json!(["om_hit"]));
@@ -99,6 +100,31 @@ fn an_expired_root_does_not_hide_a_new_mention_in_either_group_mode() {
         assert!(!rows.iter().any(|m| m["messageId"] == "om_prior"));
         assert_eq!(v.chats().unwrap()[0]["activity"]["unreadCount"], 3);
     }
+}
+
+#[test]
+fn search_and_a_hidden_thread_cannot_complete_the_normal_reply_window() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let (mut v, grant) = setup(&root, &h, "topic");
+    let hit = hit("om_deferred", 10_000);
+    search(&h, json!(["om_deferred"]));
+    read(&h, hit.clone());
+    assert!(v.collect_mentions(BASE).unwrap());
+    let pending =
+        |v: &Service| yes(&v.list_messages(CHAT, None).unwrap()[0]["mentionAwaitingHistory"]);
+    assert!(pending(&v));
+    h.advance(31_000);
+    h.push(page(json!([])));
+    h.push(json!({"ok":false,"kind":"permission","code":"230073"}));
+    v.read_window(&grant, CHAT).unwrap();
+    assert!(pending(&v));
+    h.advance(301_000);
+    h.push(page(json!([])));
+    h.push(page(json!([hit])));
+    v.read_window(&grant, CHAT).unwrap();
+    assert!(!pending(&v));
+    assert_eq!(v.chats().unwrap()[0]["activity"]["unreadCount"], 1);
 }
 
 #[test]

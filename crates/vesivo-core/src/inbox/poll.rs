@@ -353,11 +353,15 @@ impl Window<'_> {
                     "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
                     params![service.now(), self.id],
                 )?;
-                if !fresh.is_empty() {
-                    if !baseline {
+                if !fresh.is_empty()
+                    || n(&summary["mentionsReady"]) > 0
+                    || yes(&summary["threadAttached"])
+                {
+                    if !baseline && !fresh.is_empty() {
                         service.new_activity(&self.grant, &view, &fresh)?;
                     }
                     if service.agent_ingest(chat)? && automatic {
+                        self.inserted = true;
                         service.agent_kick();
                     }
                 }
