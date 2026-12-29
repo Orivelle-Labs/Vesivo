@@ -298,6 +298,11 @@ impl Service {
             let response = self.infer_once(t, expected, &check, only, input, None)?;
             self.agent_base(t, Some(expected), false)?;
             match owner_decision::assess(t, &check, &response)? {
+                owner_decision::Outcome::SuggestNoReply => {
+                    // Route through the scheduler's ordinary owner-confirmed
+                    // skip. Never forward model-supplied flags or tool calls.
+                    return Ok(json!({"role":"assistant","content":r#"{"skip":true}"#}));
+                }
                 owner_decision::Outcome::Ask(question) => {
                     return Ok(json!({"role":"assistant","content":question.to_string()}));
                 }
