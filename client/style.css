@@ -27,8 +27,12 @@
 #vesivo-ui .vs-traffic span:nth-child(2) {background:#febd2e}
 #vesivo-ui .vs-traffic span:nth-child(3) {background:#28c840}
 #vesivo-ui .vs-brand {display:flex;align-items:center;gap:10px;padding:13px 6px 29px;font-size:23px;letter-spacing:-.8px;font-weight:600}
+#vesivo-ui .vs-brand-mark {position:relative;display:flex;flex:none}
 #vesivo-ui .vs-brand-symbol {width:33px;height:36px;object-fit:contain;pointer-events:none}
-:root[data-vs-theme="dark"] #vesivo-ui .vs-brand-symbol {filter:brightness(0) invert(1)}
+#vesivo-ui .vs-brand-mark svg {display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#vesivo-ui .vs-brand-mark[data-motion] .vs-brand-symbol {opacity:0}
+#vesivo-ui .vs-brand-mark[data-motion] svg {display:block}
+:root[data-vs-theme="dark"] #vesivo-ui :is(.vs-brand-symbol,.vs-brand-mark svg) {filter:brightness(0) invert(1)}
 #vesivo-ui .vs-nav {display:grid;gap:5px}
 #vesivo-ui .vs-nav-item {display:flex;width:100%;align-items:center;gap:11px;min-height:39px;padding:9px 12px;border-radius:7px;background:transparent;text-align:left;color:var(--vs-sub);font-size:12px}
 #vesivo-ui .vs-nav-item:hover {background:var(--vs-soft);color:var(--vs-ink)}
