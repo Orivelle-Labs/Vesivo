@@ -141,14 +141,19 @@ export async function checkLaunch(page, origin) {
   await finished();
   await page.goto(origin + '/');
   await finished();
+  assert.equal(await brandModuleLoaded(page), false, 'reduced motion leaves the optional renderer unloaded');
   await page.emulateMedia({reducedMotion:'no-preference'});
   await checkBrandMotion(page, origin);
   await page.clock.resume();
   console.log('Cold launch, live window handoff, skip, menu navigation, wake, web and reduced motion passed.');
 }
 
+const brandModuleLoaded = page => page.evaluate(() =>
+  performance.getEntriesByType('resource').some(entry => entry.name.includes('/brand-mark-')));
+
 async function checkBrandMotion(page, origin) {
-  await page.goto(origin + '/?web#/conversations');
+  await page.goto(origin + '/?web#/conversations', {waitUntil:'networkidle'});
+  assert.equal(await brandModuleLoaded(page), true);
   const mark = page.locator('.vs-brand-mark');
   const image = mark.locator('img'), svg = mark.locator('svg'), path = svg.locator('path');
   const word = page.locator('.vs-brand span');

@@ -1,3 +1,5 @@
+import type { useClientStore } from './stores/client';
+import { observeCompletions } from './completion-feedback';
 import { ease } from './launch-mark.ts';
 
 const poses = {
@@ -5,11 +7,11 @@ const poses = {
   tilt: [[0,0], [185,1], [326,.94], [540,0]],
   nod:  [[0,0], [70,-.18], [197,1], [339,-.15], [440,0]],
 } as const;
-export type BrandMotion = keyof typeof poses;
+type BrandMotion = keyof typeof poses;
 
 // The outer bubble and the opening at the top right stay fixed. At rest
 // the negative space matches the original vesivo-mark.svg exactly.
-export function wingPath(w: number) {
+function wingPath(w: number) {
   return [
     'M80 55H241',
     'C',207-13*w,93-4*w,179-8*w,126-8*w,151,162-6*w,
@@ -22,7 +24,7 @@ export function wingPath(w: number) {
   ].join(' ');
 }
 
-export function paintBrandMark(path: SVGPathElement, motion: BrandMotion, ms: number) {
+function paintBrandMark(path: SVGPathElement, motion: BrandMotion, ms: number) {
   const frames = poses[motion];
   for (let i = 1; i < frames.length; i++) {
     const [end, b] = frames[i];
@@ -38,4 +40,53 @@ export function paintBrandMark(path: SVGPathElement, motion: BrandMotion, ms: nu
     return true;
   }
   return false;
+}
+
+export function animateMark(host: HTMLElement, client: ReturnType<typeof useClientStore>) {
+  const path = host.querySelector('path')!;
+  const pointer = new AbortController();
+  const { signal } = pointer;
+  let idle = 0, hover = 0, frame = 0;
+  function rest() {
+    cancelAnimationFrame(frame);
+    delete host.dataset.motion;
+    path.removeAttribute('transform');
+  }
+  function play(motion: BrandMotion) {
+    // A completion takes priority over a hover, and both over a wing beat.
+    const current = host.dataset.motion;
+    if (current && (current === 'nod' || current === motion || motion === 'wing')) return;
+    if (!host.getClientRects().length) return;
+    rest();
+    const start = performance.now();
+    path.setAttribute('d', wingPath(0));
+    host.dataset.motion = motion;
+    function paint(now: number) {
+      if (paintBrandMark(path, motion, now - start)) frame = requestAnimationFrame(paint);
+      else rest();
+    }
+    frame = requestAnimationFrame(paint);
+  }
+  function schedule() {
+    idle = window.setTimeout(() => {
+      play('wing');
+      schedule();
+    }, 60_000 + Math.floor(Math.random() * 120_001));
+  }
+  const cancelHover = () => clearTimeout(hover);
+  host.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse' && !event.buttons) hover = window.setTimeout(() => play('tilt'), 160);
+  }, {signal});
+  for (const name of ['pointerleave', 'pointerdown', 'pointercancel']) {
+    host.addEventListener(name, cancelHover, {signal});
+  }
+  const disconnect = observeCompletions(client, () => play('nod'));
+  schedule();
+  return () => {
+    pointer.abort();
+    disconnect();
+    cancelHover();
+    clearTimeout(idle);
+    rest();
+  };
 }

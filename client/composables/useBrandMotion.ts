@@ -1,60 +1,10 @@
-import { onBeforeUnmount, ref, watch, type Ref } from 'vue';
-import { paintBrandMark, wingPath, type BrandMotion } from '../brand-mark';
-import { observeCompletions } from '../completion-feedback';
+import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
 import { useClientStore } from '../stores/client';
-
-function animateMark(host: HTMLElement, client: ReturnType<typeof useClientStore>) {
-  const path = host.querySelector('path')!;
-  const pointer = new AbortController();
-  const { signal } = pointer;
-  let idle = 0, hover = 0, frame = 0;
-  function rest() {
-    cancelAnimationFrame(frame);
-    delete host.dataset.motion;
-    path.removeAttribute('transform');
-  }
-  function play(motion: BrandMotion) {
-    // A completion takes priority over a hover, and both over a wing beat.
-    const current = host.dataset.motion;
-    if (current && (current === 'nod' || current === motion || motion === 'wing')) return;
-    if (!host.getClientRects().length) return;
-    rest();
-    const start = performance.now();
-    path.setAttribute('d', wingPath(0));
-    host.dataset.motion = motion;
-    function paint(now: number) {
-      if (paintBrandMark(path, motion, now - start)) frame = requestAnimationFrame(paint);
-      else rest();
-    }
-    frame = requestAnimationFrame(paint);
-  }
-  function schedule() {
-    idle = window.setTimeout(() => {
-      play('wing');
-      schedule();
-    }, 60_000 + Math.floor(Math.random() * 120_001));
-  }
-  const cancelHover = () => clearTimeout(hover);
-  host.addEventListener('pointerenter', event => {
-    if (event.pointerType === 'mouse' && !event.buttons) hover = window.setTimeout(() => play('tilt'), 160);
-  }, {signal});
-  for (const name of ['pointerleave', 'pointerdown', 'pointercancel']) {
-    host.addEventListener(name, cancelHover, {signal});
-  }
-  const disconnect = observeCompletions(client, () => play('nod'));
-  schedule();
-  return () => {
-    pointer.abort();
-    disconnect();
-    cancelHover();
-    clearTimeout(idle);
-    rest();
-  };
-}
 
 export function useBrandMotion(launching: Readonly<Ref<boolean>>) {
   const client = useClientStore();
   const mark = ref<HTMLElement>();
+  const renderer = shallowRef<typeof import('../brand-mark').animateMark>();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const events = new AbortController();
   const { signal } = events;
@@ -80,9 +30,15 @@ export function useBrandMotion(launching: Readonly<Ref<boolean>>) {
 
   // The image remains the layout anchor throughout launch. A new foreground
   // session starts with a fresh delay and no callbacks from the previous one.
-  watch([mark, launching, active, () => client.snapshot?.runtime.sleeping === true],
-    ([host, starting, enabled, sleeping], _, cleanup) => {
-      if (host && !starting && enabled && !sleeping) cleanup(animateMark(host, client));
+  watch([mark, launching, active, () => client.snapshot?.runtime.sleeping === true, renderer],
+    ([host, starting, enabled, sleeping, animate], _, cleanup) => {
+      if (!host || starting || !enabled || sleeping) return;
+      if (animate) cleanup(animate(host, client));
+      else void import('../brand-mark').then(module => {
+        renderer.value = module.animateMark;
+      }).catch(() => {
+        // The original image still works if the optional animation cannot load.
+      });
     }, {flush:'sync'});
   return mark;
 }
