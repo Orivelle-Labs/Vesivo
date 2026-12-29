@@ -3,18 +3,27 @@
 use super::*;
 
 pub fn learning_hints(memories: &[V], chat: &str, now: i64) -> Vec<V> {
+    learning_hint_origins(memories, chat, now)
+        .into_iter()
+        .map(|(hint, _)| hint)
+        .collect()
+}
+
+// Bind each transient index to the complete original row for local review.
+// The model and native wire check receive the first element only.
+pub(crate) fn learning_hint_origins(memories: &[V], chat: &str, now: i64) -> Vec<(V, V)> {
     // Use only the owner-approved portion of the same snapshot the native
     // supervisor can independently check. Never include source metadata.
     let mut hints = vec![];
     let mut budget = HINT_BYTES;
-    for note in applicable(memories.iter().take(100).cloned().collect(), chat, now) {
+    for note in applicable_rows(memories.iter().take(100).cloned().collect(), chat, now) {
         let text = s(&note["text"]).trim();
         let hint = model_note(&note, text);
         // The JSON user message is itself escaped in the request frame.
         let size = json!(hint.to_string()).to_string().len() + 1;
-        if !text.is_empty() && size <= budget && !hints.contains(&hint) {
+        if !text.is_empty() && size <= budget && !hints.iter().any(|(item, _)| *item == hint) {
             budget -= size;
-            hints.push(hint);
+            hints.push((hint, note));
         }
     }
     hints
@@ -70,17 +79,62 @@ fn same(left: &V, right: &V) -> bool {
             .eq(b.chars().filter(without_particle))
 }
 
+// Identical wording sometimes has a new, directly supported outcome. This
+// exception applies to one exact local row and a fresh cited sample only.
+// Re-check the same binding at confirmation, after any owner edits.
+fn advances_evidence(old: &V, candidate: &V) -> bool {
+    let link = &candidate["relatedMemory"];
+    let status_change = matches!(
+        (s(&old["verification"]), s(&candidate["verification"])),
+        ("" | "pending", "executed" | "verified") | ("executed", "verified")
+    );
+    status_change
+        && old["category"] == "knowledge"
+        && candidate["category"] == "knowledge"
+        && old["accountKey"] == candidate["accountKey"]
+        && old["memoryId"] == link["memoryId"]
+        && old["trust"] == "owner"
+        && !yes(&old["disabled"])
+        && !yes(&old["pending"])
+        && old["scope"] != "global"
+        && old["allowedChatIds"] == json!([candidate["chatId"]])
+        && candidate
+            .get("allowedChatIds")
+            .is_none_or(|ids| ids == &old["allowedChatIds"])
+        && old.get("expiresAtMs") == Some(&V::Null)
+        && candidate["expiresAtMs"].is_null()
+        && usable_knowledge(old)
+        && usable_knowledge(candidate)
+        && old
+            .get("knowledgeType")
+            .is_none_or(|kind| kind == &candidate["knowledgeType"])
+        && s(&old["text"]).trim() == s(&candidate["text"]).trim()
+        && link["relation"] == "complement"
+        && candidate["source"]["type"] == "scheduled"
+        && items(&candidate["source"]["messageIds"])
+            .iter()
+            .any(|id| stable_id(id) && !items(&old["source"]["messageIds"]).contains(id))
+        && link["hash"] == digest(old)
+}
+
 pub(super) fn saved_duplicate(memories: Vec<V>, candidate: &V, now: i64) -> bool {
     let chat = s(&candidate["chatId"]);
+    let mut needs_binding = yes(&candidate["relatedMemory"]["evidenceOnly"]);
     // Identical wording can express a rule and a personal preference.
     // Continue suppressing disabled local content even if reclassified.
     memories.iter().any(|m| {
-        m["chatId"] == chat
+        let duplicate = m["chatId"] == chat
             && (yes(&m["disabled"]) || m["category"] == candidate["category"])
-            && same(m, candidate)
-    }) || applicable(memories, chat, now).iter().any(|m| {
-        m["chatId"] != chat && m["category"] == candidate["category"] && same(m, candidate)
-    })
+            && same(m, candidate);
+        if duplicate && needs_binding && advances_evidence(m, candidate) {
+            needs_binding = false;
+            return false;
+        }
+        duplicate
+    }) || needs_binding
+        || applicable(memories, chat, now).iter().any(|m| {
+            m["chatId"] != chat && m["category"] == candidate["category"] && same(m, candidate)
+        })
 }
 
 pub(super) fn pending_duplicate(note: &V, candidate: &V) -> bool {
@@ -88,12 +142,61 @@ pub(super) fn pending_duplicate(note: &V, candidate: &V) -> bool {
     // evidence for a knowledge note with similar wording.
     note["chatId"] == candidate["chatId"]
         && note["category"] == candidate["category"]
+        && (!(yes(&note["relatedMemory"]["evidenceOnly"])
+            || yes(&candidate["relatedMemory"]["evidenceOnly"]))
+            || (note["verification"] == candidate["verification"]
+                && note["relatedMemory"]["hash"] == candidate["relatedMemory"]["hash"]))
         && same(note, candidate)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identical_claim_can_advance_once_with_new_evidence_and_an_exact_live_binding() {
+        let old = json!({
+            "category":"knowledge","knowledgeType":"procedure","verification":"pending",
+            "trust":"owner","scope":"chat","accountKey":"a","memoryId":"m1",
+            "chatId":"oc_one","allowedChatIds":["oc_one"],"expiresAtMs":null,
+            "text":"流程　设备重装\n核对终端状态。","source":{"type":"scheduled","messageIds":["om_old"]}
+        });
+        let next = merged(
+            old.clone(),
+            &json!({
+                "memoryId":"m2","trust":"third_party","pending":true,"verification":"verified",
+                "source":{"type":"scheduled","messageIds":["om_new"]},
+                "relatedMemory":{"evidenceOnly":true,"memoryId":"m1","relation":"complement","hash":digest(&old)}
+            }),
+        );
+        assert!(!saved_duplicate(vec![old.clone()], &next, 1));
+        assert!(pending_duplicate(&next, &next));
+        assert!(saved_duplicate(vec![], &next, 1));
+        for patch in [
+            json!({"verification":"pending"}),
+            json!({"relatedMemory":null}),
+            json!({"source":old["source"]}),
+            json!({"allowedChatIds":[]}),
+            json!({"knowledgeType":"rule"}),
+            json!({"category":"preference"}),
+        ] {
+            assert!(saved_duplicate(
+                vec![old.clone()],
+                &merged(next.clone(), &patch),
+                1
+            ));
+        }
+        for patch in [
+            json!({"verification":"verified"}),
+            json!({"verification":"invalidated"}),
+            json!({"disabled":true}),
+            json!({"updatedAtMs":2}),
+            json!({"expiresAtMs":1}),
+        ] {
+            assert!(saved_duplicate(vec![merged(old.clone(), &patch)], &next, 1));
+        }
+        let extra = merged(old.clone(), &json!({"memoryId":"m3"}));
+        assert!(saved_duplicate(vec![old, extra], &next, 1));
+    }
     #[test]
     fn close_phrasing_is_not_a_new_rule_but_changed_facts_are() {
         let like = |a: &str, b: &str| same(&json!({"text":a}), &json!({"text":b}));

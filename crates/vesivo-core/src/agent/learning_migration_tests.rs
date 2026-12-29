@@ -166,6 +166,51 @@ fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying
 }
 
 #[test]
+fn resumed_current_context_drops_expired_search_receipts_and_invalidated_references() {
+    let (_dir, h, v) = setup();
+    let account = v.active_key().unwrap();
+    let mut task = json!({"accountKey":account,"chatId":PERSON});
+    let mut old = merged(
+        confirmed_row(&v, "old", "流程　设备重装\n曾执行过。"),
+        &json!({"category":"knowledge","kind":"fact","knowledgeType":"procedure","verification":"executed"}),
+    );
+    let other = merged(
+        old.clone(),
+        &json!({"memoryId":"other","text":"失效后不可引用","expiresAtMs":NOW+100}),
+    );
+    v.save_memory(&old).unwrap();
+    v.save_memory(&other).unwrap();
+    let initial = json!({
+        "memories":[task_memory(&old),task_memory(&other)],
+        "references":[crate::learning::model_note(&old,s(&old["text"]))],
+        "knownOperations":[{"status":"verified"}]
+    });
+    let search = tool("memory_search", json!({"query":"设备"}));
+    let mut history = json!([
+        {"role":"system","content":format!("{MEMORY_GUIDANCE}{VERIFICATION_GUIDANCE}")},
+        {"role":"user","content":initial.to_string()},
+        search,
+        {"role":"tool","toolCallId":"call_memory_search","content":json!({"ok":true,"data":{"memories":initial["memories"]}}).to_string()}
+    ]);
+    assert!(!v.refresh_memory_context(&mut task, &mut history).unwrap());
+    old["verification"] = json!("invalidated");
+    v.save_memory(&old).unwrap();
+    h.advance(101);
+    assert!(v.refresh_memory_context(&mut task, &mut history).unwrap());
+    let user = parse(s(&history[1]["content"])).unwrap();
+    assert_eq!(user["memories"], json!([]));
+    assert_eq!(user["references"], json!([]));
+    assert_eq!(user["knownOperations"], initial["knownOperations"]);
+    assert_eq!(history[2], search);
+    assert_eq!(
+        parse(s(&history[3]["content"])).unwrap()["data"]["memories"],
+        json!([])
+    );
+    assert!(!v.refresh_memory_context(&mut task, &mut history).unwrap());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
 fn legacy_pending_memory_call_resumes_once_with_its_matching_history() {
     for kind in ["fact", "relationship"] {
         let (root, h, mut v) = setup();

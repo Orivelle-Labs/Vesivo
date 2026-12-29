@@ -394,6 +394,13 @@ fn undo_and_reopen_preserve_learning_consent_and_only_live_completions() {
         0,
         "undo must not retroactively create a sample"
     );
+    // Only a live linked source can make a mechanical close useful.
+    h.advance(31_000);
+    let mut source = incoming(PERSON, "om_outcome", "工位交接需要核对资产标签和设备编号。");
+    source["createTimeMs"] = json!(h.now() - 1);
+    h.incoming.lock().unwrap().push(source);
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    v.read_window(s(&grant), PERSON).unwrap();
     apply(&mut v, "reopen");
     let completed = apply(&mut v, "complete");
     assert_eq!(v.learning_view().unwrap()["outcomes"], 1);

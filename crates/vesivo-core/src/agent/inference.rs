@@ -478,6 +478,15 @@ impl Service {
                 json!({"decision":true,"factReview":fact_review,"taskId":task_id,"callId":id,
                 "start":start,"count":images.len(),"inputHash":sha256(s(&messages[1]["content"]))}),
             );
+        } else if !images.is_empty() && t["learning"].is_object() {
+            // The native gate sees a transient digest, never image data or
+            // resource keys in the task. Bind exact bytes and input to this call.
+            self.agent
+                .image_request
+                .replace(json!({"learning":true,"taskId":task_id,"callId":id,
+                    "inputHash":sha256(s(&messages[1]["content"])),
+                    "imageHash":vision::binding(images.iter().map(|part|
+                        (s(&part["messageId"]), s(&part["jpeg"]))))}));
         } else if cloud {
             self.agent.image_request.replace(json!({"cloud":true,"taskId":task_id,"callId":id,
                 "inputHash":sha256(s(&messages[1]["content"])),"imageHash":digest(&json!(images))}));

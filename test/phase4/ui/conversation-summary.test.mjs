@@ -17,11 +17,12 @@ const messages=['om_rule','om_other','om_reply'].map((messageId,i)=>({
   messageId,hash:String(i).repeat(64),bytes:50,text:['报销时间','午饭','我先回复结论'][i]
 }));
 
-async function fixture(t, proposals=[knowledge,preference], {running=false, rows={}, result={}, preview=messages, selectOnly=false}={}) {
+async function fixture(t, proposals=[knowledge,preference], {running=false, rows={}, result={}, preview=messages, selectOnly=false, selectedSamples,maxImages}={}) {
   const modelFingerprint='stored', grantId='grant';
   const props=Vue.reactive({chat:{chatId,selected:true,permissionRevision:1,expiresAtMs:null}});
   const calls=[],writes=[],events=[],reads=[];
   const originals={
+    ...rows,
     k:{chatId,memoryId:'k',category:'knowledge',pending:true,text:'报销须在本月内完成',scope:'chat',allowedChatIds:[chatId],
       source:{type:'conversation_summary',messageIds:['om_rule','om_reply']},...rows.k},
     p:{chatId,memoryId:'p',category:'preference',pending:true,text:'回复先说结论',scope:'chat',allowedChatIds:[chatId],
@@ -34,11 +35,11 @@ async function fixture(t, proposals=[knowledge,preference], {running=false, rows
       readGrants:[{grantId,decision:'allowed',chatIds:[chatId],expiresAtMs:null}]},
     async call(method,params,options){
       calls.push(method);
-      if(method==='data.messages')return {chatId,modelFingerprint,grantId,scope:'range',messages:preview,total:preview.length,maxBytes:1000};
+      if(method==='data.messages')return {chatId,modelFingerprint,grantId,scope:'range',messages:preview,total:preview.length,maxBytes:1000,maxImages};
       if(method==='agent.learnNow'){
         const id=params.selection.id;
         assert.deepEqual(params,{modelFingerprint,selection:{id,chatId,grantId,scope:'range',
-          samples:[messages[0],messages[2]].map(({messageId,hash})=>({id:messageId,hash}))}});
+          samples:selectedSamples??[messages[0],messages[2]].map(({messageId,hash})=>({id:messageId,hash}))}});
         client.snapshot.agent.learning={running,conversation:{id,chatId,status:'completed',reason:null,proposals,...result}};
         return true;
       }
@@ -61,6 +62,7 @@ async function fixture(t, proposals=[knowledge,preference], {running=false, rows
     '../stores/client':{useClientStore:()=>client},'../agent':agent,'../memory':memory,'../conversations':conversations,
     '../model-state':{savedModelName:()=>''},'../composables/useMemorySource':{sourceDate:()=>''},
     './ChoiceMenu.vue':stub,'./Icon.vue':stub,'./MemoryScopePicker.vue':stub,'./MessageText.vue':stub,'./Modal.vue':stub,
+    './KnowledgeFields.vue':stub,
   });
   const scope=Vue.effectScope();
   t.after(()=>scope.stop());
@@ -163,9 +165,10 @@ test('a completed empty summary offers no write, while a delayed result uses the
   assert.deepEqual(ui.current.value.sources.map(m=>m.messageId),['om_reply']);
 });
 
-test('invalid request binding, duplicate categories or IDs and invalid evidence never reach review', async t=>{
+test('invalid request binding, duplicate preferences or IDs and invalid evidence never reach review', async t=>{
   for(const proposals of [
     [knowledge,preference,knowledge],[knowledge,knowledge],[preference,knowledge],
+    [preference,{...preference,memoryId:'p2'}],Array.from({length:7},(_,i)=>({...knowledge,memoryId:'k'+i})),
     [knowledge,{...preference,memoryId:'k'}],[{...knowledge,category:'unknown'}],
     ...[[],[0,0],[1,0],[2],[-1],[0.5],['0']].map(indices=>[{...knowledge,indices}]),
   ]){
@@ -178,6 +181,66 @@ test('invalid request binding, duplicate categories or IDs and invalid evidence 
     assert.equal(ui.phase.value,'stopped');
     assert.deepEqual(reads,[]);
   }
+});
+
+test('topic previews leave pictures unchecked and submit only the selected image digests',async t=>{
+  const imageHash='a'.repeat(64);
+  const preview=messages.map((row,i)=>i===2?row:{...row,imageHash,imageCount:i+1,text:i===0?'[图片]':'富文本含图片'});
+  const {ui,calls}=await fixture(t,[],{preview,selectOnly:true,maxImages:1,selectedSamples:[
+    {id:'om_rule',hash:messages[0].hash,imageHash,imageCount:1},
+    {id:'om_reply',hash:messages[2].hash},
+  ]});
+  assert.equal(ui.hasImages.value,true);
+  assert.deepEqual(ui.checked.value,['om_reply']);
+  assert.equal(ui.imageCount.value,0);
+  ui.checked.value.push('om_rule','om_other');
+  assert.equal(ui.imageCount.value,3);
+  assert.equal(ui.tooManyImages.value,true);
+  await ui.generate();
+  assert.deepEqual(calls,['data.messages']);
+  ui.chooseThread('');
+  assert.deepEqual(ui.checked.value,['om_reply']);
+  ui.checked.value.push('om_rule');
+  assert.equal(ui.imageCount.value,1);
+  assert.equal(ui.tooManyImages.value,false);
+  await ui.generate();
+  assert.deepEqual(calls,['data.messages','agent.learnNow']);
+  for(const bad of [{imageCount:1},{imageHash},{imageCount:-1,imageHash},{imageCount:1.5,imageHash},{imageCount:1,imageHash:'broken'}]){
+    const broken=await fixture(t,[],{selectOnly:true,preview:[{...messages[0],...bad}]});
+    assert.equal(broken.ui.preview.value,undefined);
+    await broken.ui.generate();
+    assert.deepEqual(broken.calls,['data.messages']);
+  }
+});
+
+test('six knowledge proposals bind separate citations, drafts, verification and decisions',async t=>{
+  const proposals=Array.from({length:6},(_,i)=>({...knowledge,memoryId:'k'+i,indices:[i%2]}));
+  const rows=Object.fromEntries(proposals.map(({memoryId,indices:[index]},i)=>[memoryId,{
+    memoryId,chatId,category:'knowledge',pending:true,text:'知识 '+i,scope:'chat',allowedChatIds:[chatId],
+    verification:'executed',knowledgeType:'procedure',
+    source:{type:'conversation_summary',messageIds:[index?'om_reply':'om_rule']},
+  }]));
+  const {ui,reads,writes,events,calls}=await fixture(t,proposals,{rows});
+  assert.equal(ui.reviews.value.length,6);
+  assert.deepEqual(reads,proposals.map(p=>p.memoryId));
+  ui.current.value.draft='根据原始记录修正的知识';
+  ui.choose(5);
+  assert.deepEqual(ui.current.value.sources.map(m=>m.messageId),['om_reply']);
+  assert.equal(ui.current.value.draft,'知识 5');
+  ui.current.value.knowledge.knowledgeType='investigation';
+  ui.current.value.knowledge.choice={verification:'verified',text:'知识 5'};
+  await ui.decide('confirm');
+  assert.equal(writes[0].verification,'verified');
+  assert.equal(writes[0].knowledgeType,'investigation');
+  assert.equal(ui.current.value.draft,'根据原始记录修正的知识');
+  await ui.decide('confirm');
+  assert.equal(writes[1].verification,'pending');
+  assert.equal(writes[1].memoryId,'k0');
+  assert.equal(ui.reviews.value.length,4);
+  for(let i=0;i<4;i++)await ui.decide('dismiss');
+  assert.deepEqual(writes.slice(2),[1,2,3,4].map(i=>({memoryId:'k'+i,action:'dismiss'})));
+  assert.deepEqual(events,['close']);
+  assert.equal(calls.filter(c=>c==='agent.learnNow').length,1);
 });
 
 test('a changed or misattributed proposal cannot replace its sibling or provide unrelated evidence', async t=>{

@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import type { MethodMap } from '../../shared/ipc';
 import { dateLabel, withinTextLimit } from '../agent';
-import { memorySourceLabel, scopeLabel, suggestionKinds, type SuggestionPair } from '../memory';
+import { knowledgeMeta, memorySourceLabel, scopeLabel, suggestionKinds, type SuggestionPair } from '../memory';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -216,7 +216,7 @@ function close() {
               <span v-else>{{index+1}}</span>
               <div>
                 <p class="vs-preserve-text"><template v-for="(part,i) in parts(current,index)" :key="i"><mark v-if="part.mark">{{part.text}}</mark><template v-else>{{part.text}}</template></template></p>
-                <small>来自{{source(row)}} · {{updated(row.updatedAtMs)}}更新</small>
+                <small><template v-if="row.category==='knowledge'">{{knowledgeMeta(row)}} · </template>来自{{source(row)}} · {{updated(row.updatedAtMs)}}更新</small>
               </div>
             </component>
           </div>
@@ -233,7 +233,9 @@ function close() {
           </div>
           <p v-if="current.kind!=='conflict'&&!modelText" class="organization-warning" role="alert">缺少模型生成的合并建议，请重新整理。</p>
           <p v-else class="organization-effect">
-            <Icon name="shieldcheck"/>{{current.kind==='conflict'?'保留选中的记忆，另一条将停用。':'保留两条记忆的来源，适用范围和有效期不变。'}}
+            <Icon name="shieldcheck"/>
+            <span v-if="current.kind==='conflict'">保留选中的记忆，另一条将停用。</span>
+            <span v-else>保留两条记忆的来源，适用范围和有效期不变。<template v-if="current.rows[0].category==='knowledge'">{{merged.trim()!==modelText.trim()?'修改后的内容需重新验证。':'验证状态取较保守的一项。'}}</template></span>
           </p>
         </section>
         <div v-else class="organization-comparison" role="status">

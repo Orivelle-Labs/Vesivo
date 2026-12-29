@@ -12,6 +12,94 @@ fn broadcast(id: &str) -> V {
 }
 
 #[test]
+fn model_policy_review_rebinds_inherited_drafts_without_toggling_the_agent() {
+    check_model_policy_review(false, 0);
+    check_model_policy_review(false, 120_000);
+}
+
+#[test]
+fn model_policy_review_requires_separate_consent_for_a_custom_chat() {
+    check_model_policy_review(true, 0);
+    check_model_policy_review(true, 120_000);
+}
+
+fn check_model_policy_review(custom: bool, delay: i64) {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let input = policy(&v);
+    if custom {
+        call(&mut v, "agent.policy.save", input.clone());
+    }
+    let old = v.policy(&account, PERSON).unwrap();
+    let next = "b".repeat(64);
+    call(
+        &mut v,
+        "native.modelChanged",
+        json!({"model":{"fingerprint":next,"ready":true,"protocol":"openai-responses"}}),
+    );
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"auto"}),
+    );
+    h.feed(&mut v, incoming(PERSON, "om_review", "怎么查验收进度？"));
+    let task = first(&v);
+    assert_eq!(task["status"], "waiting_owner");
+    assert_eq!(
+        task["reason"],
+        "模型传输许可或模型配置已变化，请重新审阅策略。"
+    );
+    assert!(task["autoRuleId"].is_null());
+    assert_eq!(v.agent_snapshot().unwrap()["enabled"], true);
+    let bind =
+        |fp: &str| json!({"grantId":old["readGrantId"],"modelFingerprint":fp,"confirm":true});
+    let still_blocked = |v: &Service| {
+        assert_eq!(v.policy(&account, PERSON).unwrap(), old);
+        assert_eq!(first(v), task);
+        assert_eq!((h.checks(), h.count(), h.writes()), (0, 0, 0));
+        assert!(h.fact_requests.lock().unwrap().is_empty());
+    };
+    assert_eq!(request(&mut v, "agent.drafts", bind(&fp()))["ok"], false);
+    v.agent_tick().unwrap();
+    assert_eq!(
+        v.default_policy(&account).unwrap()["modelFingerprint"],
+        fp()
+    );
+    still_blocked(&v);
+
+    // Exercise a realistic delay as well as same-millisecond activation,
+    // where a time cutoff alone cannot prevent accidental delivery.
+    h.advance(delay);
+    call(&mut v, "agent.drafts", bind(&next));
+    assert_eq!(
+        v.default_policy(&account).unwrap()["modelFingerprint"],
+        next
+    );
+    if custom {
+        v.agent_tick().unwrap();
+        still_blocked(&v);
+        call(&mut v, "agent.policy.save", input);
+    }
+    let saved = v.policy(&account, PERSON).unwrap();
+    assert_eq!(saved["modelFingerprint"], next);
+    assert_eq!(yes(&saved["inherited"]), !custom);
+    assert_eq!(saved["actions"], old["actions"]);
+    h.push(tool(
+        "messages_reply",
+        json!({"chatId":PERSON,"parentMessageId":"om_review",
+        "text":"打开验收记录看进度。","sourceDocumentIds":[]}),
+    ));
+    v.agent_tick().unwrap();
+    let draft = approval(&v);
+    assert_eq!(v.reply_settings(&account).unwrap()["delivery"], "auto");
+    assert_eq!(draft["taskId"], task["taskId"]);
+    assert_eq!(draft["arguments"]["parentMessageId"], "om_review");
+    assert_eq!(draft["policyVersion"], saved["version"]);
+    assert_eq!(h.requests.lock().unwrap()[0]["modelFingerprint"], next);
+    assert_eq!((h.checks(), h.count(), h.writes()), (1, 1, 0));
+}
+
+#[test]
 fn custom_reply_respects_the_exact_automatic_regrant_instant() {
     check_regranted_context(false);
 }
@@ -124,12 +212,14 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         let a = v.active_key().unwrap();
         let shared = json!({"memoryId":"m_case","accountKey":a,"chatId":GROUP,"category":"knowledge",
             "kind":"fact","text":case,"allowedChatIds":[PERSON],"scope":"chat",
+            "verification":"pending","knowledgeType":"investigation",
             "source":{"type":"conversation_summary","messageIds":["om_private_source"]},
             "trust":"owner","updatedAtMs":h.now(),"expiresAtMs":null});
         v.save_memory(&shared).unwrap();
         for extra in [
             json!({"memoryId":"m_disabled","disabled":true}),
             json!({"memoryId":"m_expired","expiresAtMs":h.now()}),
+            json!({"memoryId":"m_invalidated","verification":"invalidated"}),
         ] {
             let mut hidden = merged(shared.clone(), &extra);
             hidden["text"] = json!("差旅报销被退回，提示发票重复，失效经验");
@@ -182,6 +272,7 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
         let prompt = s(&req["messages"][0]["content"]);
         assert!(prompt.contains("能解决就直接给出具体做法和验证方式"));
         assert!(prompt.contains("缺对方才能提供的线索时直接向对方追问"));
+        assert!(prompt.contains("pending 或缺省只能作待核实的线索"));
         assert!(prompt.contains("knowledge（知识库）"));
         assert!(prompt.contains("preference（个人偏好）"));
         assert!(!prompt.contains("Apply relevant reply_review notes"));
@@ -198,11 +289,10 @@ fn a_problem_uses_relevant_approved_cases_even_with_newer_tone_preferences() {
                 .any(|m| m["category"] == "knowledge" && m["text"] == rule),
             "{data}"
         );
-        assert!(
-            items(notes)
-                .iter()
-                .any(|m| m["category"] == "knowledge" && m["text"] == case)
-        );
+        assert!(items(notes).iter().any(|m| m["category"] == "knowledge"
+            && m["text"] == case
+            && m["knowledgeType"] == "investigation"
+            && m["verification"] == "pending"));
         let preferences = if custom { notes } else { &data["preferences"] };
         assert!(
             items(preferences)

@@ -38,6 +38,30 @@ async function fixture(t, saved = false) {
   return { client, props, state, calls, pending };
 }
 
+test('a different model cannot inherit the previous consent checkbox or a pending confirmation', async t => {
+  const f = await fixture(t, true);
+  const p = f.client.snapshot.agent.policies[0];
+  Object.assign(p,{modelConsent:true,modelFingerprint:'previous-model'});
+  f.props.open=false; await Vue.nextTick();
+  f.props.open=true; await Vue.nextTick();
+  assert.equal(f.state.modelConsent,false);
+  f.state.modelConsent=true; await Vue.nextTick();
+  f.state.reviewed=true;
+  f.client.snapshot.model.fingerprint='next-model';
+  assert.equal(f.state.modelConsent,false);
+  assert.equal(f.state.reviewed,false);
+  await f.state.save();
+  assert.deepEqual(f.calls,[]);
+  f.state.modelConsent=true; await Vue.nextTick();
+  f.state.reviewed=true;
+  p.version=2;
+  assert.equal(f.state.contextChanged,true);
+  assert.equal(f.state.reviewed,false);
+  assert.equal(f.state.modelConsent,false);
+  await f.state.save();
+  assert.deepEqual(f.calls,[]);
+});
+
 test('saved wiki mapping is labelled saved-only and explicit re-resolution never auto-selects disclosure', async t => {
   const f = await fixture(t, true);
   assert.equal(f.calls.length, 0, 'opening a saved policy does not resolve or request scopes');

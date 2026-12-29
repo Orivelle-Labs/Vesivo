@@ -3,9 +3,12 @@
 use super::*;
 
 enum Origin {
-    Sample(V),
     Review(V),
     Messages(V),
+}
+
+pub(crate) fn review_link(m: &V) -> V {
+    json!({"id":m["messageId"],"hash":digest(&json!([images::image_hash(m), m["text"]]))})
 }
 
 // An edited reply can be verified before it reaches the local inbox.
@@ -20,6 +23,13 @@ struct Conversation {
     ids: Vec<V>,
     feedback: Vec<V>,
     selected: bool,
+    stamp: String,
+    // Original selection descriptors or independently checked picture links.
+    bindings: Vec<V>,
+    review_links: Option<Vec<V>>,
+    review_actual: Option<String>,
+    context: Vec<V>,
+    detailed: bool,
     sent: Option<SentReply>,
     // For an edited reply only the approved incoming turn belongs in the quote.
     incoming: Option<String>,
@@ -56,11 +66,15 @@ impl Service {
         }
 
         let src = &note["source"];
+        if src["type"] == "scheduled" {
+            self.learning_sources(account, &c, &note, &mut view)?;
+            return Ok(view);
+        }
         let Some(origin) = self.proposal_origin(account, chat, &note)? else {
             return Ok(view);
         };
         let grant_id = match &origin {
-            Origin::Sample(s) | Origin::Review(s) => &s["grantId"],
+            Origin::Review(s) => &s["grantId"],
             Origin::Messages(policy) => &policy["readGrantId"],
         };
         let Some(g) = self
@@ -79,55 +93,43 @@ impl Service {
             after = self.local_read_start_ms(&c, &g)?;
         }
         let conversation = match origin {
-            Origin::Sample(sample) => {
-                let cfg = self.learning_config(account)?;
-                after = after.max(n(&cfg["since"]));
-                if !yes(&cfg["enabled"])
-                    || cfg["modelFingerprint"] != self.model["fingerprint"]
-                    || n(&sample["at"]) < after
-                {
-                    return Ok(view);
-                }
-                if sample["source"] == "outcome" {
-                    view["reason"] = json!("outcome");
-                    return Ok(view);
-                }
-                self.sample_conversation(account, chat, &cfg, &sample, &src["feedback"], &mut view)?
-            }
-            Origin::Review(review) => self.review_conversation(account, chat, src, &review)?,
-            Origin::Messages(_) => Some(Conversation {
+            Origin::Messages(policy) => Some(Conversation {
                 ids: items(&src["messageIds"]).to_vec(),
                 selected: src["type"] == "conversation_summary",
+                stamp: s(&policy["stamp"]).to_owned(),
+                bindings: items(&policy["bindings"]).to_vec(),
+                detailed: note.get("knowledgeType").is_some(),
                 ..Default::default()
             }),
+            Origin::Review(review) => {
+                self.review_conversation(account, chat, src, &review)?
+                    .map(|mut c| {
+                        c.detailed = note.get("knowledgeType").is_some();
+                        c
+                    })
+            }
         };
         if let Some(conversation) = conversation {
-            self.quote_conversation(account, &c, after, conversation, &mut view)?;
+            let expected = conversation.ids.len() + usize::from(conversation.sent.is_some());
+            self.quote_conversation(
+                account,
+                &c,
+                after,
+                conversation,
+                &mut view,
+                &mut HashSet::new(),
+            )?;
+            if matches!(s(&src["type"]), "conversation_summary" | "reply_review") {
+                view["unavailableCount"] =
+                    json!(expected.saturating_sub(items(&view["messages"]).len()));
+            }
         }
         Ok(view)
     }
 
     fn proposal_origin(&self, account: &str, chat: &str, note: &V) -> Result<Option<Origin>> {
         let src = &note["source"];
-        // A merged summary can refer to several turns. Prefer the most recent
-        // referenced conversation over task outcomes, never adjacent messages.
         Ok(match s(&src["type"]) {
-            "scheduled" => self
-                .db
-                .query_row(
-                    "SELECT * FROM agent_samples WHERE account_key=? AND chat_id=?
-                 AND status='processed' AND ref IN (SELECT value FROM json_each(?))
-                 ORDER BY source='outcome', ref=? DESC, created_ms DESC, rowid DESC LIMIT 1",
-                    params![
-                        account,
-                        chat,
-                        src["messageIds"].to_string(),
-                        s(&src["feedback"]["ref"])
-                    ],
-                    row,
-                )
-                .optional()?
-                .map(Origin::Sample),
             "reply_review" => {
                 let task = self.agent_task(s(&src["taskId"]))?;
                 let review = &task["review"];
@@ -146,88 +148,213 @@ impl Service {
                     && !yes(&t["bodyDeleted"])
                     && t["learning"]["selection"].is_object()
                     && conversation::summary_cites(&t, note))
-                .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"]})))
+                .then(|| Origin::Messages(json!({"readGrantId":t["learning"]["grantId"],"bindings":t["learning"]["selection"]["samples"],"stamp":t["learning"]["selection"]["scope"]})))
             }
             "message" => Some(Origin::Messages(self.policy(account, chat)?)),
             _ => None,
         })
     }
 
-    fn sample_conversation(
-        &self,
-        account: &str,
-        chat: &str,
-        cfg: &V,
-        sample: &V,
-        feedback: &V,
-        view: &mut V,
-    ) -> Result<Option<Conversation>> {
-        // Apply the same attribution checks as learning, including uncertain sends.
-        let through = feedback["through"]
-            .as_i64()
-            .unwrap_or_else(|| self.now())
-            .min(self.now());
-        let examples = self.sample_items(chat, cfg, std::slice::from_ref(sample), through)?;
-        let Some(example) = examples.first() else {
-            let ids = if sample["source"] == "edit" {
-                let op = self.agent_operation(s(&sample["ref"]))?;
-                let sent = verified_reply(&op, account, chat);
-                json!([
-                    op["arguments"]["parentMessageId"],
-                    sent.map(|reply| reply.id)
-                ])
-            } else {
-                json!([sample["ref"]])
+    // Resolve the actual samples in this proposal, including task records.
+    // Samples from the same request are read together. A missing source is
+    // never replaced by a more recent message from the same conversation.
+    fn learning_sources(&self, account: &str, chat: &V, note: &V, view: &mut V) -> Result<()> {
+        let src = &note["source"];
+        let cfg = self.learning_config(account)?;
+        if !yes(&cfg["enabled"]) || cfg["modelFingerprint"] != self.model["fingerprint"] {
+            return Ok(());
+        }
+        let id = s(&chat["chatId"]);
+        let rows = self
+            .db
+            .prepare(
+                "SELECT * FROM agent_samples WHERE account_key=? AND chat_id=?
+            AND status='processed' AND ref IN (SELECT value FROM json_each(?))
+            ORDER BY created_ms,rowid",
+            )?
+            .query_map(params![account, id, src["messageIds"].to_string()], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let grants = self.grants()?;
+        let mut batches = std::collections::BTreeMap::<(i64, String), Vec<V>>::new();
+        let mut missing = items(&src["messageIds"]).len().saturating_sub(rows.len());
+        let mut unavailable_ids = Vec::new();
+        let mut seen = HashSet::new();
+        for sample in rows {
+            let Some(grant) = grants
+                .iter()
+                .find(|g| g["grantId"] == sample["grantId"] && self.learning_grant(g, id))
+            else {
+                missing += 1;
+                continue;
             };
-            if self.list_messages(chat, Some(&ids))?.iter().any(removed) {
-                view["reason"] = json!("cleared");
+            let start = self.local_read_start_ms(chat, grant)?.max(n(&cfg["since"]));
+            if n(&sample["at"]) < start {
+                missing += 1;
+                continue;
             }
-            return Ok(None);
-        };
-        let mut result = Conversation::default();
-        if sample["ref"] == feedback["ref"] {
-            // A later reply must never be presented as evidence for an
-            // earlier proposal, even when it quotes the same message.
-            for row in items(&feedback["rows"]) {
-                if items(&example["feedbackSources"]).contains(row) {
-                    result.feedback.push(row["id"].clone());
-                }
+            let deadline = chat["expiresAtMs"]
+                .as_i64()
+                .unwrap_or(i64::MAX)
+                .min(inbox::read_deadline(grant));
+            if deadline < view["expiresAtMs"].as_i64().unwrap_or(i64::MAX) {
+                view["expiresAtMs"] = json!(deadline);
             }
+            let link = items(&src["citations"])
+                .iter()
+                .find(|m| m["ref"] == sample["ref"]);
+            let through = link
+                .and_then(|l| l["through"].as_i64())
+                .or_else(|| src["feedback"]["through"].as_i64())
+                .unwrap_or_else(|| self.now())
+                .min(self.now());
+            batches
+                .entry((through, s(&sample["grantId"]).to_owned()))
+                .or_default()
+                .push(sample);
         }
-        let incoming = example["sample"]["incoming"].as_str();
-        match s(&sample["source"]) {
-            "manual" => {
-                if incoming.is_some() {
-                    result.ids.push(sample["related"].clone());
-                }
-                result.ids.push(sample["ref"].clone());
-            }
-            "edit" => {
-                let op = self.agent_operation(s(&sample["ref"]))?;
-                let task = self.agent_task(s(&op["taskId"]))?;
-                if task["accountKey"] != account
-                    || task["chatId"] != chat
-                    || yes(&task["bodyDeleted"])
-                {
-                    return Ok(None);
-                }
-                let Some(reply) = verified_reply(&op, account, chat) else {
-                    return Ok(None);
+        for ((through, _), batch) in batches {
+            let examples = self.sample_items(id, &cfg, &batch, through)?;
+            for sample in batch {
+                let link = items(&src["citations"])
+                    .iter()
+                    .find(|m| m["ref"] == sample["ref"]);
+                let Some(example) = examples.iter().find(|e| e["id"] == sample["id"]) else {
+                    missing += 1;
+                    // Query deletion flags only inside the authorized chat.
+                    // A changed or expired message isn't necessarily deleted.
+                    if sample["source"] == "manual" {
+                        unavailable_ids.push(sample["ref"].clone());
+                    } else if sample["source"] == "edit" {
+                        let op = self.agent_operation(s(&sample["ref"]))?;
+                        if let Some(sent) = verified_reply(&op, account, id) {
+                            unavailable_ids.push(sent.id);
+                        }
+                    }
+                    if let Some(request) = link.and_then(|l| l.get("requestId")) {
+                        unavailable_ids.push(request.clone());
+                    }
+                    continue;
                 };
-                result.sent = Some(reply);
-                if let Some(incoming) = incoming {
-                    result.incoming = Some(incoming.to_owned());
-                    let parent = &op["arguments"]["parentMessageId"];
-                    result.ids = if stable_id(parent) {
-                        vec![parent.clone()]
-                    } else {
-                        items(&task["source"]["messageIds"]).to_vec()
-                    };
+                let mut conversation = Conversation {
+                    detailed: note.get("knowledgeType").is_some(),
+                    ..Default::default()
+                };
+                let mut feedback = &V::Null;
+                if let Some(link) = link {
+                    let current = events::citation(example, through);
+                    if [
+                        "hash",
+                        "imageRefs",
+                        "contextSources",
+                        "paired",
+                        "requestId",
+                        "anchors",
+                    ]
+                    .iter()
+                    .any(|k| link[*k] != current[*k])
+                    {
+                        missing += 1;
+                        continue;
+                    }
+                    conversation.bindings = items(&link["imageRefs"]).to_vec();
+                    conversation.context = items(&link["contextSources"])
+                        .iter()
+                        .map(|m| m["id"].clone())
+                        .collect();
+                    conversation.ids = conversation.context.clone();
+                    feedback = &link["feedbackSources"];
+                } else if sample["ref"] == src["feedback"]["ref"] {
+                    feedback = &src["feedback"]["rows"];
                 }
+                for entry in items(feedback) {
+                    if items(&example["feedbackSources"]).contains(entry) {
+                        conversation.feedback.push(entry["id"].clone());
+                    } else {
+                        missing += 1;
+                    }
+                }
+                let data = &example["sample"];
+                match s(&sample["source"]) {
+                    "outcome" => {
+                        if link.is_none() {
+                            view["reason"] = json!("outcome");
+                            continue;
+                        }
+                        let body = ["task", "progress", "outcome"]
+                            .iter()
+                            .filter_map(|k| data[*k].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let task = merged(
+                            line("任务", &body, &sample["at"]),
+                            &json!({"kind":"task","role":"任务记录"}),
+                        );
+                        view["messages"].as_array_mut().unwrap().push(task);
+                    }
+                    "manual" => {
+                        if data["incoming"].is_string() {
+                            conversation
+                                .ids
+                                .push(example.get("paired").unwrap_or(&sample["related"]).clone());
+                        }
+                        conversation.ids.push(sample["ref"].clone());
+                    }
+                    "edit" => {
+                        let op = self.agent_operation(s(&sample["ref"]))?;
+                        let task = self.agent_task(s(&op["taskId"]))?;
+                        let Some(reply) = verified_reply(&op, account, id) else {
+                            missing += 1;
+                            continue;
+                        };
+                        if task["accountKey"] != account
+                            || task["chatId"] != id
+                            || yes(&task["bodyDeleted"])
+                        {
+                            missing += 1;
+                            continue;
+                        }
+                        conversation.sent = Some(reply);
+                        if let Some(incoming) = data["incoming"].as_str() {
+                            conversation.incoming = Some(incoming.to_owned());
+                            if let Some(parent) = example.get("requestId") {
+                                conversation.ids.push(parent.clone());
+                            } else {
+                                conversation
+                                    .ids
+                                    .extend_from_slice(items(&task["source"]["messageIds"]));
+                            }
+                        }
+                    }
+                    _ => continue,
+                }
+                self.quote_conversation(
+                    account,
+                    chat,
+                    n(&cfg["since"]),
+                    conversation,
+                    view,
+                    &mut seen,
+                )?;
             }
-            _ => return Ok(None),
         }
-        Ok(Some(result))
+        if !items(&view["messages"]).is_empty() {
+            view["reason"] = V::Null;
+            view["messages"]
+                .as_array_mut()
+                .unwrap()
+                .sort_by_key(|line| line["createTimeMs"].as_i64().unwrap_or(i64::MAX));
+        } else if !unavailable_ids.is_empty()
+            && self
+                .list_messages(id, Some(&V::Array(unavailable_ids)))?
+                .iter()
+                .any(removed)
+        {
+            view["reason"] = json!("cleared");
+        }
+        if missing > 0 {
+            view["unavailableCount"] = json!(missing);
+        }
+        Ok(())
     }
 
     fn review_conversation(
@@ -239,8 +366,15 @@ impl Service {
     ) -> Result<Option<Conversation>> {
         let mut result = Conversation {
             ids: items(&review["sourceIds"]).to_vec(),
+            review_links: src["citations"].as_array().cloned(),
+            review_actual: review["actual"].as_str().map(str::to_owned),
             ..Default::default()
         };
+        if let Some(links) = &result.review_links {
+            result
+                .ids
+                .retain(|id| links.iter().any(|link| link["id"] == *id));
+        }
         if stable_id(&review["messageId"])
             && items(&src["messageIds"]).contains(&review["messageId"])
         {
@@ -267,6 +401,7 @@ impl Service {
         after: i64,
         mut conversation: Conversation,
         view: &mut V,
+        seen: &mut HashSet<String>,
     ) -> Result<()> {
         if let Some(reply) = &conversation.sent {
             if reply.at < after {
@@ -294,7 +429,14 @@ impl Service {
             )?;
             messages.retain(|m| conversation.ids.contains(&m["messageId"]));
             for m in &mut messages {
-                if m["source"] == "peer" && m["msgType"] == "post" {
+                if conversation
+                    .bindings
+                    .iter()
+                    .any(|b| b["id"] == m["messageId"])
+                    && images::available(m)
+                {
+                    m["text"] = json!(vision::content(m));
+                } else if m["source"] == "peer" && m["msgType"] == "post" {
                     m["text"] = m["richText"].clone();
                 }
             }
@@ -336,7 +478,15 @@ impl Service {
             } else if conversation.selected && conversation::unverified_sender(m, owner, &echoes) {
                 ("来源待核对", s(&m["text"]))
             } else if m["source"] == "peer" {
+                if conversation
+                    .review_links
+                    .as_ref()
+                    .is_some_and(|links| !links.contains(&review_link(m)))
+                {
+                    continue;
+                }
                 if !conversation.feedback.contains(&m["messageId"])
+                    && !conversation.context.contains(&m["messageId"])
                     && conversation.incoming.as_ref().is_some_and(|incoming| {
                         experience::sample_text(s(&m["text"]), 300) != *incoming
                     })
@@ -356,28 +506,81 @@ impl Service {
                 ("代理代发", s(&m["text"]))
             } else if conversation.selected && m["source"] == "self_unattributed" {
                 ("我", s(&m["text"]))
-            } else if conversation.sent.is_none() && manual_message(m, owner) {
+            } else if (conversation.sent.is_none()
+                || conversation.context.contains(&m["messageId"]))
+                && manual_message(m, owner)
+            {
+                if conversation
+                    .review_actual
+                    .as_ref()
+                    .is_some_and(|actual| body(&m["text"]) != actual)
+                {
+                    continue;
+                }
                 ("我", body(&m["text"]))
             } else {
                 continue;
             };
             let text = inbox::display_mentions(text, m, owner, &names);
-            lines.push(line(sender, &text, &m["createTimeMs"]));
+            let binding = conversation
+                .bindings
+                .iter()
+                .find(|b| b["id"] == m["messageId"]);
+            if conversation.selected
+                && !binding.is_some_and(|b| {
+                    conversation::project_row(m, &echoes, chat, owner, &conversation.stamp)
+                        .is_some_and(|row| {
+                            b["hash"] == digest(&row)
+                                && row.get("imageCount") == b.get("imageCount")
+                        })
+                })
+            {
+                continue;
+            }
+            let has_image =
+                binding.is_some_and(|b| b["imageHash"].is_string() || b["count"].is_number());
+            if has_image
+                && !binding.is_some_and(|b| {
+                    images::available(m)
+                        && b.get("imageHash").unwrap_or(&b["hash"]) == &images::image_hash(m)
+                })
+            {
+                continue;
+            }
+            if !seen.insert(s(&m["messageId"]).to_owned()) {
+                continue;
+            }
+            let mut entry = line(sender, &text, &m["createTimeMs"]);
+            if has_image {
+                entry["kind"] = json!("image");
+                entry["role"] = json!("图片");
+                entry["imageCount"] = json!(vision::count(m));
+            } else if conversation.detailed {
+                entry["kind"] = json!("message");
+                entry["role"] = json!(if conversation.feedback.contains(&m["messageId"]) {
+                    "反馈"
+                } else if conversation.context.contains(&m["messageId"]) {
+                    "关联上下文"
+                } else if sender == "我" {
+                    "本人回复"
+                } else if conversation.selected {
+                    "引用原文"
+                } else {
+                    "关联来信"
+                });
+            }
+            lines.push(entry);
         }
-        if !seen_sent && let Some(reply) = conversation.sent {
+        if !seen_sent
+            && let Some(reply) = conversation.sent
+            && seen.insert(s(&reply.id).to_owned())
+        {
             // A send receipt proves the text, not the platform timestamp.
             let index = lines.partition_point(|line| n(&line["createTimeMs"]) <= reply.at);
             lines.insert(index, line("我", &reply.text, &V::Null));
         }
-        lines.drain(
-            ..lines.len().saturating_sub(if conversation.selected {
-                LEARNING_BATCH_LIMIT
-            } else {
-                2 + conversation.feedback.len()
-            }),
-        );
         if !lines.is_empty() {
-            view["messages"] = V::Array(lines);
+            view["messages"].as_array_mut().unwrap().extend(lines);
             view["reason"] = V::Null;
         } else if messages.iter().any(removed) {
             view["reason"] = json!("cleared");

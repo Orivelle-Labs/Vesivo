@@ -629,7 +629,9 @@ impl Service {
         }
         let messages = match self.check_reply_sources(&task, approval) {
             Ok(rows) => rows,
-            Err(e) if e.kind == "conflict" => return Ok(None),
+            // A sent edit can outlive access to its original topic. Exclude
+            // that sample from learning without blocking unrelated previews.
+            Err(e) if matches!(e.kind.as_str(), "conflict" | "permission") => return Ok(None),
             Err(e) => return Err(e),
         };
         let target = op["arguments"]["parentMessageId"]

@@ -186,6 +186,8 @@ const subtitle = computed(() => {
   if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
   if (taken.value) return '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if (!client.modelReady) return '模型未就绪';
+  if (!policy.value.modelConsent || policy.value.modelFingerprint!==client.snapshot.model?.fingerprint) return '待确认模型授权';
   const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
   if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
   if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
@@ -202,6 +204,7 @@ const pendingHint = computed(() => {
   if (!state.agent.enabled) return '自主代理已关闭。要生成回复草稿，请在「概览」开启自主代理。';
   if (!client.modelReady) return '模型尚未就绪，请在「设置」检查模型连接。';
   if (client.globalRead?.collectionPaused) return '自动收集已暂停，请在「概览」检查收信状态。';
+  if (active.value?.review?.recovery) return '';
   if (!state.autonomousEnabled) return '暂无可处理的会话，请检查收信授权和会话设置。';
   if (client.replies.delivery === 'auto') return '已开启自动发送，仍需你决定的事项会留在这里。';
   return '';
@@ -313,8 +316,8 @@ async function saveDecision() {
 }
 const capture = ref<MessageView>(), title = ref('');
 const summary = ref<{chatId:string;anchorId?:string;at?:number}>();
-const summaryAnchor = computed(() => summaryText(source.value) ? source.value
-  : thread.value ? [...history.value].reverse().find(m=>summaryText(m)) : undefined);
+const summaryAnchor = computed(() => summaryCandidate(source.value) ? source.value
+  : thread.value ? [...history.value].reverse().find(m=>summaryCandidate(m)) : undefined);
 const summaryBlock = computed(() => {
   const c = chat.value, state = client.snapshot;
   if (!state || !client.feishuReady) return '请先核对飞书连接';
@@ -327,16 +330,18 @@ const summaryBlock = computed(() => {
   const rule = state.agent.policies.find(p => p.chatId === c.chatId);
   if (rule && !rule.inherited && (rule.revoked || !rule.enabled || !rule.modelConsent || rule.readBlocked))
     return '此会话已单独停用处理，请先在会话设置中核对';
-  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的文字消息';
+  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的消息';
   return '';
 });
 const canSummarize = computed(() => !summaryBlock.value);
-function summaryText(m?:MessageView) {
-  return m && !m.deleted && !m.bodyDeleted && !m.baseline &&
-    (m.msgType==='text' && m.text?.trim() || m.msgType==='post' && m.richText?.trim());
+function summaryCandidate(m?:MessageView) {
+  if(!m || m.deleted || m.bodyDeleted || m.baseline) return false;
+  if(m.msgType==='image' || m.msgType==='post' && !m.richText?.trim() && m.text?.includes('[图片]'))
+    return m.source==='peer' || m.source==='self_unattributed';
+  return m.msgType==='text' && m.text?.trim() || m.msgType==='post' && m.richText?.trim();
 }
 function summarize(m?:MessageView,event?:MouseEvent) {
-  if(!canSummarize.value || !chat.value || (m && !summaryText(m)) || event && window.getSelection()?.toString())return;
+  if(!canSummarize.value || !chat.value || (m && !summaryCandidate(m)) || event && window.getSelection()?.toString())return;
   event?.preventDefault();
   const anchor=m ?? summaryAnchor.value;
   summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs};
@@ -500,7 +505,7 @@ async function saveTask() {
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
                   <span v-if="m.mentionBackfill" class="caught" title="通过 @我专项收信补入，已按消息去重"><Icon name="inbox"/>专项补收</span>
                   <span v-if="m.baseline" class="tag">历史消息</span>
-                  <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
+                  <button v-if="canSummarize && summaryCandidate(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="activeBusy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <button v-if="group && !thread && m.threadId" type="button" class="topic-link" :disabled="activeBusy"

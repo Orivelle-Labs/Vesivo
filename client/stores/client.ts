@@ -123,7 +123,7 @@ export const useClientStore = defineStore('client', () => {
   const queue = computed(() => {
     const agent = snapshot.value?.agent;
     const tasks = agent?.tasks ?? [];
-    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, agent?.approvals ?? [], snapshot.value?.chats, agent?.policies, now.value);
+    return conversationQueue(agent?.extraDecisions ? [...tasks, ...agent.extraDecisions] : tasks, agent?.approvals ?? [], snapshot.value?.chats, agent?.policies, now.value, snapshot.value ?? undefined);
   });
   // Keep unsent edits in this session only, bound to an exact approval or decision.
   // Recreate review forms as well as clearing the edit cache on reauthorization.

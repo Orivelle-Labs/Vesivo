@@ -5,6 +5,7 @@ import Icon from './components/Icon.vue';
 import ConversationAvatar from './components/ConversationAvatar.vue';
 import ConversationManager from './pages/ConversationManager.vue';
 import AgentDialog from './components/AgentDialog.vue';
+import PolicyDialog from './components/PolicyDialog.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
 import DiagnosticsDialog from './components/DiagnosticsDialog.vue';
 import { useUpdates } from './stores/updates';
@@ -115,6 +116,8 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </footer>
       </div>
       <ConversationManager v-if="client.conversationPanel?.kind === 'directory'" />
+      <PolicyDialog v-else-if="client.conversationPanel?.kind === 'policy'" open :chat-id="client.conversationPanel.chatId"
+        @update:open="client.conversationPanel=null" />
       <AgentDialog v-else-if="client.conversationPanel" :key="client.conversationPanel.kind" />
       <DiagnosticsDialog v-if="client.diagnostics" :target="client.diagnostics.id" @close="client.diagnostics=null" />
       <ConnectionDialog v-else />

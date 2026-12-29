@@ -7,9 +7,10 @@ import { sameLogin } from '../revision';
 import { canRequestDraft, issueThread, ownerHandles, reactionFor, reactionLabel, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
 import CloudSources from './CloudSources.vue';
 import ApprovalCard from './ApprovalCard.vue';
+import ModelReviewAction from './ModelReviewAction.vue';
 import Icon from './Icon.vue';
 
-const props = defineProps<{item: ConversationItem; recipient: string; inCard?:boolean; topicName?:string}>();
+const props = defineProps<{item: ConversationItem; recipient: string; inCard?:boolean; topicName?:string; overview?:boolean}>();
 const client = useClientStore();
 const busy = computed(() => client.reviewBusy(props.item));
 const approval = computed(() => props.item.approval);
@@ -75,7 +76,7 @@ const replyScope = computed(() => {
 const takenOver = computed(() => ownerHandles(policy.value,issueThread(props.item),chat.value?.takenOver));
 const draftingAllowed = computed(() => replyScope.value && !takenOver.value);
 const draftable = computed(() => replyScope.value && canRequestDraft(task.value,policy.value));
-const canDraft = computed(() => draftingAllowed.value && draftable.value);
+const canDraft = computed(() => draftingAllowed.value && draftable.value && !review.value?.recovery);
 const reactionBlocked = computed(() => busy.value || reactionSubmitted.value || !running.value || !canDraft.value || !reactionAccess.value);
 // A replacement approval, including a renewed one, needs a separate click.
 async function confirmReaction(event: MouseEvent) {
@@ -141,7 +142,7 @@ async function resume() {
 }
 async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'track', choice?:string) {
   const t = task.value, key = props.item.key;
-  if (!t || busy.value || submitting.value || question.value && action === 'redraft') return;
+  if (!t || busy.value || submitting.value || action === 'redraft' && (question.value || !canDraft.value)) return;
   if (choice !== undefined && !choices.value.includes(choice)) return;
   const note = action === 'answer' ? (choice ?? client.decisionNotes[key])?.trim() : action === 'track' ? title.value.trim() : '';
   if (action === 'answer' && (!note || !canDraft.value || !running.value)) return;
@@ -159,7 +160,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
 </script>
 <template>
   <CloudSources :documents="task?.cloudDocuments"/>
-  <p v-if="idle" class="idle-note" role="status">
+  <p v-if="idle && !review?.recovery" class="idle-note" role="status">
     {{idle.text}}
     <button v-if="idle.action" type="button" class="plain" aria-haspopup="dialog" @click="client.connectionOpen=true">{{idle.action}}</button>
   </p>
@@ -250,7 +251,8 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
         <button v-else class="plain" :title="scope+'由你自行回复，不影响后续来信'" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
         <button class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="busy" @click="act('dismiss')">无需回复</button>
         <span class="spacer"></span>
-        <button v-if="resumeDraft" class="primary"
+        <ModelReviewAction v-if="review.recovery && (!overview || review.recovery.target!=='overview')" :item="item"/>
+        <button v-else-if="resumeDraft" class="primary"
           :title="(policy?.autoUntil?'':'恢复此会话的代理回复，')+'为'+scope+'起草，确认后才发送'"
           :disabled="busy || !running" @click="resume">
           <Icon name="spark"/>{{policy?.autoUntil?'起草回复':'恢复代理并起草'}}

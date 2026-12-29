@@ -1,9 +1,10 @@
-//! A single click authorizes one fixed set of local texts. Selection evidence
+//! A single click authorizes one fixed set of selected messages. Evidence
 //! stores references and digests only. It never creates ongoing learning samples.
 use super::*;
 
 pub const SUMMARY_PROMPT: &str = concat!(
     include_str!("principles.txt"),
+    include_str!("knowledge.txt"),
     include_str!("conversation.txt")
 );
 
@@ -68,7 +69,12 @@ pub fn valid_summary_selection(v: &V) -> bool {
         && hash(&v["scope"])
         && (1..=LEARNING_BATCH_LIMIT).contains(&items(&v["samples"]).len())
         && items(&v["samples"]).iter().all(|r| {
-            exact(r, &["id", "hash"])
+            (exact(r, &["id", "hash"])
+                || exact(r, &["id", "hash", "imageCount", "imageHash"])
+                    && r["imageCount"]
+                        .as_u64()
+                        .is_some_and(|v| (1..=100).contains(&v))
+                    && hash(&r["imageHash"]))
                 && message_id(&r["id"])
                 && hash(&r["hash"])
                 && ids.insert(s(&r["id"]))
@@ -85,10 +91,17 @@ pub fn matches_summary_prompt(selection: &V, data: &V) -> bool {
             .iter()
             .zip(items(&data["messages"]))
             .enumerate()
-            .all(|(index,(r, row))| {
-                exact(row, &["speaker", "time", "text", "index"])
-                    && row["index"] == index
-                    && r["hash"] == digest(&json!({"speaker":row["speaker"],"time":row["time"],"text":row["text"]}))
+            .all(|(index, (r, row))| {
+                let mut projected =
+                    json!({"speaker":row["speaker"],"time":row["time"],"text":row["text"]});
+                if let Some(count) = r.get("imageCount") {
+                    projected["imageCount"] = count.clone();
+                }
+                if r["hash"] != digest(&projected) {
+                    return false;
+                }
+                projected["index"] = json!(index);
+                *row == projected
             })
 }
 
@@ -104,7 +117,7 @@ struct Scope {
 pub(crate) fn eligible(m: &V, chat: &str, since: i64, now: i64) -> bool {
     usable(m, since)
         && time(m) <= now
-        && experience::message_text(m).is_some()
+        && (experience::message_text(m).is_some() || images::available(m))
         && message_id(&m["messageId"])
         && m["chatId"] == chat
         && n(&m["createTimeMs"]) > 0
@@ -131,29 +144,45 @@ impl Scope {
         if !eligible(m, s(&self.chat["chatId"]), self.since, self.now) {
             return None;
         }
-        let alias = |id: &V| {
-            if *id == self.owner {
-                "本人".to_owned()
-            } else if self.chat["chatType"] == "group" {
-                format!("成员{}", &digest(&json!([self.stamp, id]))[..6])
-            } else {
-                "对方".to_owned()
-            }
-        };
-        let speaker = match s(&m["source"]) {
-            _ if unverified_sender(m, &self.owner, echoes) => "来源待核对".to_owned(),
-            "self_unattributed" => "本人".to_owned(),
-            "agent_echo" => "代理代发".to_owned(),
-            "peer" => alias(&m["sender"]["id"]),
-            _ => return None,
-        };
-        let aliases = items(&m["mentionOpenIds"])
-            .iter()
-            .map(|id| (s(id).to_owned(), alias(id)))
-            .collect();
-        let text = inbox::model_mentions(s(&m["text"]), m, &aliases);
-        Some(json!({"speaker":speaker,"time":m["createTimeMs"],"text":text}))
+        project_row(m, echoes, &self.chat, &self.owner, &self.stamp)
     }
+}
+
+// Recreate the original pseudonyms for live evidence checks without requiring
+// a model connection or granting access to any additional messages.
+pub(super) fn project_row(
+    m: &V,
+    echoes: &HashSet<String>,
+    chat: &V,
+    owner: &str,
+    stamp: &str,
+) -> Option<V> {
+    let alias = |id: &V| {
+        if *id == owner {
+            "本人".to_owned()
+        } else if chat["chatType"] == "group" {
+            format!("成员{}", &digest(&json!([stamp, id]))[..6])
+        } else {
+            "对方".to_owned()
+        }
+    };
+    let speaker = match s(&m["source"]) {
+        _ if unverified_sender(m, owner, echoes) => "来源待核对".to_owned(),
+        "self_unattributed" => "本人".to_owned(),
+        "agent_echo" => "代理代发".to_owned(),
+        "peer" => alias(&m["sender"]["id"]),
+        _ => return None,
+    };
+    let aliases = items(&m["mentionOpenIds"])
+        .iter()
+        .map(|id| (s(id).to_owned(), alias(id)))
+        .collect();
+    let text = inbox::model_mentions(s(&m["text"]), m, &aliases);
+    let mut row = json!({"speaker":speaker,"time":m["createTimeMs"],"text":text});
+    if images::available(m) {
+        row["imageCount"] = json!(vision::count(m));
+    }
+    Some(row)
 }
 fn time(m: &V) -> i64 {
     n(&m["createTimeMs"])
@@ -197,7 +226,7 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
     let mut anchor = if let Some(id) = filter.get("anchorId") {
         rows.iter()
             .position(|m| m["messageId"] == *id)
-            .ok_or_else(|| Error::new("permission", "这条消息已不在可总结的本机文字范围内。"))?
+            .ok_or_else(|| Error::new("permission", "这条消息已不在可总结的本机消息范围内。"))?
     } else {
         rows.len().saturating_sub(1)
     };
@@ -383,7 +412,9 @@ impl Service {
                     || ids.is_some() && (yes(&m["deleted"]) || yes(&m["bodyDeleted"])))
         });
         for row in &mut rows {
-            if row["msgType"] == "post" {
+            if images::available(row) {
+                row["text"] = json!(vision::content(row));
+            } else if row["msgType"] == "post" {
                 row["text"] = row["richText"].clone();
             }
         }
@@ -430,6 +461,10 @@ impl Service {
             // largest possible index when displaying the preview byte limit.
             projected["index"] = json!(LEARNING_BATCH_LIMIT - 1);
             let mut row = json!({"messageId":m["messageId"],"senderName":name,"createTimeMs":time(&m),"text":projected["text"],"hash":hash,"bytes":json!(projected.to_string()).to_string().len()-1});
+            if let Some(count) = projected.get("imageCount") {
+                row["imageCount"] = count.clone();
+                row["imageHash"] = json!(images::image_hash(&m));
+            }
             if let Some(thread) = topic::id(&m) {
                 row["threadId"] = json!(thread);
                 if let Some(title) = titles.get(thread) {
@@ -439,12 +474,12 @@ impl Service {
             messages.push(row);
         }
         Ok(
-            json!({"chatId":chat,"grantId":scope.grant["grantId"],"scope":scope.stamp,"modelFingerprint":self.model["fingerprint"],"messages":messages,"total":total,"maxBytes":SAMPLE_BYTES}),
+            json!({"chatId":chat,"grantId":scope.grant["grantId"],"scope":scope.stamp,"modelFingerprint":self.model["fingerprint"],"messages":messages,"total":total,"maxBytes":SAMPLE_BYTES,"maxImages":scope.grant["maxRequestsPerWindow"]}),
         )
     }
     pub(crate) fn conversation_batch(&self, selection: &V) -> Result<V> {
         if !valid_summary_selection(selection) {
-            return fail("validation", "请重新选择用于总结的文字消息。");
+            return fail("validation", "请重新选择用于总结的消息。");
         }
         let account = self.active_key()?;
         let chat = s(&selection["chatId"]);
@@ -471,7 +506,7 @@ impl Service {
     }
     pub(crate) fn conversation_payload(&self, selection: &V) -> Result<V> {
         if !valid_summary_selection(selection) {
-            return fail("validation", "请重新选择用于总结的文字消息。");
+            return fail("validation", "请重新选择用于总结的消息。");
         }
         let chat = s(&selection["chatId"]);
         let scope = self.summary_access(chat)?;
@@ -485,15 +520,17 @@ impl Service {
         }
         let echoes = self.possible_reply_echoes(&scope.account, chat, rows.iter())?;
         let mut messages = vec![];
+        let missing = || Error::new("conflict", "原消息已撤回、清除或不可用，请重新选择。");
         for (index, r) in items(&selection["samples"]).iter().enumerate() {
-            let mut row = rows
+            let message = rows
                 .iter()
                 .find(|m| m["messageId"] == r["id"])
-                .and_then(|m| scope.projection(m, &echoes))
-                .ok_or_else(|| {
-                    Error::new("conflict", "原消息已撤回、清除或不可用，请重新选择。")
-                })?;
-            if digest(&row) != r["hash"] {
+                .ok_or_else(missing)?;
+            let mut row = scope.projection(message, &echoes).ok_or_else(missing)?;
+            if digest(&row) != r["hash"]
+                || row.get("imageCount") != r.get("imageCount")
+                || row.get("imageCount").is_some() && r["imageHash"] != images::image_hash(message)
+            {
                 return fail("conflict", "原文已变化，请重新核对。");
             }
             row["index"] = json!(index);
@@ -501,6 +538,14 @@ impl Service {
         }
         if json!(json!(messages).to_string()).to_string().len() > SAMPLE_BYTES + 3 {
             return fail("validation", "所选文字超出单次总结上限，请减少消息。");
+        }
+        if messages.iter().map(|m| n(&m["imageCount"])).sum::<i64>()
+            > n(&scope.grant["maxRequestsPerWindow"])
+        {
+            return fail(
+                "validation",
+                "所选图片超过当前读取许可的单轮额度，请分次勾选。",
+            );
         }
         Ok(json!({"messages":messages}))
     }
@@ -511,32 +556,36 @@ impl Service {
         if !matches_summary_prompt(selection, data)
             || !matches_summary_sources(job)
             || reply["role"] != "assistant"
-            || !nonempty_text(&reply["content"], 5000)
+            || !nonempty_text(&reply["content"], 16_000)
             || reply
                 .get("toolCalls")
                 .is_some_and(|v| !v.is_array() || !items(v).is_empty())
         {
             return Err(invalid());
         }
-        // Validate the entire answer before touching either proposal. The
+        // Validate the entire answer before touching any proposal. The
         // model supplies positions only, never IDs, recipients or permissions.
-        let notes = summary_notes(s(&reply["content"]), ids.len()).ok_or_else(invalid)?;
+        let notes =
+            summary_notes(s(&reply["content"]), items(&data["messages"])).ok_or_else(invalid)?;
         self.atomic(|| {
             let mut proposals = Vec::new();
             let mut unsupported = false;
             for note in &notes {
                 if note.category == "preference" && note.indices.iter()
-                    .any(|&i| data["messages"][i]["speaker"] != "本人")
+                    .any(|&i| {
+                        let m=&data["messages"][i];
+                        m["speaker"] != "本人" || s(&m["text"]).replace("[图片]","").trim().is_empty()
+                    })
                 {
                     unsupported = true;
                     continue;
                 }
                 let evidence: Vec<_> = note.indices.iter().map(|&i| &ids[i]).collect();
-                let proposal = json!({
+                let proposal = merged(note.body.clone(), &json!({
                     "accountKey":job["accountKey"], "chatId":job["chatId"],
-                    "category":note.category, "text":note.text,
+                    "category":note.category,
                     "source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":evidence}
-                });
+                }));
                 if let Some(id) = self.learning_proposal(&proposal)? {
                     proposals.push(json!({"memoryId":id, "category":note.category, "indices":note.indices}));
                 }
@@ -558,10 +607,10 @@ impl Service {
     }
 }
 
-struct SummaryNote {
-    category: &'static str,
-    text: String,
-    indices: Vec<usize>,
+pub(crate) struct SummaryNote {
+    pub category: &'static str,
+    pub body: V,
+    pub indices: Vec<usize>,
 }
 
 fn evidence_indices(values: &V, count: usize) -> Option<Vec<usize>> {
@@ -578,36 +627,73 @@ fn evidence_indices(values: &V, count: usize) -> Option<Vec<usize>> {
     (indices.len() == values.len()).then_some(indices)
 }
 
-fn summary_notes(content: &str, count: usize) -> Option<Vec<SummaryNote>> {
+// A single edited reply has only one possible evidence index. Older, already
+// running reviews return the original pair of strings instead of notes.
+pub(crate) fn review_notes(content: &str, data: &V) -> Option<Vec<SummaryNote>> {
+    let answer = parse(content).ok()?;
+    if !exact(&answer, &MEMORY_CATEGORIES) {
+        return summary_notes(content, std::slice::from_ref(data));
+    }
+    let mut result = vec![];
+    for category in MEMORY_CATEGORIES {
+        let value = &answer[category];
+        if value == "" {
+            continue;
+        }
+        if !nonempty_text(value, 600) {
+            return None;
+        }
+        if category != "knowledge" || !knowledge::empty_action(s(value)) {
+            result.push(SummaryNote {
+                category,
+                body: json!({"text":s(value).trim()}),
+                indices: vec![0],
+            });
+        }
+    }
+    Some(result)
+}
+
+pub(crate) fn summary_notes(content: &str, messages: &[V]) -> Option<Vec<SummaryNote>> {
     let answer = parse(content).ok()?;
     let notes = answer["notes"].as_array()?;
-    if !exact(&answer, &["notes"]) || notes.len() > MEMORY_CATEGORIES.len() {
+    if !exact(&answer, &["notes"]) || notes.len() > 6 {
         return None;
     }
     let mut result = Vec::new();
+    let mut seen = HashSet::new();
+    let mut preference = false;
     for note in notes {
-        let (category, text) = match s(&note["category"]) {
+        let indices = evidence_indices(&note["indices"], messages.len())?;
+        let sources: Vec<_> = indices.iter().map(|&i| &messages[i]).collect();
+        let (category, body) = match s(&note["category"]) {
+            // Keep the old schema readable for in-flight requests.
             "knowledge" if exact(note, &["category", "case", "indices"]) => (
                 "knowledge",
-                experience::knowledge_text(&note["case"], 2000, None)?,
+                json!({"text":experience::knowledge_text(&note["case"], 2000, None)?}),
             ),
+            "knowledge" => ("knowledge", knowledge::draft(note, &sources, false)?),
             "preference"
-                if exact(note, &["category", "text", "indices"])
+                if !preference
+                    && exact(note, &["category", "text", "indices"])
                     && nonempty_text(&note["text"], 600)
                     && !s(&note["text"]).contains(['\r', '\n']) =>
             {
-                ("preference", s(&note["text"]).trim().to_owned())
+                preference = true;
+                ("preference", json!({"text":s(&note["text"]).trim()}))
             }
             _ => return None,
         };
-        if result.iter().any(|n: &SummaryNote| n.category == category) {
+        if !seen.insert((category, dedup::normalize(s(&body["text"])))) {
             return None;
         }
-        result.push(SummaryNote {
-            category,
-            text,
-            indices: evidence_indices(&note["indices"], count)?,
-        });
+        if knowledge::useful(note, &body) {
+            result.push(SummaryNote {
+                category,
+                body,
+                indices,
+            });
+        }
     }
     result.sort_by_key(|n| n.category == "preference");
     Some(result)

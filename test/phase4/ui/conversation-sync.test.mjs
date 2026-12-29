@@ -9,6 +9,7 @@ import { renderToString } from 'vue/server-renderer';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
+import * as modelState from '../../../client/model-state.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
 import { useGrowingTextarea } from '../../../client/composables/useGrowingTextarea.ts';
@@ -394,6 +395,100 @@ function replyFixture(t){
   return {client,initial,chatId,draft};
 }
 
+function blockedModelFixture(t) {
+  const {client,initial,chatId}=replyFixture(t);
+  const grant=initial.readGrants[0], p=initial.agent.policies[0], task=initial.agent.tasks[0];
+  Object.assign(grant,{automatic:true,scope:'global',expiresAtMs:null});
+  Object.assign(initial.chats[0],{takenOver:false,chatType:'p2p',readMode:'inherit'});
+  Object.assign(p,{takenOver:false,expiresAtMs:null,draftOnly:true,inherited:true,modelConsent:true,
+    modelFingerprint:'b'.repeat(64),templateId:'global',templateVersion:2});
+  initial.agent.defaultPolicy={...p,policyId:'global'};
+  Object.assign(task,{businessKey:'inbox:msg',source:{type:'message',messageIds:['om_1']},ownerReview:undefined,
+    reason:'模型传输许可或模型配置已变化，请重新审阅策略。'});
+  client.snapshot=structuredClone(initial);
+  return {client,initial,chatId,grant,p,task};
+}
+
+test('a blocked inbox card resolves the current connection and consent scope, including old saved reasons', t=>{
+  const {client,initial,chatId,grant,p,task}=blockedModelFixture(t);
+  const review=()=>{client.snapshot=structuredClone(initial);return client.queue.decisions[0].review;};
+  assert.equal(review().recovery?.target,'review-model');
+  assert.match(review().prompt,/全局/);
+  initial.model.ready=false;
+  assert.equal(review().recovery?.target,'settings');
+  initial.model.ready=true;
+  grant.collectionPaused=true;
+  assert.equal(review().recovery?.target,'overview');
+  grant.collectionPaused=false;
+  p.inherited=false; p.draftOnly=false;
+  assert.equal(review().recovery?.target,'policy');
+  assert.match(review().prompt,/此会话/);
+  p.modelFingerprint=initial.model.fingerprint;
+  p.modelConsent=false;
+  assert.equal(review().recovery?.target,'policy');
+  p.modelConsent=true;
+  assert.equal(review().kind,'retry');
+  assert.doesNotMatch(review().prompt,/配置已变化|重新审阅/);
+  p.readBlocked=true;
+  assert.equal(review().recovery?.target,'directory');
+  p.revoked=true;
+  assert.equal(review().recovery?.target,'directory');
+  task.reason='模型服务暂时不可用。';
+  assert.equal(review().recovery,undefined);
+  task.incoming='模型传输许可或模型配置已变化，请重新审阅策略。';
+  assert.equal(review().recovery,undefined);
+  assert.equal(client.queue.decisions[0].chatId,chatId);
+});
+
+test('global model review dispatches only after a current explicit confirmation, without toggling the agent', async t=>{
+  const {client,initial,chatId}=blockedModelFixture(t);
+  const calls=[],routes=[];
+  client.call=async (method,params)=>{calls.push({method,params});return true;};
+  const stub={default:()=>null};
+  const component=name=>componentScript(parse(readFileSync(new URL('../../../client/components/'+name+'.vue',import.meta.url),'utf8')).descriptor,{
+    vue:Vue,'vue-router':{useRouter:()=>({push:path=>routes.push(path)})},
+    '../stores/client':{useClientStore:()=>client},'../conversations':conversations,'../model-state':modelState,
+    '../components/ChoiceMenu.vue':stub,'./Modal.vue':stub,'./Toggle.vue':stub,
+  });
+  const action=component('ModelReviewAction'), dialog=component('AgentDialog');
+  const open=()=>action.setup({item:client.queue.decisions[0]},{expose(){}}).open();
+  const form=()=>{
+    const scope=Vue.effectScope();
+    t.after(()=>scope.stop());
+    return scope.run(()=>dialog.setup({},{expose(){}}));
+  };
+  open();
+  assert.deepEqual(client.conversationPanel,{kind:'review-model',chatId});
+  form().close();
+  assert.equal(client.conversationPanel,null);
+  open();
+  const stale=form();
+  const next=structuredClone(initial); next.agent.defaultPolicy.version++;
+  client.snapshot=next;
+  assert.equal(stale.stale.value,true);
+  await stale.start();
+  assert.deepEqual(calls,[]);
+  stale.close();
+  client.snapshot=structuredClone(initial);
+  open();
+  const live=form();
+  assert.equal(live.stale.value,false);
+  await live.start();
+  assert.deepEqual(calls,[{method:'agent.drafts',params:{confirm:true,grantId:'read',modelFingerprint:initial.model.fingerprint}}]);
+  assert.equal(client.conversationPanel,null);
+  const old=action.setup({item:client.queue.decisions[0]},{expose(){}});
+  initial.agent.policies[0].inherited=false;
+  client.snapshot=structuredClone(initial);
+  old.open();
+  assert.equal(client.conversationPanel,null);
+  open();
+  assert.deepEqual(client.conversationPanel,{kind:'policy',chatId});
+  client.conversationPanel=null;
+  initial.model.ready=false;client.snapshot=structuredClone(initial);open();
+  assert.deepEqual(routes,['/settings']);
+  assert.equal(calls.length,1);
+});
+
 function timedReplyFixture(t) {
   const {client,initial,chatId,draft}=replyFixture(t);
   const policy=initial.agent.policies[0];
@@ -660,14 +755,14 @@ function reviewRenderer(client) {
   const component=componentScript(descriptor,{
     vue:Vue,'../stores/client':{useClientStore:()=>client},'../message-text':messageText,'../revision':revision,
     '../composables/useGrowingTextarea':{useGrowingTextarea},
-    '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,
+    '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,'./ModelReviewAction.vue':stub,
   });
   const render=Vue.compile(descriptor.template.content);
   return item=>{
     const props={item,recipient:'测试会话',inCard:false};
     const ui=component.setup(props,{expose(){}});
     const html=()=>renderToString(Vue.createSSRApp({
-      components:{CloudSources:stub.default,ApprovalCard:stub.default,Icon:stub.default},
+      components:{CloudSources:stub.default,ApprovalCard:stub.default,Icon:stub.default,ModelReviewAction:stub.default},
       setup:()=>({...props,...ui}), render,
     }));
     return {ui,html};
@@ -1176,7 +1271,7 @@ test('collector refresh cannot block a learning save or silently override a chan
       {kind:'conflict',code:'stale_revision',message:'已更新'};
     return {...answer,ok:false,error};
   });
-  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','weeklyConsent','unclassified','claimed']){
+  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','weeklyConsent','imageConsent','unclassified','claimed']){
     variant=mode;
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     if(mode==='model')next.model.fingerprint='b'.repeat(64);
@@ -1185,6 +1280,7 @@ test('collector refresh cannot block a learning save or silently override a chan
     if(mode==='weekly')next.agent.learning.weekly=true;
     if(mode==='weeklyHour')next.agent.learning.weeklyHour=14;
     if(mode==='weeklyConsent')next.agent.learning.weeklyNeedsConfirmation=true;
+    if(mode==='imageConsent')next.agent.learning.includeImages=true;
     if(mode==='session')next.connection.sessionId='another';
     const loading=client.call('memory.list',{offset:0,limit:25});
     assert.equal(client.busy,false);

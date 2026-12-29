@@ -1,6 +1,6 @@
 //! The same encoder is used in the coordinator and the credential-owning
-//! native process. Only the shared category, temporary indices and confirmed
-//! text cross the wire. The model cannot decide a note's class or scope.
+//! native process. Send only the shared category, temporary indices, confirmed
+//! text and approved knowledge metadata. Never include source identifiers.
 use super::*;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -32,6 +32,12 @@ pub(super) fn partition(m: &V) -> String {
     json!([m["category"], global, chats, m["expiresAtMs"]]).to_string()
 }
 
+fn model_row(note: &V, index: usize) -> V {
+    let mut out = json!({"index":index,"text":note["text"]});
+    crate::learning::project_knowledge(note, &mut out);
+    out
+}
+
 pub fn memory_organization_input(
     account: &str,
     memories: &[V],
@@ -57,7 +63,7 @@ pub fn memory_organization_input(
             return None;
         }
         bucket = Some((scope, &note["category"]));
-        inputs.push(json!({"index":i,"text":note["text"]}));
+        inputs.push(model_row(note, i));
     }
     let (_, category) = bucket?;
     let content = json!({"category":category,"memories":inputs}).to_string();
@@ -96,7 +102,7 @@ impl Plan {
             for note in bucket {
                 // JSON quoting may expand the body. Include the per-row
                 // envelope and separators when determining the byte budget.
-                let weight = note["text"].to_string().len() + 32;
+                let weight = model_row(note, HALF_ROWS * 2 - 1).to_string().len() + 1;
                 if bytes + weight > HALF_BYTES || blocks.last().unwrap().len() == HALF_ROWS {
                     blocks.push(Vec::new());
                     bytes = 0;
@@ -175,6 +181,7 @@ pub(super) fn decode(content: &str, ids: &[V], rows: &Index<'_>) -> Result<Vec<G
             [first, second],
             title.to_owned(),
             draft,
+            false,
         ));
     }
     Ok(groups)

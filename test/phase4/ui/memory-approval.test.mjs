@@ -50,6 +50,7 @@ function setup(t, name, props, client, emit) {
     './Toggle.vue': stub, '../assets/learning-book.svg': stub,
     '../composables/useMemorySource': { useMemorySource: () => ({}) },
     './MemoryScopePicker.vue': stub, './ConversationAvatar.vue': stub, './MemoryExchange.vue': stub,
+    './KnowledgeFields.vue':stub, './MemoryBody.vue':stub,
     './Icon.vue': stub, './ChoiceMenu.vue': stub, './Modal.vue': stub, './MemoryTypeTag.vue': stub,
   });
   return scope.run(() => component.setup(props, { expose() {}, emit }));
@@ -64,6 +65,79 @@ function organizationSnapshot(){
     agent:{enabled:false,learning:{enabled:false,scheduled:true,weekly:false,hour:22,weekDay:0,weeklyHour:22}},
   };
 }
+
+test('image learning starts off, binds consent to the reviewed model, and clears it when learning stops',async t=>{
+  const snapshot=organizationSnapshot();
+  const saves=[];
+  const client=Vue.reactive({snapshot,busy:false,canRunAgent:true,isPending:()=>false,
+    async saveLearning(params,current){saves.push({params,current});return true;}});
+  const ui=setup(t,'LearningPanel',{memories:[],ready:true},client);
+  ui.edit();
+  ui.enabled.value=true;
+  assert.equal(ui.includeImages.value,false);
+  ui.includeImages.value=true;
+  await ui.save();
+  assert.equal(saves[0].params.includeImages,true);
+  Object.assign(client.snapshot.agent.learning,saves[0].params);
+  ui.edit();
+  assert.equal(ui.includeImages.value,true);
+  ui.enabled.value=false;
+  assert.equal(ui.includeImages.value,false);
+  await ui.save();
+  assert.equal(saves[1].params.includeImages,false);
+  client.snapshot.model.fingerprint='new model';
+  ui.edit();
+  assert.equal(ui.includeImages.value,false);
+  await ui.save();
+  assert.equal(saves[2].params.includeImages,false);
+  assert.equal(saves[2].params.modelFingerprint,'new model');
+});
+
+test('knowledge evidence status is independent of approval, text and preference scope',async t=>{
+  const row={memoryId:'p',chatId:'a',category:'knowledge',scope:'chat',allowedChatIds:['a'],pending:true,
+    text:'提示模型或工具返回不兼容结果时，可尝试切换模型对照。',source:{messageIds:['m']},
+    knowledgeType:'investigation',verification:'pending'};
+  const props=Vue.reactive({ready:true,items:[row]});
+  const calls=[];
+  const ui=setup(t,'MemoryReview',props,{busy:false,call:async (_,params)=>{calls.push(params);return true;}});
+  await ui.decide(row.memoryId,'confirm');
+  assert.deepEqual(calls,[{memoryId:'p',action:'confirm',scope:'chat',allowedChatIds:['a']}]);
+  ui.edit(row);
+  ui.knowledge.value.choice={verification:'executed',text:row.text};
+  ui.knowledge.value.knowledgeType='decision';
+  await ui.decide(row.memoryId,'confirm');
+  assert.deepEqual(calls[1],{...calls[0],text:row.text,category:'knowledge',verification:'executed',knowledgeType:'decision'});
+  ui.edit(row);
+  ui.knowledge.value.choice={verification:'verified',text:row.text};
+  ui.knowledge.value.knowledgeType='rule';
+  ui.editCategory.value='preference';
+  await ui.decide(row.memoryId,'confirm');
+  assert.deepEqual(calls[2],{...calls[0],text:row.text,category:'preference'});
+  const legacy=memory.knowledgeDraft({...row,verification:undefined});
+  assert.equal(memory.verificationFor(legacy,row.text),'pending');
+  assert.deepEqual(memory.knowledgeChanges('knowledge',legacy,row.text),{});
+  const verified=memory.knowledgeDraft({...row,verification:'verified'});
+  assert.equal(memory.verificationFor(verified,' '+row.text+' '),'verified');
+  assert.deepEqual(memory.knowledgeChanges('knowledge',verified,'补充后的做法'),{verification:'pending'});
+  verified.choice={verification:'verified',text:'补充后的做法'};
+  assert.deepEqual(memory.knowledgeChanges('knowledge',verified,'补充后的做法'),{verification:'verified'});
+  const old=memory.knowledgeDraft({...row,verification:'invalidated'});
+  assert.equal(memory.verificationFor(old,'仅修改正文'),'invalidated');
+  assert.deepEqual(memory.knowledgeChanges('knowledge',old,'仅修改正文'),{});
+  old.choice={verification:'verified',text:row.text};
+  assert.equal(memory.verificationFor(old,'修改了已恢复的内容'),'invalidated');
+  assert.equal(memory.verificationFor(old,row.text),'verified');
+  assert.match(memory.relationHint({relation:'complement',evidenceOnly:true}),/仅补充已有知识的依据/);
+  assert.match(memory.relationHint({relation:'conflict'}),/与已有知识有冲突/);
+  assert.equal(memory.knowledgeMeta(row),'排查经验 · 待验证');
+  assert.equal(memory.knowledgeMeta({...row,category:'preference'}),'');
+  const saved=[row,{...row,memoryId:'invalid',verification:'invalidated',knowledgeType:'procedure'}];
+  for(const query of ['已失效','操作流程']){
+    const [knowledge]=memory.memorySections(saved,[row],query,new Map());
+    assert.deepEqual(knowledge.saved.map(r=>r.memoryId),['invalid']);
+    assert.deepEqual(knowledge.pending,[row]);
+  }
+});
 
 test('manual organization keeps unsaved settings and confines delayed feedback to the original dialog', async t => {
   t.mock.timers.enable({apis:['setTimeout']});
@@ -230,7 +304,7 @@ test('organization pairs only join matching active originals, including across s
   assert.equal(memory.suggestionPairs([suggestion],[a],1000).length,0);
   assert.equal(join({...b,scope:'global',allowedChatIds:[]},{...a,scope:'global'}).length,1);
   for(const change of [
-    {text:'  '},{pending:true},{trust:'third_party'},{accountKey:'b'},{disabled:true},{expiresAtMs:1000},
+    {text:'  '},{pending:true},{trust:'third_party'},{accountKey:'b'},{disabled:true},{expiresAtMs:1000},{verification:'invalidated'},
     {category:'knowledge'},{kind:'fact'},{allowedChatIds:['chat0']},{scope:'global'},{expiresAtMs:2000},
   ])assert.deepEqual(join({...b,...change}),[]);
   assert.deepEqual(join({...b,expiresAtMs:1000},{...a,expiresAtMs:1000}),[]);

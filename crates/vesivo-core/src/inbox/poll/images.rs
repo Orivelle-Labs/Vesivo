@@ -28,6 +28,19 @@ fn rejected(service: &Service, trace: Trace, failure: ImageFailure) -> Error {
 }
 
 impl Service {
+    // The stored text may remain available after collection is paused.
+    // A new resource read and its resulting model answer both need a live grant.
+    pub(crate) fn learning_image_grant(&self, task: &V, policy: &V) -> Result<V> {
+        let grant = self.grant_for(s(&policy["readGrantId"]), s(&task["chatId"]))?;
+        if yes(&grant["collectionPaused"])
+            || task["learning"]["grantId"] != grant["grantId"]
+            || items(&task["imageSources"]).len() > n(&grant["maxRequestsPerWindow"]) as usize
+        {
+            return fail("permission", "当前图片读取许可已暂停、变更或超过单轮额度。");
+        }
+        Ok(grant)
+    }
+
     // A temporary limit yields a wake time, never a partial model request.
     // Rebuild the ordered resource list on every resume before reusing bytes.
     pub(crate) fn load_image_window(
@@ -39,12 +52,20 @@ impl Service {
     ) -> Result<Option<i64>> {
         let slice_start = self.now();
         let sources = items(&task["imageSources"]);
-        if !task["learning"].is_null() || !task["review"].is_null() || self.inbox.reading {
+        if !task["review"].is_null() || self.inbox.reading {
             return Err(safe_error("permission"));
         }
         self.agent_base(task, Some(policy), false)?;
+        let learning = !task["learning"].is_null();
+        if learning {
+            self.check_learning_images(task, policy)?;
+        }
         let chat = s(&task["chatId"]);
-        let grant = self.grant_for(s(&policy["readGrantId"]), chat)?;
+        let grant = if learning {
+            self.learning_image_grant(task, policy)?
+        } else {
+            self.grant_for(s(&policy["readGrantId"]), chat)?
+        };
         let c = self
             .chats()?
             .into_iter()
@@ -68,15 +89,15 @@ impl Service {
                 || !items(&task["contextMessageIds"]).contains(mid)
                 || m["chatId"] != chat
                 || !crate::topic::same(task, m)
-                || m["source"] != "peer"
+                || !learning && m["source"] != "peer"
                 || m["sender"]["type"] != "user"
-                || !yes(&m["eligibleForReply"])
+                || !learning && !yes(&m["eligibleForReply"])
                 || yes(&m["baseline"])
                 || yes(&m["deleted"])
                 || yes(&m["bodyDeleted"])
                 || !vision::visual(m)
                 || !integer(&m["createTimeMs"], start, self.now())
-                || n(&m["firstSeenMs"]) < n(&policy["activatedAtMs"])
+                || !learning && n(&m["firstSeenMs"]) < n(&policy["activatedAtMs"])
             {
                 return fail("permission", READ_FAILED);
             }
@@ -130,10 +151,18 @@ impl Service {
         };
         window.allowed(self)?;
         let mut started = self.now();
-        let reuse = if let Some(at) = window.reuse_completed(self)? {
+        let reuse = if let Some(at) = window.reuse_completed(self)?
+            && (!learning || window.requests + sources.len() as i64 <= cap)
+        {
             started = at;
             true
         } else {
+            if learning && window.requests > 0 {
+                // A previous collection may have consumed part of the last
+                // window. Do not spend its remainder on a partial summary.
+                window.id = self.id();
+                window.requests = 0;
+            }
             if let Some((used, last)) = self
                 .db
                 .query_row(
@@ -173,6 +202,9 @@ impl Service {
                 // A previous resource may have taken long enough for the
                 // task deadline, cancellation or policy expiry to kick in.
                 self.agent_base(task, Some(policy), false)?;
+                if learning && buffer.loaded() > 0 {
+                    self.check_learning_images(task, policy)?;
+                }
                 window.charge_request(self, if reuse { "complete" } else { "running" })?;
                 let mut r =
                     self.feishu("messageImage", &json!({"messageId":mid,"imageKey":key}))?;

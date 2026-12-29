@@ -5,6 +5,7 @@ import * as Vue from 'vue';
 import { parse } from 'vue/compiler-sfc';
 import { renderToString } from '@vue/server-renderer';
 import { componentScript } from './component-script-fixture.mjs';
+import { needsGlobalModelReview } from '../../../client/conversations.ts';
 
 function mount(t, name, props = {}, client = {}) {
   client.busyFor = () => client.busy;
@@ -20,6 +21,7 @@ function mount(t, name, props = {}, client = {}) {
   const component = componentScript(descriptor, {
     vue: Vue, './Modal.vue':{default:Modal}, '../components/ChoiceMenu.vue':{default:ChoiceMenu}, './Toggle.vue':{default:Toggle},
     '../stores/client': {useClientStore: () => client}, '../model-state': {savedModelName: () => 'fixture'},
+    '../conversations': {needsGlobalModelReview},
   });
   const scope = Vue.effectScope();
   t.after(() => scope.stop());

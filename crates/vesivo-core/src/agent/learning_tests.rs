@@ -3,6 +3,10 @@
 use super::*;
 #[path = "learning_experience_tests.rs"]
 mod experience_tests;
+#[path = "learning_knowledge_tests.rs"]
+mod knowledge_tests;
+#[path = "learning_image_tests.rs"]
+mod learning_image_tests;
 #[path = "learning_migration_tests.rs"]
 mod migration_tests;
 #[path = "learning_organization_tests.rs"]
@@ -435,7 +439,16 @@ fn immediate_and_scheduled_learning_review_both_categories_from_one_reply_indepe
         assert!(v.proposals(&account, None).unwrap().is_empty());
         let saved = v.memories(&account).unwrap();
         assert_eq!(saved.len(), 1);
-        for field in ["memoryId", "category", "source", "scope", "allowedChatIds"] {
+        let mut expected_source = confirmed["source"].clone();
+        let citations = expected_source
+            .as_object_mut()
+            .unwrap()
+            .remove("citations")
+            .unwrap();
+        assert_eq!(citations[0]["ref"], "om_owner");
+        assert!(citations[0]["hash"].is_string());
+        assert_eq!(saved[0]["source"], expected_source);
+        for field in ["memoryId", "category", "scope", "allowedChatIds"] {
             assert_eq!(saved[0][field], confirmed[field]);
         }
         assert_eq!((h.count(), h.writes()), (before + 1, 0));
@@ -1128,6 +1141,50 @@ fn pending_group_source_is_scoped_bounded_and_never_takes_message_ids_from_the_u
 }
 
 #[test]
+fn a_group_edit_with_stale_topic_evidence_does_not_block_other_samples_or_snapshots() {
+    let (dir, h, mut v) = setup();
+    enable(&mut v);
+    h.incoming.lock().unwrap().push(merged(
+        incoming(GROUP, "om_other", "另一条有效回复。"),
+        &json!({"threadId":"omt_other","sender":{"type":"user","id":OWNER},
+            "createTimeMs":h.now()+1000}),
+    ));
+    h.push(answer("今天完成。"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_ask", "什么时候？"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let a = approval(&v);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"approve","review":true,"replyText":"先核实范围。"}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(
+        sample_texts(&mut v),
+        [json!("另一条有效回复。"), json!("先核实范围。")]
+    );
+    // A regular group message became a thread root after the original send.
+    let db = message_db(&dir, &v);
+    assert_eq!(
+        db.execute(
+            "UPDATE messages SET message_json=json_set(message_json,'$.threadId','omt_new')
+             WHERE message_id='om_ask'",
+            [],
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(v.snapshot().unwrap()["agent"]["learning"]["ready"], 1);
+    assert_eq!(sample_texts(&mut v), [json!("另一条有效回复。")]);
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}
+
+#[test]
 fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
     let (dir, h, mut v) = setup();
     enable(&mut v);
@@ -1594,13 +1651,17 @@ fn confirmed_task_outcome_must_still_be_live_complete_and_within_scope() {
     task["result"] = json!({"summary":"已确认"});
     v.save_task(&task).unwrap();
     v.learning_add(&p, "outcome", &id, NOW, None).unwrap();
+    assert_eq!(v.learning_view().unwrap()["outcomes"], 0);
+    assert!(sample_texts(&mut v).is_empty());
+    task["result"] = json!({"summary":"已用两张对账单核对导出金额"});
+    v.save_task(&task).unwrap();
     assert_eq!(v.learning_view().unwrap()["outcomes"], 1);
-    assert_eq!(sample_texts(&mut v), [json!("已确认")]);
+    assert_eq!(sample_texts(&mut v), [json!("已用两张对账单核对导出金额")]);
     let mut job = v.learning_next(true).unwrap();
     job["accountKey"] = json!(a);
     assert_eq!(
         v.learning_examples(&job, &p).unwrap()[0]["sample"],
-        json!({"task":"验收","progress":"核对中","outcome":"已确认"})
+        json!({"task":"验收","progress":"核对中","outcome":"已用两张对账单核对导出金额"})
     );
     task["bodyDeleted"] = json!(true);
     v.save_task(&task).unwrap();

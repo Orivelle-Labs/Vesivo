@@ -68,7 +68,7 @@ impl Service {
         chat: &str,
         samples: &mut [V],
         turns: &[Turn],
-        known: &HashMap<String, V>,
+        context: &events::Context<'_>,
         since: i64,
         through: i64,
     ) -> Result<()> {
@@ -86,16 +86,19 @@ impl Service {
                 && m["sender"]["type"] == "user"
                 && usable(m, since)
                 && stable_id(&m["messageId"])
-                && message_text(m).is_some_and(|text| !acknowledgement(text))
+                && n(&m["firstSeenMs"]) <= through
+                && context.usable(m)
+                && (events::image_allowed(context.cfg, m)
+                    || message_text(m).is_some_and(|text| !acknowledgement(text)))
             {
                 by_reply.entry(s(&m["parentId"])).or_default().push(m);
             }
         }
         for t in turns {
-            let Some(request) = known.get(s(&t.request)) else {
+            let Some(request) = context.known.get(s(&t.request)) else {
                 continue;
             };
-            let Some(original) = message_text(request) else {
+            let Some(original) = events::text(context.cfg, request) else {
                 continue;
             };
             let item = &mut samples[t.row];
@@ -109,7 +112,7 @@ impl Service {
                 continue;
             }
             let mut at = t.at;
-            if let Some(reply) = known.get(s(&t.reply)) {
+            if let Some(reply) = context.known.get(s(&t.reply)) {
                 if !usable(reply, since)
                     || !topic::same(reply, item)
                     || !matches!(s(&reply["source"]), "self_unattributed" | "agent_echo")
@@ -139,9 +142,18 @@ impl Service {
             let mut evidence = vec![];
             let mut feedback = vec![];
             for m in matches {
-                let text = inbox::model_mentions(message_text(m).unwrap(), m, &HashMap::new());
+                let text = inbox::model_mentions(
+                    events::text(context.cfg, m).unwrap(),
+                    m,
+                    &HashMap::new(),
+                );
                 let excerpt = crate::agent::excerpt(&text, 240);
-                feedback.push(json!({"text":excerpt,"truncated":excerpt.len()<text.len()}));
+                let mut entry = json!({"text":excerpt,"truncated":excerpt.len()<text.len()});
+                if events::image_allowed(context.cfg, m) {
+                    attach_image(item, m);
+                    entry["imageCount"] = json!(vision::count(m));
+                }
+                feedback.push(entry);
                 evidence.push(json!({"id":m["messageId"],"hash":feedback_hash(m)}));
             }
             item["sample"]["feedback"] = V::Array(feedback);

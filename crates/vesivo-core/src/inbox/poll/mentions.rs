@@ -199,6 +199,9 @@ impl Scan {
         }
         message["mentionBackfill"] = json!(true);
         message["mentionEnabledAtMs"] = json!(self.enabled);
+        // Search cannot tell us whether the owner has already answered.
+        // A normal history window, not another search, clears this marker.
+        message["mentionAwaitingHistory"] = json!(true);
         let store = service.current_store()?;
         let (_, checkpoint, _) = store.open_window(&view, &self.grant, service.now())?;
         let fresh = store.commit_window(

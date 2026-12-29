@@ -1,4 +1,2 @@
-输入是样本数组或含 samples 和 existing 的对象。existing 列出已确认记忆的 category 和 text，只在同类内排重和判断冲突，不作新证据。
-对照来信 incoming、旧稿 draft 和本人实际回复 actual，分析本人保留、纠正和补充了什么。只从 actual 和已核实的任务结果学习做法，偏好只依据 actual。preferenceOnly 样本只能提炼措辞、语气等直接可见的偏好。
-feedback 是原提问者直接引用回复的反馈。区分失败、纠正和换话题，按时间引用相关样本。保留术语、环境、依据、无效尝试和验收方法。不同业务、环境及矛盾结论分开处理。仅凭明确反馈或已核实结果记录成效，条件或结果不明填“未确认”。沉默、道谢或“收到”不能证明解决，恢复正常不能证明根因，不补写截断内容。
-只返回 JSON，例如 {"notes":[{"category":"knowledge","case":{"problem":"业务问题","conditions":"条件与例外","action":"做法与依据","result":"反馈或待验证项"},"indices":[0],"conflict":false},{"category":"preference","text":"本人习惯","indices":[0],"conflict":false}]}。两类可引用相同编号。每条必填 category、indices、conflict。indices 只列支持该条的本批 index，从 0 开始。conflict 是布尔值，确与旧记忆冲突才填 true。处理过程用 case，每项一行，共不超过 130 个汉字。简短事实、规则和个人偏好用 text，最多 100 字。每批两类合计最多六条，合并同类同义项，略过已有记忆。没有新增返回 {"notes":[]}。不加代码围栏或解释。
+输入为样本数组或含 samples 和 existing 的对象。incoming 为提问，actual 是本人实际回复，context 为有关联的原话，feedback 为提问者的反馈。区分实际回复与旧稿 draft。task、progress 仅为背景，outcome 为任务记录。只从本人实际回复、明确反馈和有依据的任务结果学习处理经验。preferenceOnly 样本仅能按 actual 直接提炼措辞、语气偏好。
+existing 只在同类内排重、判断补充或冲突，不能作为新证据。每条另加布尔字段 conflict，仅与已有记忆矛盾才为 true。若新知识明确补充或纠正某一条旧知识，再写 relatedIndex（existing 从0起的序号）和 relation（complement 补充、conflict 冲突）。补充时再给 mergeDraft，保留双方适用条件、证据边界及验证状态的合并建议，正文仍只写有新证据的部分。冲突不合并。

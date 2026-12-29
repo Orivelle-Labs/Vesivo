@@ -90,7 +90,13 @@ const options = computed(() => {
 });
 const overrideOptions = computed(()=>[{value:'',label:'沿用默认模型'},...options.value]);
 const savedModel = (field: Field) => field === 'name' ? saved.value?.model ?? '' : saved.value?.models?.[field] ?? '';
-const changed = computed(() => !editing.value && fields.some(field => selected(field.key) !== savedModel(field.key)));
+const choicesChanged = computed(() => fields.some(field => selected(field.key) !== savedModel(field.key)));
+const changed = computed(() => !editing.value && choicesChanged.value);
+// A tested, reused connection already owns these choices. An explicit key,
+// a new login or a protocol upgrade must still reach the native save path.
+const unchanged = computed(() => client.modelReady && !choicesChanged.value
+  && !!source.value && 'modelFingerprint' in source.value
+  && (usingSavedApi.value || mode.value === 'chatgpt' && !!planConfig.value));
 function picker(field: typeof fields[number], home = false) {
   const behindDialog = home && editing.value;
   const value = behindDialog ? savedModel(field.key) : selected(field.key);
@@ -224,6 +230,11 @@ async function startLogin(newAccount=false) {
 }
 async function saveApi() {
   if(!allowSave.value||busy.value) return;
+  if (unchanged.value) {
+    leaveEditor();
+    client.notify('模型连接未变，已保留原设置。');
+    return;
+  }
   const tested = mode.value === 'api' ? { endpoint:base.value, models:catalog.value,
     model:apiModel.value.trim(), alias:client.snapshot?.connection.accountAlias } : null;
   const result=mode.value==='api'
@@ -244,7 +255,10 @@ async function saveApi() {
     client.rememberApiCatalog(tested.models);
     catalog.value=tested.models;
   }
-  client.notify('模型已保存，请核对会话策略。');await client.refresh();
+  await client.refresh();
+  if (closed) return;
+  const active = client.snapshot?.agent?.policies.some(p => p.enabled && !p.revoked && p.modelFingerprint !== saved.value?.fingerprint);
+  client.notify(active ? '模型已保存。请在概览或对应会话中审阅模型授权。' : '模型已保存。');
 }
 function openDialog(next: 'test' | 'delete') { dialog.value = next; testConsent.value = false; testFingerprint.value = saved.value?.fingerprint ?? ''; }
 function closeDialog(open: boolean) { if (!open) { guard.invalidate(); dialog.value = null; testConsent.value = false; } }
@@ -407,7 +421,7 @@ async function confirmDialog() {
         <div class="actions">
           <small v-if="showModels">保存不会调用模型</small><div class="push"/>
           <button type="button" class="btn" :disabled="savingModel || loginStopping" @click="cancelEditor">{{ loginWaiting ? '取消登录' : '取消' }}</button>
-          <button v-if="showModels" type="submit" class="btn primary" :disabled="busy || !allowSave">保存连接</button>
+          <button v-if="showModels" type="submit" class="btn primary" :disabled="busy || !allowSave">{{unchanged ? '完成' : '保存连接'}}</button>
           <button v-else-if="mode==='api'" type="button" class="btn primary" :disabled="!source || loading || !client.nativeAvailable || savingModel" @click="refreshModels">{{ loading ? '测试中…' : '测试连接' }}</button>
           <button v-else-if="loginWaiting" type="button" class="btn primary" :disabled="loginPending || !loginAttempt?.canOpen" @click="login.open()">重新打开浏览器</button>
           <button v-else-if="loginAttempt?.status==='complete'" type="button" class="btn primary" :disabled="loading || !source || !client.nativeAvailable" @click="refreshModels">{{ loading ? '获取中…' : '获取模型' }}</button>

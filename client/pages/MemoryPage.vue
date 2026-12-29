@@ -3,7 +3,10 @@ import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
-import { availableMemoryChats, memorySections, memoryOptions, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
+import { availableMemoryChats, memorySections, memoryOptions, chatScope, copyScope, scopeParams, scopeLabel,
+  knowledgeChanges, knowledgeDraft, knowledgeMeta } from '../memory';
+import KnowledgeFields from '../components/KnowledgeFields.vue';
+import MemoryBody from '../components/MemoryBody.vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -14,6 +17,7 @@ const client = useClientStore();
 const busy = computed(() => client.busyFor('memory'));
 const query = ref(''), editorOpen = ref(false), editingId = ref(''), text = ref(''), chatId = ref(''), editCategory = ref<MemoryCategory>('knowledge');
 const expires = ref(''), scope = ref(chatScope('')), detailId = ref('');
+const knowledge = ref(knowledgeDraft());
 const MemoryDetail = defineAsyncComponent({
   loader: () => import('../components/MemoryDetail.vue'),
   onError(_error, _retry, fail) {
@@ -115,6 +119,7 @@ function edit(memory?: AgentMemory) {
   text.value = memory?.text ?? '';
   chatId.value = memory?.chatId ?? sourceChats.value[0]?.chatId ?? '';
   editCategory.value = memory?.category ?? expanded.value ?? 'knowledge';
+  knowledge.value = knowledgeDraft(memory);
   scope.value = memory ? copyScope(memory) : chatScope(chatId.value);
   expires.value = memory?.expiresAtMs ? localDateInput(memory.expiresAtMs) : '';
   editorOpen.value = true;
@@ -126,6 +131,7 @@ function changeChat(id: string) {
 function clearEditor() {
   editorSession++;
   editing.value=undefined;
+  knowledge.value=knowledgeDraft();
   editorOpen.value = false;
   editingId.value = text.value = chatId.value = expires.value = '';
   deleting.value = undefined;
@@ -140,10 +146,12 @@ async function save() {
   if (!withinTextLimit(text.value.trim(), 2000)) { client.error = '内容过长，请精简后保存。'; return; }
   const expiresAtMs = expires.value ? new Date(expires.value).getTime() : null;
   if (expiresAtMs !== null && (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now())) { client.error = '请选择未来的时间，或留空。'; return; }
-  const draft = () => JSON.stringify([editorSession,editingId.value,chatId.value,text.value,editCategory.value,expires.value,scope.value]);
+  const draft = () => JSON.stringify([editorSession,editingId.value,chatId.value,text.value,editCategory.value,expires.value,scope.value,knowledge.value]);
   const submitted=draft();
   const stillEditing = () => editorOpen.value && draft()===submitted && (!editing.value || ready.value && !editChanged.value);
-  const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value, text: text.value.trim(), category: editCategory.value, expiresAtMs, ...scopeParams(scope.value) }, {stillEditing});
+  const result = await client.call('memory.save', { ...(editingId.value ? { memoryId: editingId.value } : {}), chatId: chatId.value,
+    text:text.value.trim(),category:editCategory.value,expiresAtMs,...scopeParams(scope.value),
+    ...knowledgeChanges(editCategory.value,knowledge.value,text.value) }, {stillEditing});
   if (result && editorOpen.value && draft()===submitted) { clearEditor(); client.notify('记忆已保存。'); }
 }
 function confirmRemoval() {
@@ -193,8 +201,8 @@ async function remove() {
         <div v-show="reviewing!==group.value" :key="query" class="saved-notes" :id="'saved-'+group.value" tabindex="0" :aria-label="group.label+'记忆'">
           <article v-for="m in group.saved" :key="m.memoryId" class="memrow" @click="detailId=m.memoryId">
             <div>
-              <p class="vs-preserve-text">{{m.text}}</p>
-              <small>{{status(m)}}<b>·</b>{{shortDate(m.updatedAtMs)}}更新</small>
+              <MemoryBody :memory="m"/>
+              <small><template v-if="m.category==='knowledge'"><span :data-verification="m.verification??'pending'">{{knowledgeMeta(m)}}</span><b>·</b></template>{{status(m)}}<b>·</b>{{shortDate(m.updatedAtMs)}}更新</small>
             </div>
             <button class="quietBtn" :aria-label="'查看'+group.label+'记忆详情'"><Icon name="moreh"/></button>
           </article>
@@ -226,6 +234,7 @@ async function remove() {
         <label class="vs-label" for="memory-text">内容</label>
         <textarea id="memory-text" v-model="text" class="vs-input" rows="4" maxlength="2000" required/>
       </div>
+      <KnowledgeFields v-if="editCategory==='knowledge'" v-model="knowledge" :text="text" :disabled="busy"/>
       <div class="vs-field">
         <span class="vs-label">应用范围</span>
         <MemoryScopePicker v-model="scope" :chat-id="chatId" :category="editCategory"/>

@@ -342,6 +342,15 @@ impl Service {
                 last_spoken.insert(topic::id(m), n(&m["createTimeMs"]));
             }
             let group = chat["chatType"] == "group";
+            if group && messages.iter().any(|m| topic::valid(&m["threadId"])) {
+                let mut legacy = self.a_rows(
+                    "SELECT task_json FROM agent_tasks WHERE account_key=? AND chat_id=?
+                     AND status NOT IN ('completed','cancelled','unknown')
+                     AND json_extract(task_json,'$.threadId') IS NULL",
+                    params![account, id],
+                )?;
+                owner_activity |= self.restore_reply_topics(&mut legacy, &messages)?;
+            }
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
             let mut checked_drafts = HashSet::new();
             // Preserve event order, but let a caption extend only the previous
@@ -358,6 +367,15 @@ impl Service {
                 let event =
                     digest(&json!({"accountKey":account,"chatId":id,"messageId":m["messageId"]}));
                 if self.db.exists("SELECT 1 FROM agent_events WHERE event_id=? OR (account_key=? AND message_id=?)",params![event,account,s(&m["messageId"])])?{continue}
+                // Search returns only mentions. Wait for the ordinary group
+                // or thread history before consuming a potential auto-reply.
+                if yes(&m["mentionAwaitingHistory"])
+                    && rule["delivery"] == "auto"
+                    && includes_chat(s(&rule["scope"]), chat)
+                    && n(&m["createTimeMs"]) > n(&rule["afterMs"])
+                {
+                    continue;
+                }
                 self.agent_tx(|| {
                     let mut disposition = "ignored";
                     let mut task_id = None;

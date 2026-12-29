@@ -88,7 +88,8 @@ fn conversation_summary_can_cite_the_same_owner_message_for_both_categories() {
     let messages = h.requests.lock().unwrap()[0]["messages"].clone();
     let prompt = s(&messages[0]["content"]);
     assert!(prompt.contains("同一条样本可以同时提炼知识库和个人偏好"));
-    assert!(prompt.contains("每类最多一条"));
+    assert!(prompt.contains("知识库可提多条，个人偏好最多一条"));
+    assert!(prompt.contains("每批两类合计最多六条"));
     assert_eq!(
         items(&parse(s(&messages[1]["content"])).unwrap()["messages"]).len(),
         1

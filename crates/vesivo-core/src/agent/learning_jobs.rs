@@ -2,6 +2,7 @@ use super::*;
 
 pub const REPLY_REVIEW_PROMPT: &str = concat!(
     include_str!("../learning/principles.txt"),
+    include_str!("../learning/knowledge.txt"),
     include_str!("../learning/reply_review.txt")
 );
 
@@ -34,12 +35,26 @@ impl Service {
         result?;
         Ok(self.agent_task(s(&id))?["status"] == "completed")
     }
-    pub(super) fn summarize(&self, job: V, p: &V) -> Result<()> {
+    fn infer_learning(&mut self, job: &V, p: &V, messages: V, examples: &V) -> Result<V> {
+        let (task, buffer) = self.learning_input(job, p, examples)?;
+        self.learning_step(Stage::Model);
+        let reply = self.infer_parts(
+            &task,
+            p,
+            &messages,
+            Some("memory_search"),
+            inference::ImageInput::Complete(&buffer.parts),
+        )?;
+        if !buffer.parts.is_empty() {
+            self.learning_image_grant(&task, p)?;
+        }
+        Ok(reply)
+    }
+    pub(super) fn summarize(&mut self, job: V, p: &V) -> Result<()> {
         if let Some(selected) = job["learning"].get("selection") {
             let data = self.conversation_payload(selected)?;
             let messages = json!([{"role":"system","content":SUMMARY_PROMPT},{"role":"user","content":data.to_string()}]);
-            self.learning_step(Stage::Model);
-            let reply = self.infer(&job, p, &messages, Some("memory_search"))?;
+            let reply = self.infer_learning(&job, p, messages, &V::Null)?;
             let current = self.agent_task(s(&job["taskId"]))?;
             self.agent_base(&current, Some(p), false)?;
             allow(
@@ -52,7 +67,7 @@ impl Service {
             return self.progress();
         }
         let examples = self.learning_examples(&job, p)?;
-        if yes(&job["learning"]["manual"]) {
+        if yes(&job["learning"]["manual"]) || job["learning"].get("imagePlanHash").is_some() {
             allow(
                 items(&examples).len() == items(&job["learning"]["samples"]).len(),
                 "样本已变化。",
@@ -63,15 +78,11 @@ impl Service {
                 &job,
                 &examples,
                 &json!({"role":"assistant","content":"{\"notes\":[]}"}),
+                &[],
             )?;
         } else {
-            self.learning_step(Stage::Model);
-            let reply = self.infer(
-                &job,
-                p,
-                &self.learning_prompt(&job, &examples)?,
-                Some("memory_search"),
-            )?;
+            let (messages, hints) = self.learning_request(&job, &examples)?;
+            let reply = self.infer_learning(&job, p, messages, &examples)?;
             let current = self.agent_task(s(&job["taskId"]))?;
             self.agent_base(&current, Some(p), false)?;
             allow(
@@ -79,7 +90,7 @@ impl Service {
                 "样本已变化。",
             )?;
             self.learning_step(Stage::Validate);
-            self.learning_finish(&current, &examples, &reply)?;
+            self.learning_finish(&current, &examples, &reply, &hints)?;
         }
         self.learning_step(Stage::Commit);
         self.progress()
@@ -163,7 +174,7 @@ impl Service {
         self.agent.requested = true;
         Ok(())
     }
-    fn review_source(&self, t: &V, p: &V) -> Result<Vec<String>> {
+    fn review_source(&self, t: &V, p: &V) -> Result<Vec<(String, V)>> {
         let r = &t["review"];
         let chat = s(&t["chatId"]);
         self.agent_chat(chat)?;
@@ -227,35 +238,34 @@ impl Service {
                     && m["source"] == "peer"
                     && text(&m["text"], 4000)
             })
-            .map(|m| head(s(&m["text"]), 500))
+            .map(|m| (head(s(&m["text"]), 500), learning::review_link(m)))
             .collect())
     }
     pub(super) fn run_review(&self, t: V, p: &V) -> Result<()> {
         let r = &t["review"];
-        let incoming = self.review_source(&t, p)?;
+        let evidence = self.review_source(&t, p)?;
+        let incoming: Vec<_> = evidence.iter().map(|(text, _)| text).collect();
+        let links: Vec<_> = evidence.iter().map(|(_, link)| link).collect();
         let data = json!({"incoming":incoming,"draft":r["draft"],"actual":r["actual"]});
         let messages = json!([{"role":"system","content":REPLY_REVIEW_PROMPT},{"role":"user","content":data.to_string()}]);
         let message = self.infer(&t, p, &messages, Some("memory_search"))?;
         let mut current = self.agent_task(s(&t["taskId"]))?;
         self.agent_base(&current, Some(p), false)?;
         allow(
-            self.review_source(&current, p)? == incoming,
+            self.review_source(&current, p)? == evidence,
             "复盘原文已变化，未保存记忆。",
         )?;
-        let notes = parse(s(&message["content"])).unwrap_or_default();
-        check(
-            message["role"] == "assistant"
-                && items(&message["toolCalls"]).is_empty()
-                && text(&message["content"], 2000)
-                && notes
-                    .as_object()
-                    .is_some_and(|o| o.len() == learning::MEMORY_CATEGORIES.len())
-                && learning::MEMORY_CATEGORIES
-                    .iter()
-                    .all(|&k| notes[k] == "" || text(&notes[k], 600)),
-            "protocol",
-            "复盘结果格式无效，未保存记忆。",
-        )?;
+        let invalid = || Error::new("protocol", "复盘结果格式无效，未保存记忆。");
+        if message["role"] != "assistant"
+            || message
+                .get("toolCalls")
+                .is_some_and(|v| !v.is_array() || !items(v).is_empty())
+            || !text(&message["content"], 16_000)
+        {
+            return Err(invalid());
+        }
+        let notes = learning::conversation::review_notes(s(&message["content"]), &data)
+            .ok_or_else(invalid)?;
         let ids = if r["messageId"].is_null() {
             json!([])
         } else {
@@ -263,11 +273,15 @@ impl Service {
         };
         self.agent_tx(|| {
             let mut proposed = false;
-            for k in learning::MEMORY_CATEGORIES {
-                if k == "knowledge" && incoming.is_empty() {
+            for note in &notes {
+                if note.category == "knowledge" && incoming.is_empty() {
                     continue;
                 }
-                if notes[k]!=""&&self.learning_propose(&json!({"accountKey":t["accountKey"],"chatId":t["chatId"],"category":k,"text":notes[k],"source":{"type":"reply_review","messageIds":ids,"taskId":t["taskId"]}}))?{proposed=true}
+                let proposal = merged(note.body.clone(), &json!({
+                    "accountKey":t["accountKey"],"chatId":t["chatId"],"category":note.category,
+                    "source":{"type":"reply_review","messageIds":ids,"taskId":t["taskId"],"citations":links}
+                }));
+                proposed |= self.learning_propose(&proposal)?;
             }
             extend(
                 &mut current,

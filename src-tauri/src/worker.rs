@@ -671,6 +671,8 @@ struct PlannedBatch {
     count: usize,
     binding: String,
     samples_sha256: String,
+    #[serde(default)]
+    image_plan_hash: Option<String>,
     confirmation: bool,
     #[serde(skip)]
     chat_revision: u64,
@@ -749,6 +751,10 @@ impl ManualSummary {
             if !(1..=vesivo_core::LEARNING_BATCH_LIMIT).contains(&item.count)
                 || !valid_hex(&item.binding, 64)
                 || !valid_hex(&item.samples_sha256, 64)
+                || item
+                    .image_plan_hash
+                    .as_ref()
+                    .is_some_and(|hash| !valid_hex(hash, 64) || learning["includeImages"] != true)
                 || !explicit_grant(s, &entry["grantId"], &item.chat_id, now_ms())
             {
                 return None;
@@ -809,6 +815,7 @@ impl ManualSummary {
             || self.selection.is_none()
                 && (learning["enabled"] != true || learning["modelFingerprint"] != self.model)
             || learning["generation"] != self.generation
+            || self.current.image_plan_hash.is_some() && learning["includeImages"] != true
             || s["agent"]["modelFingerprint"] != self.model
             || !s["chats"].as_array().is_some_and(|cs| {
                 cs.iter().any(|c| {
@@ -907,6 +914,7 @@ impl ManualSummary {
             && t["bodyDeleted"] != true
             && info["manual"] == true
             && info.get("selection") == self.selection.as_ref()
+            && info["imagePlanHash"].as_str() == self.current.image_plan_hash.as_deref()
             && info["generation"] == self.generation
             && info["modelFingerprint"] == self.model
             && info["grantId"] == self.batch["grantId"]
@@ -928,6 +936,7 @@ impl ManualSummary {
                 tasks.iter().any(|t| {
                     t["taskId"] == r.task_id
                         && self.task_matches(t)
+                        && learning_images_match(s, t, r)
                         && t["steps"]
                             .as_array()
                             .and_then(|steps| steps.last())
@@ -1404,13 +1413,12 @@ impl Worker {
     fn claim_summary_if_manual(&self, r: &ModelRequest) -> bool {
         let snapshot = self.model_context.lock().unwrap_or_else(|e| e.into_inner());
         !Self::route_manual(&snapshot, r)
-            || r.images.is_empty()
-                && self
-                    .manual_summary
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_mut()
-                    .is_some_and(|ticket| ticket.claim(&snapshot, r))
+            || self
+                .manual_summary
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+                .is_some_and(|ticket| ticket.claim(&snapshot, r))
     }
 
     fn organization(&self) -> std::sync::MutexGuard<'_, organization::Gate> {
@@ -1555,18 +1563,17 @@ impl Worker {
             .unwrap_or_default()
             .as_millis() as u64;
         if Self::route_manual(&s, r) {
-            return r.images.is_empty()
-                && self
-                    .manual_summary
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .is_some_and(|ticket| {
-                        ticket.can_run(&s, r)
-                            && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
-                                id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
-                            })
-                    });
+            return self
+                .manual_summary
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|ticket| {
+                    ticket.can_run(&s, r)
+                        && ticket.claimed.as_ref().is_some_and(|(id, hash)| {
+                            id == &r.call_id && *hash == vesivo_core::digest(&json!(r))
+                        })
+                });
         }
         let Some(task) = vesivo_core::items(&s["agent"]["tasks"]).iter().find(|t| {
             t["taskId"] == r.task_id
@@ -1655,7 +1662,11 @@ impl Worker {
                             && s["agent"]["learning"]["scheduled"] == true
                             && p["readGrantId"] == task["learning"]["grantId"]
                             && explicit_grant(&s, &task["learning"]["grantId"], &r.chat_id, now)))
-            && image_context_matches(task, r)
+            && if task["learning"].is_object() {
+                learning_images_match(&s, task, r)
+            } else {
+                image_context_matches(task, r)
+            }
             && current_focus_task(&s, task, r, now)
             && s["chats"].as_array().is_some_and(|c| {
                 c.iter().any(|c| {
@@ -4120,6 +4131,90 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
         drop(store);
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+// A summary gets one complete input, never an unrelated drafting image,
+// an intermediate observation pass, or a text fallback with missing pictures.
+fn learning_images_match(s: &Value, task: &Value, r: &ModelRequest) -> bool {
+    let info = &task["learning"];
+    let stage = &task["imageRequest"];
+    if task["bodyDeleted"] == true
+        || !task["review"].is_null()
+        || !vesivo_core::items(&task["imageSources"]).is_empty()
+        || !vesivo_core::items(&task["cloudSources"]).is_empty()
+    {
+        return false;
+    }
+    let ids = r.images.iter().map(|i| i.message_id.as_str());
+    let prompt = if let Some(selection) = info.get("selection") {
+        if !manual_task(task)
+            || !vesivo_core::valid_summary_selection(selection)
+            || !vesivo_core::items(&selection["samples"])
+                .iter()
+                .flat_map(|row| {
+                    std::iter::repeat_n(
+                        vesivo_core::s(&row["id"]),
+                        vesivo_core::n(&row["imageCount"]) as usize,
+                    )
+                })
+                .eq(ids)
+        {
+            return false;
+        }
+        vesivo_core::SUMMARY_PROMPT
+    } else {
+        if r.images.is_empty() {
+            return info.get("imagePlanHash").is_none() && stage.is_null();
+        }
+        let cfg = &s["agent"]["learning"];
+        if cfg["enabled"] != true
+            || cfg["includeImages"] != true
+            || !cfg["imagesSince"].as_u64().is_some_and(|start| {
+                start > 0
+                    && cfg["since"].as_u64().is_some_and(|at| at <= start)
+                    && info["slot"].as_u64().is_some_and(|at| at >= start)
+            })
+            || info["imagePlanHash"] != vesivo_core::digest(&json!(ids.collect::<Vec<_>>()))
+        {
+            return false;
+        }
+        vesivo_core::LEARNING_PROMPT
+    };
+    if r.images.is_empty() {
+        return stage.is_null();
+    }
+    stage["learning"] == true
+        && stage["taskId"] == r.task_id
+        && stage["callId"] == r.call_id
+        && r.messages.len() == 2
+        && r.messages[0].role == "system"
+        && r.messages[0].content.as_deref() == Some(prompt)
+        && r.messages[1].role == "user"
+        && r.tools.len() == 1
+        && r.tools[0].name == "memory_search"
+        && stage["inputHash"]
+            == vesivo_core::sha256(r.messages[1].content.as_deref().unwrap_or_default())
+        && stage["imageHash"]
+            == vesivo_core::vision::binding(
+                r.images
+                    .iter()
+                    .map(|i| (i.message_id.as_str(), i.jpeg.as_str())),
+            )
+        && vesivo_core::items(&task["steps"])
+            .last()
+            .is_some_and(|step| {
+                step["stepId"] == r.call_id
+                    && step["name"] == "model"
+                    && step["status"] == "running"
+            })
+        && explicit_grant(s, &info["grantId"], &r.chat_id, now_ms())
+        && vesivo_core::items(&s["readGrants"]).iter().any(|g| {
+            g["grantId"] == info["grantId"]
+                && g["collectionPaused"] != true
+                && g["maxRequestsPerWindow"]
+                    .as_u64()
+                    .is_some_and(|max| max >= r.images.len() as u64)
+        })
 }
 
 // The focus rule is an additional constraint. A model plan cannot opt into a
