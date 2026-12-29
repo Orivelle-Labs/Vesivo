@@ -445,6 +445,42 @@ fn conversation_summary_deduplicates_each_category_without_swallowing_shared_sou
 }
 
 #[test]
+fn conversation_summary_returns_each_pending_id_once_with_its_own_evidence() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let choice = excerpt(&mut v, &h);
+    // The two phrasings differ before local matching ignores the optional 的.
+    let step = json!({"category":"knowledge","knowledgeType":"procedure","title":"发票占用",
+        "text":"先释放草稿占用再提交原单","verification":"pending","indices":[0,1]});
+    let variant = merged(step.clone(), &json!({"text":"先释放草稿的占用再提交原单"}));
+    let outcome = json!({"category":"knowledge","knowledgeType":"fact","title":"原单状态",
+        "text":"提问者反馈释放占用后原单通过。","verification":"pending","indices":[2]});
+    let entries = summarize(
+        &mut v,
+        &h,
+        &choice,
+        json!({"notes":[step,outcome,variant,preference()]}),
+    );
+    let pending = v.proposals(&account, None).unwrap();
+    assert_eq!(pending.len(), 3);
+    let step_id = &pending[0]["memoryId"];
+    let outcome_id = &pending[1]["memoryId"];
+    let preference_id = &pending[2]["memoryId"];
+    assert_eq!(
+        entries,
+        json!([
+            {"category":"knowledge","memoryId":step_id,"indices":[0,1]},
+            {"category":"knowledge","memoryId":outcome_id,"indices":[2]},
+            {"category":"preference","memoryId":preference_id,"indices":[1]}
+        ])
+    );
+    assert_eq!(quotes(&mut v, step_id), json!([QUESTION, ORIGINAL]));
+    assert_eq!(quotes(&mut v, outcome_id), json!([FEEDBACK]));
+    assert_eq!(quotes(&mut v, preference_id), json!([ORIGINAL]));
+    assert!(v.memories(&account).unwrap().is_empty());
+}
+
+#[test]
 fn conversation_summary_rechecks_authorship_after_inference_and_before_either_write() {
     let (dir, h, mut v) = setup();
     let choice = excerpt(&mut v, &h);

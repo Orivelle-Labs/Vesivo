@@ -811,8 +811,9 @@ impl Service {
         slot: i64,
         manual: bool,
         groups: &[V],
-    ) -> Result<Vec<V>> {
+    ) -> Result<(Vec<V>, usize)> {
         let mut plan = vec![];
+        let mut deferred_images = 0;
         let grants = self.grants()?;
         for g in groups {
             let c = s(&g["chatId"]);
@@ -821,7 +822,10 @@ impl Service {
                 .find(|grant| grant["grantId"] == g["grantId"])
                 .and_then(|grant| grant["maxRequestsPerWindow"].as_u64())
                 .unwrap_or(1) as usize;
-            for part in batches::batches(items(&g["items"]), cap) {
+            let rows = items(&g["items"]);
+            let batches = batches::batches(rows, cap);
+            deferred_images += rows.len() - batches.iter().map(|part| part.len()).sum::<usize>();
+            for part in batches {
                 let samples: Vec<_> = part.iter().map(|i| &i["id"]).collect();
                 let mut info = json!({"manual":manual,"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":g["grantId"],"slot":slot,"samples":samples,
                     "evidenceHash":digest(&json!(part))});
@@ -839,14 +843,14 @@ impl Service {
                         digest(&json!({"chatId":c,"slot":slot,"first":samples[0]}))
                     );
                     if !self.db.exists("SELECT 1 FROM agent_tasks WHERE account_key=? AND chat_id=? AND business_key=?",params![a,c,key])? {
-                        return Ok(vec![json!({"chatId":c,"key":key,"learning":info})]);
+                        return Ok((vec![json!({"chatId":c,"key":key,"learning":info})], deferred_images));
                     }
                     // A failed scheduled head waits until the next civil slot.
                     break;
                 }
             }
         }
-        Ok(plan)
+        Ok((plan, deferred_images))
     }
     pub(crate) fn learning_next(&mut self, manual: bool) -> Result<V> {
         Ok(self
@@ -877,13 +881,14 @@ impl Service {
         if slot < n(&cfg["since"]) {
             return Ok(vec![]);
         }
-        self.plan_groups(
+        let (plan, _) = self.plan_groups(
             &a,
             &cfg,
             slot,
             manual,
             &self.learning_groups(&a, &cfg, slot, manual)?,
-        )
+        )?;
+        Ok(plan)
     }
     #[cfg(test)]
     pub(crate) fn learning_view(&self) -> Result<V> {
@@ -907,7 +912,10 @@ impl Service {
             cfg["last"] = self.aget(&format!("summary:{a}"), V::Null)?;
         }
         if include_plan && !a.is_empty() {
-            let plan = self.plan_groups(&a, &cfg, self.now(), true, &groups)?;
+            let (plan, deferred_images) = self.plan_groups(&a, &cfg, self.now(), true, &groups)?;
+            if deferred_images > 0 {
+                cfg["deferredImageSamples"] = json!(deferred_images);
+            }
             binding = plan_binding(&plan);
             let mut chats = vec![];
             let mut total = 0;
