@@ -936,8 +936,25 @@ mod tests {
             Err(e) if e.kind == "conflict"
         ));
         assert!(saved().as_slice() == updated.as_slice());
+        store
+            .persist(config("first"), None, Some(&current), None)
+            .unwrap();
+        let restored = store.fingerprint().unwrap().unwrap();
+        assert_ne!(restored, fp);
+        assert!(matches!(
+            store.persist(config("first"), None, Some(&fp), None),
+            Err(e) if e.kind == "conflict"
+        ));
+        // A fresh authorization must rotate the binding even for the same user.
+        store
+            .persist(config("first"), Some(updated), None, None)
+            .unwrap();
+        assert_ne!(store.fingerprint().unwrap().unwrap(), restored);
+        let rebound = store.saved().unwrap().unwrap().account;
+        assert_ne!(rebound, account);
         store.delete().unwrap();
         assert!(vault.get(&account).is_err());
+        assert!(vault.get(&rebound).is_err());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1026,11 +1043,32 @@ mod tests {
         let (account, bytes) = store.read_catalog_key(fp, None, false).await.unwrap();
         let token = store.plan_token(fp, &account, &bytes).await.unwrap();
         assert_eq!(&**token, b"fixture-access");
+        let catalog_id = store
+            .login
+            .proof(
+                None,
+                Some(fp.into()),
+                [
+                    ("base".into(), "新名称".into()),
+                    ("learning".into(), "学习模型".into()),
+                ]
+                .into(),
+            )
+            .unwrap();
+        store
+            .save_chatgpt(PlanSave {
+                catalog_id,
+                ..plan("learning")
+            })
+            .unwrap();
+        let repeated = store.metadata().unwrap();
+        assert_eq!(repeated["displayNames"]["base"], "新名称");
         store.delete().unwrap();
         assert!(store.metadata().unwrap().is_null());
         assert!(crate::model::Vault::get(&*vault, &account).is_err());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(repeated["fingerprint"], fp);
     }
     #[test]
     fn only_the_internal_authorization_url_and_one_exact_loopback_target_can_open() {
