@@ -806,6 +806,7 @@ mod worker_tests {
             ("runtime.pause", json!({"paused":true})),
             ("agent.configure", json!({"enabled":false})),
             ("reading.pause", json!({"grantId":"test","paused":true})),
+            ("reading.mentions", json!({"enabled":false})),
             ("reading.revoke", json!({"grantId":"test"})),
             (
                 "agent.takeover",
@@ -853,6 +854,7 @@ mod worker_tests {
         for (method, params) in [
             ("runtime.pause", json!({"paused":false})),
             ("reading.pause", json!({"grantId":"g","paused":false})),
+            ("reading.mentions", json!({"enabled":true})),
             (
                 "agent.takeover",
                 json!({"chatId":"oc_test","takenOver":false}),
@@ -903,6 +905,7 @@ mod worker_tests {
         for (m, key) in [
             ("runtime.pause", "paused"),
             ("reading.pause", "paused"),
+            ("reading.mentions", "enabled"),
             ("agent.configure", "enabled"),
         ] {
             for flag in [false, true] {

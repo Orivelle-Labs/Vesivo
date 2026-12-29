@@ -155,7 +155,20 @@ struct Preferences {
 struct Messages {
     chat_id: String,
     thread_id: Option<String>,
+    query: Option<String>,
+    hit_index: Option<u32>,
+    anchor_message_id: Option<String>,
     summary: Option<Value>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Topics {
+    chat_id: String,
+    thread_id: Option<String>,
+    filter: Option<String>,
+    query: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
 }
@@ -804,6 +817,9 @@ fn valid_id(value: &str) -> bool {
 fn chat_id(value: &str) -> bool {
     value.starts_with("oc_") && valid_id(value)
 }
+fn topic_query(q: &str) -> bool {
+    q.chars().count() <= 80 && !q.chars().any(char::is_control)
+}
 fn ensure(ok: bool) -> NativeResult<()> {
     if ok {
         Ok(())
@@ -873,9 +889,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             fields(&r.params, &["capabilities", "confirm"])?;
             ensure(
                 r.params["confirm"] == true
-                    && ids(&r.params["capabilities"], 14, |s| {
+                    && ids(&r.params["capabilities"], 15, |s| {
                         [
                             "reactions",
+                            "message_search",
                             "documents",
                             "document_media",
                             "legacy_docs",
@@ -986,6 +1003,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     && (1000..=86400000).contains(&p.min_interval_ms),
             )?;
         }
+        "reading.mentions" => {
+            fields(&r.params, &["enabled"])?;
+            ensure(r.params["enabled"].is_boolean())?;
+        }
         "reading.pause" => {
             fields(&r.params, &["grantId", "paused"])?;
             ensure(
@@ -1021,6 +1042,24 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             )?;
             let _ = (p.default_marker, p.automatic_updates);
         }
+        "data.topics" => {
+            let p: Topics = decode(&r.params)?;
+            ensure(
+                chat_id(&p.chat_id)
+                    && r.params
+                        .as_object()
+                        .is_some_and(|obj| !obj.values().any(Value::is_null))
+                    && p.filter
+                        .as_deref()
+                        .is_none_or(|v| matches!(v, "all" | "at" | "pending" | "mine"))
+                    && p.query.as_deref().is_none_or(topic_query)
+                    && (p.thread_id.is_none()
+                        || p.offset.is_none()
+                            && vesivo_core::valid_thread_id(&r.params["threadId"]))
+                    && p.limit.is_none_or(|v| (1..=100).contains(&v))
+                    && p.offset.is_none_or(|v| v <= 10000000),
+            )?;
+        }
         "data.messages" => {
             let p: Messages = decode(&r.params)?;
             if r.params.get("summary").is_some() {
@@ -1031,11 +1070,30 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                         .is_some_and(vesivo_core::valid_summary_filter),
                 )?;
             }
+            let locate = p.query.is_some() || p.anchor_message_id.is_some();
             ensure(
                 chat_id(&p.chat_id)
-                    && (r.params.get("threadId").is_none()
-                        || p.thread_id.is_some()
-                            && vesivo_core::valid_thread_id(&r.params["threadId"]))
+                    && r.params
+                        .as_object()
+                        .is_some_and(|obj| !obj.values().any(Value::is_null))
+                    && (p.thread_id.is_none()
+                        || vesivo_core::valid_thread_id(&r.params["threadId"]))
+                    && (!locate || p.thread_id.is_some() && p.offset.is_none())
+                    && p.query
+                        .as_deref()
+                        .is_none_or(|q| !q.trim().is_empty() && topic_query(q))
+                    && p.hit_index
+                        .is_none_or(|i| p.query.is_some() && i <= 10000000)
+                    && p.anchor_message_id.as_deref().is_none_or(|id| {
+                        p.query.is_none()
+                            && id.strip_prefix("om_").is_some_and(|suffix| {
+                                !suffix.is_empty()
+                                    && id.len() <= 160
+                                    && suffix.bytes().all(|c| {
+                                        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+                                    })
+                            })
+                    })
                     && p.limit.is_none_or(|v| (1..=100).contains(&v))
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
@@ -1133,6 +1191,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "model.login.status",
         "model.login.cancel",
         "data.messages",
+        "data.topics",
         "data.operations",
         "agent.focusList",
         "agent.focusSource",
@@ -1500,6 +1559,77 @@ mod tests {
     }
     fn policy_fixture() -> Value {
         json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[]})
+    }
+    #[test]
+    fn topic_reads_are_local_and_mention_activation_requires_a_revision() {
+        let read = |name, params| {
+            let mut r = request(name, params);
+            r.expected_revision = None;
+            validate_request(&r).is_ok()
+        };
+        for params in [
+            json!({"chatId":"oc_g","filter":"at","query":"登录","offset":6,"limit":6}),
+            json!({"chatId":"oc_g","threadId":"omt_a","filter":"mine"}),
+            json!({"chatId":"oc_g","filter":"pending","query":"你".repeat(80)}),
+        ] {
+            assert!(read("data.topics", params));
+        }
+        for params in [
+            json!({"chatId":"oc_g","threadId":"omt_a","query":"登录","hitIndex":3}),
+            json!({"chatId":"oc_g","threadId":"omt_a","anchorMessageId":"om_anchor","limit":30}),
+        ] {
+            assert!(read("data.messages", params));
+        }
+        for params in [
+            json!({"chatId":"oc_g","filter":"unread"}),
+            json!({"chatId":"oc_g","filter":null}),
+            json!({"chatId":"oc_g","query":"x".repeat(81)}),
+            json!({"chatId":"oc_g","threadId":"omt_a","offset":0}),
+            json!({"chatId":"oc_g","chatIds":["oc_other"]}),
+            json!({"chatId":"oc_g","query":"x\n"}),
+            json!({"chatId":"oc_g","limit":101}),
+            json!({"chatId":"oc_g","anchorMessageId":"om_a"}),
+        ] {
+            assert!(!read("data.topics", params));
+        }
+        for params in [
+            json!({"chatId":"oc_g","query":"x"}),
+            json!({"chatId":"oc_g","threadId":"omt_a","hitIndex":1}),
+            json!({"chatId":"oc_g","threadId":"omt_a","query":" "}),
+            json!({"chatId":"oc_g","threadId":"omt_a","query":"x","offset":0}),
+            json!({"chatId":"oc_g","threadId":"omt_a","anchorMessageId":"om_b","query":"x"}),
+            json!({"chatId":"oc_g","threadId":"omt_a","anchorMessageId":"oc_g"}),
+            json!({"chatId":"oc_g","anchorMessageId":"om_b"}),
+        ] {
+            assert!(!read("data.messages", params));
+        }
+        assert!(!read("reading.mentions", json!({"enabled":true})));
+        for enabled in [true, false] {
+            assert!(
+                validate_request(&request("reading.mentions", json!({"enabled":enabled}))).is_ok()
+            );
+        }
+        assert!(
+            validate_request(&request(
+                "reading.mentions",
+                json!({"enabled":true,"chatIds":["oc_other"]})
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_request(&request(
+                "connection.authorizeTools",
+                json!({"capabilities":["message_search"],"confirm":true})
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate_request(&request(
+                "connection.authorizeTools",
+                json!({"capabilities":["message_search"],"confirm":false})
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn topic_pagination_is_read_only_and_never_changes_a_reply_destination() {

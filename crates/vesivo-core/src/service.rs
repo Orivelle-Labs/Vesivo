@@ -66,6 +66,7 @@ impl Service {
         let verified = self.verified_connection();
         if verified && !account.is_empty() {
             self.activity_previews(&mut chats)?;
+            self.topic_indicators(&mut chats, &grants)?;
         }
         let policies: HashMap<_, _> = items(&agent["policies"])
             .iter()
@@ -156,6 +157,9 @@ impl Service {
         if !view.is_null() {
             runtime["inbox"] = view;
         }
+        if verified && !account.is_empty() {
+            runtime["mentionInbox"] = self.mention_inbox_view(&account, &chats, &grants)?;
+        }
         let mut data = self.data_counts()?;
         for (name, sql) in [
             (
@@ -204,6 +208,9 @@ impl Service {
             return Ok(());
         }
         self.inbox_tick()?;
+        if !self.cancelled() && self.verified_connection() {
+            self.mention_tick()?;
+        }
         if !self.cancelled() {
             self.agent_tick()?;
         }

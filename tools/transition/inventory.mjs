@@ -20,8 +20,8 @@ const groups=[
   ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs inbox/retention.rs agent/storage.rs agent/retention.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests'],
   ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
   ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
-  ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs','regression::, inbox::tests'],
-  ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs topic.rs','inbox::tests'],
+  ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs inbox/data/topics.rs inbox/data/visible.sql inbox/data/directory.sql inbox/data/thread.sql','regression::, inbox::tests, inbox::tests::topic_pages'],
+  ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs inbox/mention_settings.rs inbox/poll/mentions.rs topic.rs','inbox::tests'],
   ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
   ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs','agent::tests'],
   ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs','agent::tests'],
@@ -48,7 +48,9 @@ const rustFields={...b.contract.fields,
   'connection.start':[...b.contract.fields['connection.start'],'requireDpop'],
   'preferences.save':[...b.contract.fields['preferences.save'],'closeBehavior'],
   'reading.run':[...b.contract.fields['reading.run'],'restoreMessageId'],
-  'data.messages':[...b.contract.fields['data.messages'],'summary','threadId'],
+  'reading.mentions':['enabled'],
+  'data.messages':[...b.contract.fields['data.messages'],'summary','threadId','query','hitIndex','anchorMessageId'],
+  'data.topics':['chatId','filter','query','offset','limit','threadId'],
   'agent.learnNow':[...b.contract.fields['agent.learnNow'],'selection'],
   'agent.learning':[...b.contract.fields['agent.learning'],'weekly','weeklyHour'],
   'agent.replies':[...b.contract.fields['agent.replies'],'cloudDocuments'],
@@ -64,6 +66,7 @@ const rustFields={...b.contract.fields,
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
 const rustReads=[...b.contract.readOnly];
 rustReads.splice(1,0,'diagnostics.list','diagnostics.export');
+rustReads.splice(rustReads.indexOf('data.messages')+1,0,'data.topics');
 assert.deepEqual({...b.contract,readOnly:rustReads,fields:rustFields},JSON.parse(read(core+'contract.json')));
 for(const path of [...b.modules,'config/phase3-assets.json']) {
   const bytes=execFileSync('git',['show',baseline+':'+path],{cwd:ROOT});
@@ -126,6 +129,8 @@ line('');
 line('| 方法 | 范围 | 业务入口 | 允许参数 |');
 line('| --- | --- | --- | --- |');
 for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'仅宿主':b.contract.readOnly.includes(m)?'只读':'写入需版本',groups[area(m)].name,b.contract.fields[m].map(label).join('、')||'无'].join(' | ')+' |');
+line('');
+line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专项收信，'+label('data.topics')+' 只读查询本群话题。'+label('data.messages')+' 允许按话题、搜索命中或草稿来源定位消息。');
 line('');
 line('本地任务和记忆工具为 '+localTools.map(label).join('、')+'。');
 line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复核身份、权限、额度和操作记录。');

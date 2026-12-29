@@ -81,6 +81,55 @@ fn both_modes_separate_nested_replies_from_other_topics_through_review_and_readb
 }
 
 #[test]
+fn a_direct_mention_in_an_unseen_old_topic_keeps_its_route_through_review_and_send() {
+    for mode in ["topic", "thread"] {
+        let (_dir, h, mut v) = group(mode);
+        h.feed(&mut v, post("omt_other", "om_other", "另一话题的采购合同"));
+        *h.mention_hits.lock().unwrap() = Some(vec!["om_new".to_owned()]);
+        v.assert_current_binding().unwrap();
+        call(&mut v, "reading.mentions", json!({"enabled":true}));
+        h.advance(31_000);
+        h.incoming.lock().unwrap().extend([
+            merged(
+                post("omt_old", "om_old", "已过期的原帖内容"),
+                &json!({"createTimeMs":h.now()-8*86_400_000}),
+            ),
+            merged(
+                question("omt_old", "om_new", "第一批灰度什么时候开始？"),
+                &json!({"createTimeMs":h.now()-1_000,"rootId":"om_old","parentId":"om_old"}),
+            ),
+        ]);
+        h.push(answer("本周五开始。"));
+        v.mention_tick().unwrap();
+        v.agent_tick().unwrap();
+        assert_eq!(h.count(), 1);
+        assert_eq!(h.writes(), 0);
+        let prompt = h.requests.lock().unwrap()[0].to_string();
+        assert!(prompt.contains("第一批灰度"));
+        assert!(!prompt.contains("采购合同") && !prompt.contains("已过期的原帖内容"));
+        let a = approval(&v);
+        assert_eq!(a["arguments"]["threadId"], "omt_old");
+        assert_eq!(a["arguments"]["parentMessageId"], "om_new");
+        let topics = call(
+            &mut v,
+            "data.topics",
+            json!({"chatId":GROUP,"query":"灰度","filter":"pending"}),
+        );
+        assert_eq!(topics["total"], 1);
+        assert_eq!(topics["topics"][0]["threadId"], "omt_old");
+        assert_eq!(topics["topics"][0]["threadTitle"], "");
+        assert_eq!(h.count(), 1);
+        approve(&mut v, &a["approvalId"]);
+        assert_eq!(h.writes(), 1);
+        assert_eq!(h.sent.lock().unwrap()[0]["threadId"], "omt_old");
+        assert_eq!(
+            v.known_ops(s(&a["taskId"])).unwrap()[0]["status"],
+            "verified"
+        );
+    }
+}
+
+#[test]
 fn automatic_dispatch_requires_a_topic_and_respects_explicit_group_handoff() {
     for mode in ["topic", "thread"] {
         let (_dir, h, mut v) = group(mode);

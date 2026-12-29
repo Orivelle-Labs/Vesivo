@@ -69,6 +69,7 @@ struct Mock {
     events: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
+    mention_hits: Mutex<Option<Vec<String>>>,
     direct_reads: Mutex<HashMap<String, V>>,
     read_status: Mutex<V>,
     reaction_reads: Mutex<Vec<V>>,
@@ -209,6 +210,12 @@ impl Host for Mock {
             "authStatus" => {
                 assert_eq!(p["preferred"] == true, self.bearer);
                 let mut scopes = json!(feishu::READ_SCOPES);
+                if self.mention_hits.lock().unwrap().is_some() {
+                    scopes
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!(feishu::MESSAGE_SEARCH));
+                }
                 if self.missing_reaction_scope.load(SeqCst) {
                     scopes
                         .as_array_mut()
@@ -336,6 +343,11 @@ impl Host for Mock {
                     data[s(id)] = reactions.get(s(id)).cloned().unwrap_or_else(|| json!([]));
                 }
                 ok(data)
+            }
+            "searchMentions" => {
+                assert_eq!(p["chatIds"], json!([GROUP]));
+                let hits = self.mention_hits.lock().unwrap();
+                ok(json!({"items":hits.as_ref().unwrap(),"hasMore":false}))
             }
             "listMessages" => {
                 let roots_only =

@@ -23,8 +23,8 @@
 | 存储 | `client/database.mjs`<br>`state/store.js`<br>`agent/database.mjs` | `crates/vesivo-core/src/storage.rs`<br>`crates/vesivo-core/src/inbox/store.rs`<br>`crates/vesivo-core/src/inbox/accounts.rs`<br>`crates/vesivo-core/src/inbox/retention.rs`<br>`crates/vesivo-core/src/agent/storage.rs`<br>`crates/vesivo-core/src/agent/retention.rs`<br>`src-tauri/src/data_directory.rs`<br>`src-tauri/src/takeover.rs`<br>`src-tauri/src/update_cleanup.rs` | `takeover::tests`<br>`regression::`<br>`storage::owner_tests`<br>`inbox::tests::accounts`<br>`inbox::tests::retention`<br>`updates::install::cleanup::tests` |
 | CLI | `cli/adapter.js`<br>`cli/agent-adapter.mjs` | `crates/vesivo-worker/src/adapter.rs`<br>`crates/vesivo-worker/src/adapter/build.rs`<br>`crates/vesivo-worker/src/adapter/parse.rs` | `adapter::tests` |
 | 连接 | `client/connection.mjs`<br>`client/provisioning.mjs` | `crates/vesivo-core/src/feishu/connection.rs`<br>`crates/vesivo-core/src/feishu/preparation.rs` | `feishu::tests` |
-| 客户端 | `client/service.mjs` | `crates/vesivo-core/src/service.rs`<br>`crates/vesivo-core/src/request.rs`<br>`crates/vesivo-core/src/inbox/chats.rs`<br>`crates/vesivo-core/src/inbox/grants.rs`<br>`crates/vesivo-core/src/inbox/data.rs` | `regression::`<br>`inbox::tests` |
-| 收信 | `client/inbox.mjs`<br>`messages/poller.js` | `crates/vesivo-core/src/inbox/monitor.rs`<br>`crates/vesivo-core/src/inbox/poll.rs`<br>`crates/vesivo-core/src/inbox/poll/threads.rs`<br>`crates/vesivo-core/src/topic.rs` | `inbox::tests` |
+| 客户端 | `client/service.mjs` | `crates/vesivo-core/src/service.rs`<br>`crates/vesivo-core/src/request.rs`<br>`crates/vesivo-core/src/inbox/chats.rs`<br>`crates/vesivo-core/src/inbox/grants.rs`<br>`crates/vesivo-core/src/inbox/data.rs`<br>`crates/vesivo-core/src/inbox/data/topics.rs`<br>`crates/vesivo-core/src/inbox/data/visible.sql`<br>`crates/vesivo-core/src/inbox/data/directory.sql`<br>`crates/vesivo-core/src/inbox/data/thread.sql` | `regression::`<br>`inbox::tests`<br>`inbox::tests::topic_pages` |
+| 收信 | `client/inbox.mjs`<br>`messages/poller.js` | `crates/vesivo-core/src/inbox/monitor.rs`<br>`crates/vesivo-core/src/inbox/poll.rs`<br>`crates/vesivo-core/src/inbox/poll/threads.rs`<br>`crates/vesivo-core/src/inbox/mention_settings.rs`<br>`crates/vesivo-core/src/inbox/poll/mentions.rs`<br>`crates/vesivo-core/src/topic.rs` | `inbox::tests` |
 | 动作 | `messages/send-service.js`<br>`client/agent-tools.mjs` | `crates/vesivo-core/src/inbox/send.rs`<br>`crates/vesivo-core/src/feishu/tools.rs`<br>`crates/vesivo-core/src/feishu/calendar.rs` | `feishu::tests`<br>`inbox::tests`<br>`agent::tests` |
 | 任务 | `agent/schema.mjs`<br>`agent/runtime.mjs` | `crates/vesivo-core/src/agent/schema.rs`<br>`crates/vesivo-core/src/agent/requests.rs`<br>`crates/vesivo-core/src/agent/scheduler.rs`<br>`crates/vesivo-core/src/agent/execution.rs`<br>`crates/vesivo-core/src/agent/approvals.rs`<br>`crates/vesivo-core/src/agent/inference.rs`<br>`crates/vesivo-core/src/agent/extraction.rs` | `agent::tests` |
 | 回复 | `agent/commitments.mjs`<br>`agent/reply.mjs` | `crates/vesivo-core/src/agent/reply.rs`<br>`crates/vesivo-core/src/agent/inbox_queue.rs` | `agent::tests` |
@@ -95,6 +95,8 @@
 | `memory.save` | 写入需版本 | 学习 | `memoryId`、`chatId`、`text`、`kind`、`category`、`expiresAtMs`、`allowedChatIds` |
 | `memory.delete` | 写入需版本 | 学习 | `memoryId` |
 
+当前 Rust 另提供 `reading.mentions` 单独开关群聊专项收信，`data.topics` 只读查询本群话题。`data.messages` 允许按话题、搜索命中或草稿来源定位消息。
+
 本地任务和记忆工具为 `tasks_create`、`tasks_update`、`tasks_wait`、`memory_search`、`memory_remember`。
 外部工具为 `documents_search`、`documents_read`、`messages_reply`、`calendar_free_busy`、`calendar_create`。调用前复核身份、权限、额度和操作记录。
 
@@ -128,7 +130,7 @@
 | `test/phase2/acceptance-report.test.mjs` | 保留封包与验收检查 |
 | `test/phase2/bundle-integrity.test.mjs` | 保留封包与验收检查 |
 | `test/phase2/client-database.test.mjs` | takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests |
-| `test/phase2/client-service.test.mjs` | regression::, inbox::tests |
+| `test/phase2/client-service.test.mjs` | regression::, inbox::tests, inbox::tests::topic_pages |
 | `test/phase2/connection-output.test.mjs` | feishu::tests |
 | `test/phase2/provisioning.test.mjs` | feishu::tests |
 | `test/phase2/worker-process.test.mjs` | worker::tests, transition_tests |
@@ -206,4 +208,4 @@
 | `test/state/system.test.js` | inbox::tests |
 | `test/validation/acceptance.test.mjs` | 保留封包与验收检查 |
 | `test/validation/adapter-state-integration.test.mjs` | adapter::tests |
-| `test/validation/main-boundaries.test.mjs` | regression::, inbox::tests |
+| `test/validation/main-boundaries.test.mjs` | regression::, inbox::tests, inbox::tests::topic_pages |

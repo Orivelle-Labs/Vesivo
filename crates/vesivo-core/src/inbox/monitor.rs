@@ -7,6 +7,7 @@ pub(super) struct Monitor {
     recent: Vec<String>,
     priority: Vec<String>,
     pub(super) pending: VecDeque<poll::Pending>,
+    pub(super) mentions: Option<poll::MentionScan>,
     token: V,
     last_discovery: Option<i64>,
     last_read: Option<i64>,
@@ -59,6 +60,11 @@ impl Monitor {
             .filter(|id| seen.insert(id.clone()))
             .collect();
         self.recent = ids;
+    }
+    pub(super) fn prioritize(&mut self, chat: &str) {
+        self.priority.retain(|id| id != chat);
+        self.priority.insert(0, chat.to_owned());
+        self.priority.truncate(60);
     }
     pub(super) fn choose(&mut self, chats: &[V], due: &HashSet<&str>) -> Option<String> {
         if due.is_empty() || chats.is_empty() {
@@ -121,6 +127,8 @@ impl Service {
         // valid until a non-bookkeeping revision or a new grant supersedes it.
         self.inbox.monitor.due = None;
         self.inbox.monitor.pending.clear();
+        self.reset_mention_scan();
+        self.inbox.mention_schedule = Default::default();
     }
     pub(super) fn current_inbox(&self) -> Result<Option<V>> {
         if self.cancelled()

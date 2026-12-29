@@ -55,6 +55,7 @@
       "modelFingerprint",
       "extendGrantId"
     ],
+    "reading.mentions": ["enabled"],
     "reading.pause": [
       "grantId",
       "paused"
@@ -91,8 +92,12 @@
       "offset",
       "limit",
       "summary",
-      "threadId"
+      "threadId",
+      "query",
+      "hitIndex",
+      "anchorMessageId"
     ],
+    "data.topics": ["chatId", "filter", "query", "offset", "limit", "threadId"],
     "data.operations": [
       "offset",
       "limit"
@@ -308,6 +313,7 @@
     "agent.focusList",
     "agent.focusSource",
     "data.messages",
+    "data.topics",
     "data.operations",
     "tasks.get",
     "tasks.work",

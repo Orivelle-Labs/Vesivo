@@ -818,6 +818,15 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         let seal = catalog::seal(&db, &key).unwrap();
         assert_eq!(seal.counts["inbox_traffic"], 1);
         assert_eq!(seal.counts["message_quotes"], 0);
+        assert_eq!(
+            db.query_row(
+                "SELECT partial FROM pragma_index_list('messages') WHERE name='mentions_by_thread'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+            1
+        );
         assert_eq!(db.query_row(
             "SELECT messages,mentions FROM inbox_traffic WHERE account_key=? AND chat_id='oc_fixture_group'",
             [&key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))
@@ -828,7 +837,7 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         let tx = db.unchecked_transaction().unwrap();
         tx.execute_batch(
             "DROP TABLE inbox_traffic; DROP TABLE message_quotes;
-            DROP INDEX messages_by_thread; DROP INDEX thread_scans",
+            DROP INDEX messages_by_thread; DROP INDEX mentions_by_thread; DROP INDEX thread_scans",
         )
         .unwrap();
         assert_eq!(catalog::seal(&tx, &key).unwrap(), original);

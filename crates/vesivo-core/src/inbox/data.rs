@@ -1,6 +1,8 @@
 use super::*;
 use chrono::{Days, Duration, Local, NaiveDate, TimeZone, Timelike};
 
+mod topics;
+
 // Count a message only on first insertion. UTC quarter hours preserve local
 // hour boundaries across DST and half/quarter-hour time zones.
 const BUCKET: i64 = 15 * 60_000;
@@ -221,6 +223,12 @@ impl Service {
         let Some(chat) = p["chatId"].as_str() else {
             return fail("validation", "消息查看范围无效。");
         };
+        let locating = ["query", "hitIndex", "anchorMessageId"]
+            .iter()
+            .any(|key| p.get(key).is_some());
+        if locating && (p.get("threadId").is_none() || p.get("offset").is_some()) {
+            return fail("validation", "请选择话题后定位消息。");
+        }
         if let Some(filter) = p.get("summary") {
             if p.get("offset").is_some() || p.get("limit").is_some() || p.get("threadId").is_some()
             {
@@ -229,29 +237,22 @@ impl Service {
             return self.conversation_preview(chat, filter);
         }
         let (offset, limit) = page_range(p, "消息查看范围无效。")?;
-        if p.get("threadId").is_some_and(|id| !topic::valid(id)) {
-            return fail("validation", "话题标识无效。");
+        if let Some(thread) = p.get("threadId") {
+            if !topic::valid(thread) {
+                return fail("validation", "话题标识无效。");
+            }
+            return self.topic_messages(p, offset, limit);
         }
         if self.active_key()?.is_empty() {
             return Ok(json!({"messages":[],"total":0}));
         }
-        self.scoped_message_views(chat, None, p.get("threadId"), offset, limit)
+        self.message_views(chat, None, offset, limit)
     }
     // Use the same redaction and display-name rules for references on a task.
     pub(crate) fn message_views(
         &self,
         chat: &str,
         ids: Option<&V>,
-        offset: usize,
-        limit: usize,
-    ) -> Result<V> {
-        self.scoped_message_views(chat, ids, None, offset, limit)
-    }
-    fn scoped_message_views(
-        &self,
-        chat: &str,
-        ids: Option<&V>,
-        thread: Option<&V>,
         offset: usize,
         limit: usize,
     ) -> Result<V> {
@@ -284,19 +285,36 @@ impl Service {
                     });
             }
         }
-        // Resolve the same speaker aliases across every filter. Page and
-        // count only rows belonging to the selected thread.
-        if let Some(id) = thread {
-            all.retain(|m| m["threadId"] == *id);
-        }
         let titles = topic::titles(&all, |m| {
-            display::resolve(vision::content(m), m, &store.owner, &names)
+            display::resolve(topics::body(m), m, &store.owner, &names)
         });
         let total = all.len();
         all.sort_by_key(|m| std::cmp::Reverse((n(&m["createTimeMs"]), n(&m["firstSeenMs"]))));
+        let messages = store.display_messages(
+            all.into_iter().skip(offset).take(limit),
+            group,
+            &names,
+            &titles,
+            ids.is_none(),
+            None,
+        )?;
+        Ok(json!({"messages":messages,"total":total}))
+    }
+}
+
+impl Store {
+    fn display_messages(
+        &self,
+        page: impl IntoIterator<Item = V>,
+        group: bool,
+        names: &HashMap<String, String>,
+        titles: &HashMap<String, String>,
+        quotes: bool,
+        since: Option<i64>,
+    ) -> Result<Vec<V>> {
         let mut messages = Vec::new();
-        for mut m in all.into_iter().skip(offset).take(limit) {
-            let me = group && mentions_owner(&m, &store.owner);
+        for mut m in page {
+            let me = group && mentions_owner(&m, &self.owner);
             if group && m["source"] == "peer" {
                 m["senderName"] = json!(
                     names
@@ -311,18 +329,16 @@ impl Service {
                 if let Some(title) = titles.get(s(&m["threadId"])) {
                     m["threadTitle"] = json!(title);
                 }
-                if display::can_restore_details(&m, &store.owner, &names) {
+                if display::can_restore_details(&m, &self.owner, names) {
                     m["canRestore"] = json!(true);
                 }
                 // An explicit task selection must not silently expand its scope.
-                if ids.is_none()
-                    && let Some(quote) = store.quote_view(&m, group, &names)?
-                {
+                if quotes && let Some(quote) = self.scoped_quote(&m, group, names, since)? {
                     m["quote"] = quote;
                 }
                 for key in ["text", "richText"] {
                     if let Some(text) = m[key].as_str() {
-                        m[key] = json!(display::resolve(text, &m, &store.owner, &names));
+                        m[key] = json!(display::resolve(text, &m, &self.owner, names));
                     }
                 }
             }
@@ -332,6 +348,7 @@ impl Service {
                     "firstSeenMs",
                     "mentionOpenIds",
                     "mentionRefs",
+                    "mentionEnabledAtMs",
                     "unverifiedAll",
                     "imageKeys",
                 ] {
@@ -347,8 +364,11 @@ impl Service {
             }
             messages.push(m);
         }
-        Ok(json!({"messages":messages,"total":total}))
+        Ok(messages)
     }
+}
+
+impl Service {
     pub(super) fn operation_page(&self, p: &V) -> Result<V> {
         let (offset, limit) = page_range(p, "执行记录查看范围无效。")?;
         if self.active_key()?.is_empty() {
@@ -437,13 +457,14 @@ impl Service {
         if erase {
             self.cleanup_tools(true)?;
         }
-        self.db.execute_batch("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;DELETE FROM settings WHERE key LIKE 'chatBaseline:%';")?;
+        self.db.execute_batch("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;DELETE FROM settings WHERE key LIKE 'chatBaseline:%' OR key LIKE 'mentionInbox:%';")?;
         #[cfg(not(windows))]
         self.reset_feishu(erase)?;
         self.set("activeKey", &V::Null)?;
         self.preferences = json!({"appearance":"system","defaultMarker":false});
         self.set("preferences", &self.preferences)?;
         self.inbox.monitor = Monitor::default();
+        self.inbox.mention_schedule = Default::default();
         if erase {
             self.clear_diagnostics(true)?;
             self.erase_owned_caches()?;

@@ -47,6 +47,7 @@ struct Mock {
     cancelled: AtomicBool,
     methods: Mutex<Vec<V>>,
     pages: Mutex<VecDeque<V>>,
+    searches: Mutex<VecDeque<V>>,
     directory: Mutex<V>,
     group_detail: Mutex<V>,
     mute: Mutex<V>,
@@ -138,6 +139,17 @@ impl Host for Mock {
             "listChats" => self.directory.lock().unwrap().clone(),
             "groupMuteStatus" => self.mute.lock().unwrap().clone(),
             "groupMessageType" => self.group_detail.lock().unwrap().clone(),
+            "searchMentions" => {
+                if self.cancel_on_page.load(SeqCst) {
+                    self.cancelled.store(true, SeqCst);
+                }
+                self.advance(self.advance_on_page.load(SeqCst));
+                self.searches
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unexpected mention search")
+            }
             "messageReadStatus" => {
                 self.advance(self.advance_on_status.load(SeqCst));
                 if self.cancel_on_status.load(SeqCst) {
@@ -178,11 +190,15 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
     r["data"].clone()
 }
 mod accounts;
+mod mention_schedule;
+mod mentions;
 mod pagination;
 mod quotes;
 mod read_status;
 mod retention;
 mod threads;
+#[path = "data/tests.rs"]
+mod topic_pages;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
     #[cfg(windows)]
     {
