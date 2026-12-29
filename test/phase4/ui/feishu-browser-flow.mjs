@@ -1021,6 +1021,29 @@ try {
   await issues.click();
   await secondOption.click();
   const noteEditor=page.getByRole('textbox',{name:'补充信息'});
+  // Sample the actual CSS transition at its midpoint, independently of the test runner's speed.
+  async function changeNote(value,rows,animated=true) {
+    const size=await noteEditor.evaluate((el,{value,rows})=>{
+      const from=el.offsetHeight;
+      el.value=value;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      const motion=el.getAnimations().find(a=>a.transitionProperty==='height');
+      let middle;
+      if (motion) {
+        motion.currentTime=motion.effect.getTiming().duration/2;
+        middle=el.offsetHeight;
+        motion.finish();
+      }
+      const css=getComputedStyle(el);
+      const expected=Math.ceil(rows*parseFloat(css.lineHeight)+parseFloat(css.paddingTop)+parseFloat(css.paddingBottom));
+      return {from,middle,to:el.offsetHeight,expected,overflow:css.overflowY,scrollable:el.scrollHeight>el.clientHeight+1};
+    },{value,rows});
+    assert.equal(size.to,size.expected,JSON.stringify(size));
+    if (animated) assert.ok(size.middle>Math.min(size.from,size.to) && size.middle<Math.max(size.from,size.to),JSON.stringify(size));
+    else assert.equal(size.middle,undefined);
+    assert.equal(size.overflow,size.scrollable?'auto':'hidden');
+    return size;
+  }
   assert.ok(await button('先核对第二个项目的验收范围').isVisible());
   assert.equal(await noteEditor.count(),0);
   assert.equal(await button('起草回复').count(),0);
@@ -2057,6 +2080,18 @@ try {
   assert.equal(await page.locator('.askbox .directions').count(),0);
   assert.equal(await noteEditor.inputValue(),'');
   assert.ok(await button('起草回复').isDisabled());
+  await changeNote('周二上午要开会。\n',2);
+  await noteEditor.press('Enter');
+  const offsets=await noteEditor.evaluate(async el=>{
+    const frames=[];
+    do {
+      await new Promise(requestAnimationFrame);
+      frames.push(el.scrollTop);
+    } while (el.getAnimations().some(a=>a.transitionProperty==='height'));
+    return frames;
+  });
+  assert.ok(offsets.every(y=>y===0),'the caret must not push earlier lines up during growth: '+offsets);
+  await changeNote('',1);
   await noteEditor.fill('   ');
   assert.ok(await button('起草回复').isDisabled());
   await noteEditor.fill('两天都不方便');
@@ -2229,6 +2264,12 @@ try {
   assert.equal(await noteEditor.count(),0);
   assert.equal(await button('起草回复').count(),0);
   const approvalsBeforeFact=approvalCount();
+  await click('其他');
+  const longNote=await changeNote('前面的人还很多。\n我刚取了号。\n还有十个人。\n估计得等一会儿。\n办完再联系你。',4);
+  assert.ok(longNote.scrollable);
+  assert.ok(await noteEditor.evaluate(el=>{el.scrollTop=el.scrollHeight;return el.scrollTop>0}));
+  await changeNote('在排队',1);
+  await click('其他');
   await click('没去');
   await factsBox.waitFor({state:'hidden'});
   assert.deepEqual(factAnswers,[{taskId:'missing-fact',version:factTask.informationVersion,action:'answer',note:'没去'}]);
@@ -2250,7 +2291,9 @@ try {
   assert.equal(await noteEditor.getAttribute('placeholder'),'填写实际情况');
   await noteEditor.fill('   ');
   assert.ok(await button('起草回复').isDisabled());
-  await noteEditor.fill(' 我还在路上 ');
+  await changeNote('我还在路上。\n预计十分钟后到。\n办好后我会告诉你。',3);
+  await screenshot('owner-fact-three-lines');
+  await changeNote(' 我还在路上 ',1);
   assert.ok(await button('起草回复').isEnabled());
   assert.equal(factAnswers.length,1);
   await screenshot('owner-fact-other');
@@ -2290,7 +2333,16 @@ try {
   const approvalsBeforeDirection=approvalCount();
   await click('其他');
   assert.equal(await noteEditor.inputValue(),'');
-  await noteEditor.fill('我先看看日程');
+  await changeNote('周二上午有会。\n优先考虑周三下午。\n确认时间后再发邀请。',3);
+  await screenshot('owner-decision-three-lines');
+  await click('其他');
+  await click('其他');
+  assert.ok(await noteEditor.evaluate(el=>el.clientHeight>=3*parseFloat(getComputedStyle(el).lineHeight)));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await changeNote('我先看看日程',1,false);
+  await changeNote('先确认会议安排。'.repeat(30),4,false);
+  await changeNote('我先看看日程',1,false);
+  await page.emulateMedia({reducedMotion:'no-preference'});
   assert.ok(await button('起草回复').isEnabled());
   await screenshot('owner-decision-other');
   await click('其他');

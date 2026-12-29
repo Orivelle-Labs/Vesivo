@@ -303,6 +303,7 @@
 #vesivo-ui .vc .choice {max-width:100%;padding:5px 10px;white-space:normal;text-align:left;overflow-wrap:anywhere;border:1px solid color-mix(in srgb,var(--gold) 35%,var(--paper));color:var(--gold);background:var(--paper);font-size:13px}
 #vesivo-ui .vc .choice:is(:hover:not(:disabled),[aria-expanded=true]) {background:var(--vs-amber-tint);border-color:var(--gold)}
 #vesivo-ui .vc .askbox textarea {height:42px;padding:2px 0;margin:11px 0 7px}
+#vesivo-ui .vc .askbox textarea.question-note {height:auto;overflow-y:hidden}
 #vesivo-ui .vc .review-link {min-height:28px}
 
 /* The switcher and the selected turn share one card. Only the review

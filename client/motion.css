@@ -108,6 +108,7 @@
   #vesivo-ui .vs-choice-popup:popover-open {transform-origin:top;animation:vs-pop 150ms var(--ease-out)}
 
   #vesivo-ui .vc .turn-card>:is(.draft,.skip-review,.drafting,.vs-attention) {animation:vs-reveal 165ms var(--ease-out)}
+  #vesivo-ui .vc textarea.question-note {transition:height 180ms var(--ease-out)}
   #vesivo-ui .vc .issue-history .bubble {transition:box-shadow 150ms,background-color 150ms}
 
   /* Vue measures the keyed rows before/after each change and moves only displaced rows. */
