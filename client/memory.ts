@@ -1,4 +1,4 @@
-import type { AgentMemory, MemoryCategory, MemorySuggestion } from '../shared/agent';
+import type { AgentMemory, KnowledgeDetails, KnowledgeType, MemoryCategory, MemorySuggestion, RelatedMemory, Verification } from '../shared/agent';
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 
 /** Only stored rows have independent versions. Quotes and learning samples
@@ -16,7 +16,7 @@ export function sameReviewContext(before: ClientSnapshot, after: ClientSnapshot)
       || before.data.bodyCount > after.data.bodyCount) return false;
   const context = (s: ClientSnapshot) => JSON.stringify([
     s.data.proposalVersion, s.data.memoryVersion, s.connection, s.runtime.paused, s.runtime.sleeping,
-    s.model?.fingerprint, s.agent.learning?.generation, s.agent.enabled,
+    s.model?.fingerprint, s.agent.learning?.generation, s.agent.learning?.includeImages, s.agent.enabled,
     s.chats.map(({activity, lastMessageAtMs, ...chat}) => chat),
     s.readGrants.map(({usage, ...grant}) => grant),
     s.agent.policies.map(p => [p.policyId, p.version, p.takenOver, p.readBlocked, p.revoked]),
@@ -30,6 +30,54 @@ export const memoryTypes = {
 } as const satisfies Record<MemoryCategory, { label: string; icon: string }>;
 export const memoryOptions = (Object.keys(memoryTypes) as MemoryCategory[])
   .map(value => ({ value, ...memoryTypes[value] }));
+
+export const knowledgeTypes: Record<KnowledgeType,string> = {
+  troubleshooting:'故障处理', investigation:'排查经验', procedure:'操作流程',
+  rule:'业务规则', decision:'决策经验', fact:'事实信息',
+};
+export const verificationLabels: Record<Verification,string> = {
+  pending:'待验证', executed:'已执行', verified:'已验证', invalidated:'已失效',
+};
+export const verificationHelp: Record<Verification,string> = {
+  pending:'尚未核实效果，仅作为线索参考。',
+  executed:'做法已执行，效果仍需核实。',
+  verified:'已有明确依据证明结果或结论。',
+  invalidated:'保留记录，停止引用和整理。',
+};
+export function knowledgeMeta(note:Pick<AgentMemory,'category'|'knowledgeType'|'verification'>) {
+  if (note.category!=='knowledge') return '';
+  return [note.knowledgeType && knowledgeTypes[note.knowledgeType],verificationLabels[note.verification??'pending']].filter(Boolean).join(' · ');
+}
+export function relationHint(related:RelatedMemory) {
+  if (related.evidenceOnly) return '仅补充已有知识的依据。请保留原文、状态和范围，确认后在整理建议里核对。';
+  const label=related.relation==='conflict'?'与已有知识有冲突':'补充已有知识';
+  return label+'。确认后另存，保留原建议和范围时可在整理建议里核对。';
+}
+
+// The evidence status applies to a particular text. A revision cannot inherit
+// a successful outcome, and changing the text alone cannot revive an invalid note.
+export interface KnowledgeDraft {
+  original:KnowledgeDetails & {text:string};
+  knowledgeType?:KnowledgeType;
+  choice?:{verification:Verification; text:string};
+}
+export function knowledgeDraft(note?:AgentMemory): KnowledgeDraft {
+  return {original:{text:note?.text.trim()??'',verification:note?.verification,knowledgeType:note?.knowledgeType}};
+}
+export function verificationFor(draft:KnowledgeDraft,text:string):Verification {
+  const row=draft.choice??draft.original;
+  if (row.verification==='invalidated') return 'invalidated';
+  if (row.text===text.trim()) return row.verification??'pending';
+  return draft.original.verification==='invalidated'?'invalidated':'pending';
+}
+export function knowledgeChanges(category:MemoryCategory,draft:KnowledgeDraft,text:string):KnowledgeDetails {
+  if (category!=='knowledge') return {};
+  const verification=verificationFor(draft,text);
+  const result:KnowledgeDetails={};
+  if (draft.knowledgeType) result.knowledgeType=draft.knowledgeType;
+  if (draft.choice || draft.original.verification && verification!==draft.original.verification) result.verification=verification;
+  return result;
+}
 
 const sourceTypes: Record<string,string> = {
   owner_gui:'手动记录', scheduled:'回复学习', reply_review:'回复复盘', conversation_summary:'会话总结', merged:'合并记忆',
@@ -45,7 +93,7 @@ export function memorySections(items: AgentMemory[], proposals: AgentMemory[], q
     const belongs = (m: AgentMemory) => m.category === group.value;
     const all = items.filter(belongs);
     const saved = !term || group.label.includes(term) ? all : all.filter(m =>
-      m.text.toLocaleLowerCase().includes(term)
+      m.text.toLocaleLowerCase().includes(term) || knowledgeMeta(m).includes(term)
       || m.allowedChatIds.some(id => chatNames.get(id)?.toLocaleLowerCase().includes(term))
     );
     // Search never changes the order or size of the review queue.
@@ -99,7 +147,7 @@ export type SuggestionPair = MemorySuggestion & { rows:[AgentMemory, AgentMemory
 // full saved list, never the filtered columns or the pending learning queue.
 export function suggestionPairs(suggestions: MemorySuggestion[], rows: AgentMemory[], now: number): SuggestionPair[] {
   if (!suggestions.length) return [];
-  const byId = new Map(rows.filter(m => m.trust==='owner' && !m.disabled && !m.pending && m.text.trim()
+  const byId = new Map(rows.filter(m => m.trust==='owner' && !m.disabled && !m.pending && m.verification!=='invalidated' && m.text.trim()
     && (m.expiresAtMs==null || m.expiresAtMs>now)).map(m => [m.memoryId,m]));
   const scopeKey = (m: AgentMemory) => m.scope==='global' ? 'global' : JSON.stringify([...new Set(m.allowedChatIds)].sort());
   const pairs: SuggestionPair[] = [];

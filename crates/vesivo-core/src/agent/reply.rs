@@ -343,7 +343,7 @@ fn add_relationships(chosen: &[&V], rows: &mut [V], owner: &str) {
 
 // Use whole identifiers and adjacent Han characters so a case can match
 // a question even when the wording and punctuation are different.
-fn terms(text: &str) -> HashSet<&str> {
+pub(crate) fn terms(text: &str) -> HashSet<&str> {
     let mut terms = HashSet::new();
     for part in pattern!(r"\p{Han}+|[a-z0-9]+(?:[._-][a-z0-9]+)*").find_iter(text) {
         let word = part.as_str();
@@ -375,15 +375,20 @@ pub(super) fn task_memory(m: &V) -> V {
         &["category", "text", "trust", "updatedAtMs", "expiresAtMs"],
     );
     note["source"] = selected(&m["source"], &["type"]);
+    learning::project_knowledge(m, &mut note);
     note
+}
+
+const SUBJECT_LABELS: &[&str] = &["问题", "规则", "流程", "事实", "决策", "排查"];
+
+fn subject(line: &str) -> Option<&str> {
+    let (label, value) = line.split_once('　')?;
+    SUBJECT_LABELS.contains(&label).then_some(value)
 }
 
 // Old and new notes can describe the same subject with different headings.
 fn matches_subject(text: &str, query: &HashSet<&str>) -> bool {
-    text.lines().any(|line| {
-        let Some(("问题" | "规则", subject)) = line.split_once('　') else {
-            return false;
-        };
+    text.lines().filter_map(subject).any(|subject| {
         let subject = subject.to_ascii_lowercase();
         let words = terms(&subject);
         !words.is_empty() && words.is_subset(query)
@@ -402,13 +407,16 @@ fn case_match<'a>(text: &str, query: &HashSet<&'a str>) -> (usize, HashSet<&'a s
     let mut context = String::new();
     for line in text.lines() {
         if let Some((label, value)) = line.split_once('　')
-            && matches!(label, "问题" | "适用条件" | "规则")
+            && (SUBJECT_LABELS.contains(&label)
+                || matches!(label, "适用条件" | "适用范围" | "条件" | "现象"))
         {
             context.push(' ');
             context.push_str(value);
         }
     }
-    let mut matched = terms(text);
+    // The body can mention several independent procedures. Only the title
+    // and explicit conditions identify when a structured note is useful.
+    let mut matched = terms(if context.is_empty() { text } else { &context });
     matched.retain(|word| query.contains(*word));
     matched.retain(|word| {
         !matches!(
@@ -435,20 +443,18 @@ fn case_match<'a>(text: &str, query: &HashSet<&'a str>) -> (usize, HashSet<&'a s
     if context.is_empty() {
         return (weight(&matched), HashSet::new());
     }
-    let scope = terms(&context);
-    let shared: HashSet<_> = scope
-        .intersection(&matched)
+    let shared: HashSet<_> = matched
+        .iter()
         .filter_map(|word| query.get(*word).copied())
         .collect();
     let focus = weight(&shared);
-    (
-        if focus < 2 {
-            0
-        } else {
-            focus * 3 + weight(&matched)
-        },
-        shared,
-    )
+    (if focus < 2 { 0 } else { focus * 4 }, shared)
+}
+
+pub(crate) fn structured_score(text: &str, query: &HashSet<&str>) -> Option<usize> {
+    text.lines()
+        .any(|line| subject(line).is_some())
+        .then(|| case_match(text, query).0)
 }
 
 pub(super) fn reference_excerpt(text: &str) -> String {
@@ -486,7 +492,7 @@ fn reply_memories<'a>(available: &'a [V], rows: &[V], t: &V, limit: usize) -> Ve
     let query = terms(&query);
     let mut cases: Vec<_> = available
         .iter()
-        .filter(|m| reference(m) && m["scope"] != "global")
+        .filter(|m| reference(m) && m["scope"] != "global" && learning::usable_knowledge(m))
         .filter_map(|m| {
             let body = s(&m["text"]).to_ascii_lowercase();
             let (score, shared) = case_match(&body, &query);
@@ -649,6 +655,7 @@ fn draft_context(
     }
     data["preferences"] = json!(preferences);
     if !references.is_empty() {
+        prompt.push_str(VERIFICATION_GUIDANCE);
         prompt.push_str(APPLY_CASES);
         data["references"] = V::Array(references);
     }
@@ -730,6 +737,7 @@ impl Service {
 
     pub(super) fn task_memories(&self, t: &V, query: &str) -> Result<Vec<V>> {
         let lower = query.to_lowercase();
+        let key_terms = terms(&lower);
         let words: Vec<_> = pattern!(r"[\s，。！？,.;:]+")
             .split(&lower)
             .filter(|w| !w.is_empty())
@@ -744,7 +752,10 @@ impl Service {
             .into_iter()
             .filter_map(|m| {
                 let content = s(&m["text"]).to_lowercase();
-                let score = words.iter().filter(|w| content.contains(**w)).count();
+                let score = reference(&m)
+                    .then(|| structured_score(&content, &key_terms))
+                    .flatten()
+                    .unwrap_or_else(|| words.iter().filter(|w| content.contains(**w)).count());
                 (score > 0).then_some((score, m))
             })
             .collect();
@@ -1081,6 +1092,9 @@ impl Service {
         } else {
             format!("{SYSTEM} {replies} {MEMORY_GUIDANCE}{TASK_CONTEXT}")
         };
+        // A later memory_search can supply new references even if the
+        // initial task context did not contain a knowledge note.
+        system.push_str(VERIFICATION_GUIDANCE);
         if inbox && items(&data["memories"]).iter().any(reference) {
             system.push_str(APPLY_CASES);
         }
@@ -1168,6 +1182,25 @@ mod tests {
                 && short.contains("核实库存")
         );
     }
+    #[test]
+    fn every_knowledge_heading_matches_its_subject_without_promoting_an_unrelated_action() {
+        for label in ["问题", "规则", "流程", "事实", "决策", "排查"] {
+            let saved = vec![
+                json!({"category":"knowledge","text":format!("{label}　Vesivo 模型或工具返回不兼容的结果\n曾建议切换 GPT 进行对照。"),"verification":"pending"}),
+                json!({"category":"knowledge","text":format!("{label}　设备重装后的检查\n另见 Vesivo 模型或工具返回不兼容的结果。")}),
+                json!({"category":"knowledge","text":format!("{label}　Vesivo 模型不兼容\n已淘汰"),"verification":"invalidated"}),
+            ];
+            let current = json!({"current":true,"text":"Vesivo 提示模型或工具返回了不兼容的结果"});
+            assert_eq!(
+                reply_memories(&saved, &[current], &V::Null, 3),
+                [&saved[0]],
+                "{label}"
+            );
+            let query = json!({"current":true, "text":"GPT 怎么使用？"});
+            assert!(reply_memories(&saved, &[query], &V::Null, 3).is_empty());
+        }
+    }
+
     #[test]
     fn case_search_uses_the_quote_chain_but_not_an_old_draft_or_unrelated_context() {
         let saved = vec![

@@ -25,6 +25,7 @@ const batchName=computed(()=>batchChats.value.length>1?batchChats.value.length+'
 const model=computed(()=>client.snapshot?.model);
 const modelName=computed(()=>savedModelName(model.value,model.value?.models?.learning));
 const open=ref(false),enabled=ref(false),scheduled=ref(true),weekly=ref(true);
+const includeImages=ref(false);
 const hour=ref(22),weekDay=ref(0),weeklyHour=ref(22);
 const run=computed(()=>client.snapshot?.agent.memoryOrganization);
 const manualRunId=ref('');
@@ -87,7 +88,8 @@ function endSession(){
  dialogSession++;
  clearOrganization();
 }
-watch([open,enabled,scheduled,hour,weekly,weekDay,weeklyHour],()=>{formVersion++;},{flush:'sync'});
+watch([open,enabled,includeImages,scheduled,hour,weekly,weekDay,weeklyHour],()=>{formVersion++;},{flush:'sync'});
+watch(enabled,on=>{if(!on) includeImages.value=false;},{flush:'sync'});
 watch(open,endSession,{flush:'sync'});
 onBeforeUnmount(()=>{formVersion++;endSession();});
 const timeLabel=(n:number)=>String(n).padStart(2,'0')+':00';
@@ -111,7 +113,7 @@ const summary=computed(()=>{
 });
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,
- ()=>client.snapshot?.connection.identityState,()=>model.value?.fingerprint],()=>{
+ ()=>client.snapshot?.connection.identityState,()=>model.value?.fingerprint,()=>current.value?.includeImages],()=>{
  open.value=viewing.value=false;
 },{flush:'sync'});
 const unavailable=computed(()=>{
@@ -155,6 +157,7 @@ function edit(){
  const cfg=current.value;if(!cfg)return;
  hour.value=cfg.hour;weekDay.value=cfg.weekDay;weeklyHour.value=cfg.weeklyHour??cfg.hour;
  enabled.value=cfg.enabled;scheduled.value=cfg.scheduled!==false;weekly.value=cfg.weekly??scheduled.value;
+ includeImages.value=cfg.enabled&&!mismatch.value&&cfg.includeImages===true;
  client.error=null;open.value=true;
 }
 async function save(){
@@ -162,6 +165,7 @@ async function save(){
  if(!cfg||busy.value||enabled.value&&(!client.canRunAgent||!model.value?.fingerprint))return;
  const result=await client.saveLearning({
   enabled:enabled.value,scheduled:scheduled.value,hour:hour.value,weekly:weekly.value,weekDay:weekDay.value,weeklyHour:weeklyHour.value,
+  ...(includeImages.value||cfg.includeImages!==undefined?{includeImages:enabled.value&&includeImages.value}:{}),
   modelFingerprint:enabled.value?model.value!.fingerprint:null,
  },()=>version===formVersion);
  if(result)open.value=false;
@@ -217,9 +221,15 @@ async function save(){
           <div><h3>回复学习</h3>
             <p v-if="!client.feishuReady"><button class="text" @click="open=false;client.connectionOpen=true">连接飞书</button></p>
             <p v-else-if="!client.modelReady"><RouterLink to="/settings">连接模型</RouterLink></p>
-            <p v-else>使用 {{modelName}} 复盘我的实际回复、原问题、提问者直接引用回复的反馈和任务结果。记忆经我确认后才会用于起草。</p>
+            <p v-else>用 {{modelName}} 复盘我的实际回复、关联对话、反馈和任务结果。记忆经我确认后才用于起草。</p>
           </div>
           <Toggle v-model="enabled" label="回复学习" :disabled="!enabled&&!client.canRunAgent"/>
+        </div>
+        <div v-if="enabled" class="switchrow image-learning">
+          <div><h3>图片学习</h3>
+            <p>立即学习和定期总结时，允许读取关联图片并交给 {{modelName}}。会话里手动勾选的图片单独授权。</p>
+          </div>
+          <Toggle v-model="includeImages" label="图片学习" :disabled="busy||!client.canRunAgent"/>
         </div>
         <div class="switchrow">
           <div><h3>定期总结</h3><p>每天用学习模型总结新样本。关闭后仍可手动学习。</p></div>

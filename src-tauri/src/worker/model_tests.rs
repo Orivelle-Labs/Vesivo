@@ -126,6 +126,9 @@ impl Host for Mock {
                     "usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}));
             }
             let task = &context["agent"]["tasks"][0];
+            if task["learning"].is_object() && !request.images.is_empty() {
+                return Ok(self.learn_with_image(context, request));
+            }
             let suggest = task["source"]["messageIds"] == json!(["om_reaction_target"]);
             if suggest || task["source"]["messageIds"] == json!(["om_reaction_answer"]) {
                 assert!(self.worker.model_allowed(&request));
@@ -501,6 +504,97 @@ impl Host for Mock {
 }
 
 impl Mock {
+    fn learn_with_image(&self, state: Value, request: ModelRequest) -> Value {
+        let worker = &self.worker;
+        assert_eq!(
+            worker.model_purpose(&request),
+            Some(crate::protocol::ModelPurpose::Learning)
+        );
+        assert_eq!(request.images.len(), 1);
+        assert_eq!(request.images[0].message_id, "om_photo");
+        assert!(!state.to_string().contains(&request.images[0].jpeg));
+        let task = &state["agent"]["tasks"][0];
+        let manual = manual_task(task);
+        assert_eq!(worker.model_allowed(&request), !manual);
+        let permitted = |request: &ModelRequest| {
+            worker.claim_summary_if_manual(request) && worker.model_allowed(request)
+        };
+        let mut missing = request.clone();
+        missing.images.clear();
+        assert!(!permitted(&missing));
+        let mut unrelated = request.clone();
+        unrelated.images[0].message_id = "om_other".into();
+        assert!(!permitted(&unrelated));
+        let mut altered = request.clone();
+        altered.images[0].jpeg.replace_range(10..11, "A");
+        assert_ne!(altered.images[0].jpeg, request.images[0].jpeg);
+        altered.validate().unwrap();
+        assert!(!permitted(&altered));
+        let mut input = request.clone();
+        input.messages[1].content = Some("[{\"imageCount\":1,\"actual\":\"other\"}]".into());
+        assert!(!permitted(&input));
+        assert!(permitted(&request));
+        if manual {
+            assert!(!worker.claim_summary_if_manual(&request));
+        } else {
+            assert!(worker.manual_summary.lock().unwrap().is_none());
+            assert_eq!(state["agent"]["learning"]["scheduled"], true);
+        }
+        for key in ["imageHash", "callId", "inputHash", "taskId"] {
+            let mut changed = task.clone();
+            changed["imageRequest"][key] = json!("other");
+            assert!(!learning_images_match(&state, &changed, &request), "{key}");
+        }
+        let mut paused = state.clone();
+        paused["readGrants"][0]["collectionPaused"] = json!(true);
+        assert!(!learning_images_match(&paused, task, &request));
+        let selected = task["learning"]["selection"].is_object();
+        if !selected {
+            let mut no_opt_in = state.clone();
+            no_opt_in["agent"]["learning"]["includeImages"] = json!(false);
+            assert!(!learning_images_match(&no_opt_in, task, &request));
+            for stale in [Value::Null, json!(0), json!(u64::MAX)] {
+                let mut invalid = state.clone();
+                invalid["agent"]["learning"]["imagesSince"] = stale;
+                assert!(!learning_images_match(&invalid, task, &request));
+            }
+        }
+        for plan in [false, true] {
+            let body = crate::responses::wire(&request, "fixture", plan);
+            let content = &body["input"][1]["content"];
+            let data: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+            if selected {
+                assert_eq!(data["messages"][0]["imageCount"], 1);
+            } else {
+                assert_eq!(data[0]["imageIndices"], json!([1]));
+            }
+            assert_eq!(content[1]["text"], "图片 1");
+            assert_eq!(content[2]["type"], "input_image");
+            assert_eq!(
+                content[2]["image_url"],
+                format!("data:image/jpeg;base64,{}", request.images[0].jpeg)
+            );
+            for private in [
+                "om_photo",
+                "img_private_fixture",
+                "om_reply",
+                "ou_peer",
+                OWNER,
+            ] {
+                assert!(!body.to_string().contains(private), "{private}");
+            }
+        }
+        if manual {
+            worker.finish_manual_call(&request.call_id, true);
+            assert!(!worker.model_allowed(&request));
+        }
+        let result = json!({"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+            "ok":true,"message":{"role":"assistant","content":"{\"notes\":[]}"},
+            "usage":{"promptTokens":31,"completionTokens":7,"totalTokens":38}});
+        *self.observed.lock().unwrap() = Some((state, request));
+        result
+    }
+
     fn check_summary_selection(&self, request: &ModelRequest, data: &Value) {
         assert_eq!(
             request.messages[0].content.as_deref(),
@@ -1133,6 +1227,79 @@ fn check_scoped_vision(mut h: Harness) {
     assert_eq!(approval["arguments"]["text"], "总量增加 3。");
     assert!(!snapshot.to_string().contains("第一张为 12"));
 }
+#[test]
+fn learning_images_require_a_bound_selection_or_an_opted_in_sample() {
+    for (selected, scheduled) in [(true, false), (false, false), (false, true)] {
+        let mut h = Harness::new();
+        let now = h.host.now.load(Ordering::SeqCst);
+        if scheduled {
+            h.host.now.store(now - 2 * 86_400_000, Ordering::SeqCst);
+        }
+        let grant = h.prepare_inbox(scheduled);
+        let fp = "f".repeat(64);
+        if !selected {
+            h.send(
+                "agent.learning",
+                json!({"enabled":true,"includeImages":true,"scheduled":scheduled,"weekly":false,
+                "hour":22,"weekDay":0,"modelFingerprint":fp}),
+            );
+        }
+        h.send("agent.configure", json!({"enabled":false}));
+        h.host.now.fetch_add(31_000, Ordering::SeqCst);
+        let at = h.host.now() - 200;
+        h.host.messages.lock().unwrap().extend([
+            json!({"messageId":"om_photo","chatId":CHAT,"msgType":"image","imageKeys":["img_private_fixture"],
+                "sender":{"type":"user","id":"ou_peer"},"createTimeMs":at}),
+            json!({"messageId":"om_reply","chatId":CHAT,"msgType":"text","parentId":"om_photo",
+                "text":"可以切换模型作对照，原因还有待确认。","sender":{"type":"user","id":OWNER},"createTimeMs":at+100}),
+        ]);
+        h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+        h.core.tick().unwrap();
+        let mut params = json!({"modelFingerprint":fp});
+        if selected {
+            let page = h.send(
+                "data.messages",
+                json!({"chatId":CHAT,"summary":{"mode":"topic"}}),
+            );
+            let photo = &page["messages"][0];
+            assert_eq!(photo["imageCount"], 1);
+            params["selection"] = json!({"id":"picked","chatId":CHAT,"scope":page["scope"],"grantId":grant,
+                "samples":[{"id":photo["messageId"],"hash":photo["hash"],"imageCount":1,"imageHash":photo["imageHash"]}]});
+        } else {
+            let snapshot = h.core.snapshot().unwrap();
+            params["confirmation"] = snapshot["agent"]["learning"]["confirmation"].clone();
+            assert!(snapshot["agent"]["learning"]["manualPlan"][0]["imagePlanHash"].is_string());
+        }
+        assert_eq!(h.host.calls.load(Ordering::SeqCst), 0);
+        if scheduled {
+            h.host.now.store(now, Ordering::SeqCst);
+            h.send("agent.configure", json!({"enabled":true}));
+        } else {
+            h.send("agent.learnNow", params);
+        }
+        h.core.tick().unwrap();
+        let snapshot = h.core.snapshot().unwrap();
+        assert_eq!(
+            h.host.calls.load(Ordering::SeqCst),
+            1,
+            "{}",
+            snapshot["agent"]["learning"]
+        );
+        let (state, request) = h.host.observed.lock().unwrap().take().unwrap();
+        assert_eq!(state["agent"]["tasks"][0]["learning"]["manual"], !scheduled);
+        assert!(!h.host.worker.model_allowed(&request));
+        assert_eq!(snapshot["agent"]["learning"]["running"], false);
+        assert_eq!(snapshot["agent"]["learning"]["ready"], 0);
+        assert!(h.host.worker.manual_summary.lock().unwrap().is_none());
+        assert!(
+            snapshot["agent"]["approvals"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
 #[test]
 fn vision_real_core_snapshot_authorizes_only_the_bound_image_and_returns_a_review() {
     let mut h = Harness::new();

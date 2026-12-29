@@ -131,18 +131,19 @@
 #vesivo-ui .vx :is(.proposed,.memory-source-dialog) time {font-size:12px;color:var(--muted);white-space:nowrap}
 #vesivo-ui .vx .proposed strong {font-size:12px;color:var(--red);flex:none}
 #vesivo-ui .vx .proposed .content {min-height:0;overflow:auto;flex:auto;scrollbar-width:thin;overscroll-behavior:contain}
-#vesivo-ui .vx .proposed button.excerpt {text-align:left;margin:0 0 18px;display:flex;justify-content:flex-start;width:100%;border-radius:3px;white-space:normal}
+#vesivo-ui .vx .proposed button.excerpt {text-align:left;margin:12px 0 0;display:flex;justify-content:flex-start;width:100%;border-radius:3px;white-space:normal}
 #vesivo-ui .vx .memory-exchange {min-width:0;border-left:2px solid var(--border);padding-left:11px;display:grid;grid-template-columns:fit-content(28%) minmax(0,1fr);gap:2px 10px;line-height:1.55;font-size:13px;color:var(--sub);text-align:left;overflow-wrap:anywhere}
 #vesivo-ui .vx .memory-exchange b {font-size:12px;line-height:1.7;color:var(--muted);font-weight:500}
 #vesivo-ui .vx .excerpt .memory-exchange {border-color:color-mix(in srgb,var(--amber) 36%,transparent);row-gap:8px}
 #vesivo-ui .vx .excerpt .memory-exchange :is(b,span) {min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 #vesivo-ui .vx .proposed button.excerpt:hover .memory-exchange {border-color:var(--amber)}
-#vesivo-ui .vx .proposed .missing {font-size:12.5px;margin-bottom:12px;color:var(--muted)}
-#vesivo-ui .vx .proposed .summarytitle {display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12.5px}
+#vesivo-ui .vx .proposed .missing {font-size:12.5px;margin-top:12px;color:var(--muted)}
+#vesivo-ui .vx .proposed .summarytitle {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:8px;font-size:12.5px}
 #vesivo-ui .vx .proposed .summarytitle b {display:flex}
 #vesivo-ui .vx .proposed .learning-note {color:var(--ink);font-size:15px;line-height:1.65;white-space:pre-wrap;font-weight:450;overflow-wrap:anywhere}
 #vesivo-ui .vx .proposed .content button:focus-visible {outline-offset:-2px}
-#vesivo-ui .vx .proposed button.peek {display:none;font-size:12px;color:var(--blue);gap:1px;margin-left:auto}
+#vesivo-ui .vx .proposed button.peek {font-size:12px;color:var(--blue);gap:1px}
+#vesivo-ui .vx .proposed .evidence-links {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-bottom:-5px}
 #vesivo-ui .vx .proposed .peek svg {width:13px;height:13px}
 #vesivo-ui .vx .proposed .btns {justify-content:flex-end;gap:8px;flex:none;flex-wrap:wrap;padding-top:13px;border-top:1px solid color-mix(in srgb,var(--amber) 16%,transparent)}
 #vesivo-ui .vx .proposed .btns .btn {font-size:12.5px;height:30px;padding:0 11px}
@@ -156,19 +157,16 @@
 #vesivo-ui .vx .memory-source-dialog {padding:4px 24px 25px;line-height:1.7;overflow-wrap:anywhere}
 #vesivo-ui .vx .memory-source-dialog .who {display:flex;gap:10px;align-items:center}
 #vesivo-ui .vx .memory-source-dialog time {margin-left:auto}
-#vesivo-ui .vx .memory-source-dialog .memory-exchange {font-size:14px;row-gap:9px;margin:19px 0;padding:2px 14px;white-space:pre-wrap}
 
 @container (height < 380px) or (width < 350px) {
   #vesivo-ui .vx .proposed {gap:10px;padding:10px;margin:9px 0 4px}
-  #vesivo-ui .vx .proposed button.excerpt {margin-bottom:10px}
+  #vesivo-ui .vx .proposed button.excerpt {display:none}
   #vesivo-ui .vx .proposed .learning-note {font-size:14px}
   #vesivo-ui .vx .proposed .btns {gap:3px;padding-top:9px}
 }
 @container (width < 350px) {
   #vesivo-ui .vx .proposed .source .vc-avatar {--a:21px!important}
   #vesivo-ui .vx .proposed button.source {gap:5px;font-size:12.5px}
-  #vesivo-ui .vx .proposed button.excerpt {display:none}
-  #vesivo-ui .vx .proposed button.peek {display:inline-flex}
   #vesivo-ui .vx .proposed .pages {gap:1px}
 }
 #vesivo-ui .vx .saved-notes {flex:1;min-height:0;overflow-y:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border) transparent;margin:0 -12px;padding:0 12px;--visible:6}
@@ -333,6 +331,7 @@
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] {background:var(--primary)}
 #vesivo-ui .vx .vs-reka-switch[data-state=checked] .vs-reka-thumb {transform:translateX(14px)}
 #vesivo-ui .vx .dialog-config .weekly-row {border-top:var(--rule)}
+#vesivo-ui .vx .dialog-config .image-learning {border-bottom:var(--rule)}
 #vesivo-ui .vx .weekly-row .organize-once {flex:none;width:112px;padding:0 8px;color:var(--blue);font-size:13.5px;font-weight:580;background:var(--tint);border-color:color-mix(in srgb,var(--focus) 52%,var(--line))}
 #vesivo-ui .vx .weekly-row .organize-once.btn:hover:enabled {background:var(--highlight);border-color:var(--blue)}
 #vesivo-ui .vx .weekly-row .organize-once .ic {width:17px;height:17px;stroke-width:1.85}

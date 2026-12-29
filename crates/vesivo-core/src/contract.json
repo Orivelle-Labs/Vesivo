@@ -157,7 +157,8 @@
       "weekDay",
       "modelFingerprint",
       "weekly",
-      "weeklyHour"
+      "weeklyHour",
+      "includeImages"
     ],
     "memory.organize": [
       "modelFingerprint",
@@ -177,7 +178,9 @@
       "text",
       "scope",
       "allowedChatIds",
-      "memoryVersion"
+      "memoryVersion",
+      "knowledgeType",
+      "verification"
     ],
     "agent.configure": [
       "enabled"
@@ -291,7 +294,9 @@
       "category",
       "expiresAtMs",
       "allowedChatIds",
-      "scope"
+      "scope",
+      "knowledgeType",
+      "verification"
     ],
     "memory.delete": [
       "memoryId"

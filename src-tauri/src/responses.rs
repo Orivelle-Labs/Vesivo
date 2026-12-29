@@ -52,8 +52,18 @@ pub(crate) fn wire(r: &ModelRequest, model: &str, plan: bool) -> Value {
                     1
                 };
                 let mut parts = vec![json!({"type":"input_text","text":content})];
+                let learning = matches!(
+                    r.messages.first().and_then(|m| m.content.as_deref()),
+                    Some(vesivo_core::SUMMARY_PROMPT | vesivo_core::LEARNING_PROMPT)
+                );
                 for (index, image) in r.images.iter().enumerate() {
-                    parts.push(json!({"type":"input_text","text":format!("图片 {} · 消息 {}",first.saturating_add(index as u64),image.message_id)}));
+                    let number = first.saturating_add(index as u64);
+                    let label = if learning {
+                        format!("图片 {number}")
+                    } else {
+                        format!("图片 {number} · 消息 {}", image.message_id)
+                    };
+                    parts.push(json!({"type":"input_text","text":label}));
                     parts.push(json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{}",image.jpeg),"detail":"auto"}));
                 }
                 input.push(json!({"role":role,"content":parts}));

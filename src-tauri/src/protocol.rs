@@ -352,6 +352,15 @@ fn wiki_source(source: &str) -> bool {
                 })
         })
 }
+fn knowledge_metadata(p: &Value) -> bool {
+    let kind = p.get("knowledgeType");
+    let status = p.get("verification");
+    (kind.is_none() && status.is_none()
+        || p.get("category")
+            .is_none_or(|category| category == "knowledge"))
+        && kind.is_none_or(|v| v.as_str().is_some_and(vesivo_core::valid_knowledge_type))
+        && status.is_none_or(|v| v.as_str().is_some_and(vesivo_core::valid_verification))
+}
 fn memory_category(value: &Value) -> bool {
     value
         .as_str()
@@ -471,7 +480,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         "agent.learning" => {
             let mut keys = vec!["enabled", "hour", "weekDay", "modelFingerprint"];
             keys.extend(
-                ["scheduled", "weekly", "weeklyHour"]
+                ["scheduled", "weekly", "weeklyHour", "includeImages"]
                     .into_iter()
                     .filter(|k| p.get(*k).is_some()),
             );
@@ -479,6 +488,8 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(
                 p["enabled"].is_boolean()
                     && p.get("scheduled").is_none_or(Value::is_boolean)
+                    && p.get("includeImages").is_none_or(Value::is_boolean)
+                    && (p["includeImages"] != true || p["enabled"] == true)
                     && p.get("weekly").is_none_or(Value::is_boolean)
                     && p.get("weeklyHour")
                         .is_none_or(|x| x.as_u64().is_some_and(|n| n < 24))
@@ -507,6 +518,12 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         "memory.resolve" => ensure(vesivo_core::valid_memory_resolution(p))?,
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
+            for name in ["verification", "knowledgeType"] {
+                if p.get(name).is_some() {
+                    names.push(name);
+                    ensure(p["action"] == "confirm" && knowledge_metadata(p))?;
+                }
+            }
             if let Some(version) = p.get("memoryVersion") {
                 names.push("memoryVersion");
                 ensure(
@@ -771,9 +788,12 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
         }
         "memory.save" => {
+            ensure(knowledge_metadata(p))?;
             let mut q = p.clone();
             if let Some(o) = q.as_object_mut() {
                 o.remove("memoryId");
+                o.remove("verification");
+                o.remove("knowledgeType");
                 if o.remove("scope").is_some() {
                     ensure(memory_scope(p))?;
                 }
@@ -1897,6 +1917,30 @@ mod tests {
         ));
         assert!(!valid("agent.learnNow", json!({})));
         assert!(valid("agent.learning", options.clone()));
+        let mut images = options.clone();
+        images["includeImages"] = json!(true);
+        assert!(valid("agent.learning", images.clone()));
+        images["enabled"] = json!(false);
+        images["modelFingerprint"] = Value::Null;
+        assert!(!valid("agent.learning", images.clone()));
+        images["includeImages"] = json!("false");
+        assert!(!valid("agent.learning", images));
+        let mut note = json!({"memoryId":"note1","action":"confirm","knowledgeType":"procedure","verification":"executed"});
+        assert!(valid("memory.manage", note.clone()));
+        note["action"] = json!("dismiss");
+        assert!(!valid("memory.manage", note));
+        let mut saved = json!({"category":"knowledge","text":"按设备名核查","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null,"verification":"pending","knowledgeType":"investigation"});
+        assert!(valid("memory.save", saved.clone()));
+        for (field, bad) in [
+            ("category", "preference"),
+            ("verification", "automatic"),
+            ("knowledgeType", "untyped"),
+        ] {
+            let value = saved[field].clone();
+            saved[field] = json!(bad);
+            assert!(!valid("memory.save", saved.clone()));
+            saved[field] = value;
+        }
         let mut weekly = options.clone();
         weekly["scheduled"] = json!(false);
         weekly["weekly"] = json!(true);

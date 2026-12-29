@@ -113,6 +113,12 @@ fn parse_focus(m: &V, allowed: &[V]) -> Result<Vec<V>> {
 }
 fn messages(data: &V) -> V {
     let mut prompt = include_str!("focus.txt").to_owned();
+    if items(&data["memories"])
+        .iter()
+        .any(|m| m["category"] == "knowledge")
+    {
+        prompt.push_str(agent::VERIFICATION_GUIDANCE);
+    }
     if data.get("imageCount").is_some() {
         prompt.push_str(vision::INSTRUCTIONS);
     }
@@ -592,10 +598,16 @@ impl Service {
         // A general writing preference need not accompany every watch.
         // Include preferences only when relevant to this rule or message.
         let memories = learning::applicable(self.memories(a)?, c, self.now());
+        let key_terms = agent::terms(&input);
         let mut ranked = memories
             .iter()
             .filter_map(|m| {
                 let t = s(&m["text"]).to_lowercase();
+                if m["category"] == "knowledge"
+                    && let Some(score) = agent::structured_score(&t, &key_terms)
+                {
+                    return (score > 0).then_some((score, m));
+                }
                 let score = words.iter().filter(|w| t.contains(**w)).count();
                 (m["category"] == "knowledge" || score > 0).then_some((score, m))
             })

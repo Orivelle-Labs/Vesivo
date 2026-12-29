@@ -1775,7 +1775,23 @@ fn owner_task_and_memory_search_receive_only_typed_applicable_notes() {
         .find(|m| m["text"] == "report 要核对统计周期")
         .unwrap();
     rule["source"] = json!({"type":"reply_review","messageIds":["om_secret"]});
+    rule["verification"] = json!("executed");
+    rule["knowledgeType"] = json!("procedure");
     v.save_memory(&rule).unwrap();
+    for (id, patch) in [
+        (
+            "retired_case",
+            json!({"verification":"invalidated","text":"report 失效内容"}),
+        ),
+        (
+            "different_work",
+            json!({"text":"流程　财务报销\n审核时查看 report"}),
+        ),
+    ] {
+        let mut extra = merged(rule.clone(), &patch);
+        extra["memoryId"] = json!(id);
+        v.save_memory(&extra).unwrap();
+    }
     h.push(tool("memory_search", json!({"query":"report"})));
     h.push(tool(
         "tasks_wait",
@@ -1788,6 +1804,7 @@ fn owner_task_and_memory_search_receive_only_typed_applicable_notes() {
     let initial = &requests[0]["messages"];
     let prompt = s(&initial[0]["content"]);
     assert!(prompt.contains("knowledge（知识库）") && prompt.contains("preference（个人偏好）"));
+    assert!(prompt.contains("executed 仅说明执行过"));
     assert!(!prompt.contains("Apply relevant reply_review"));
     let data = parse(s(&initial[1]["content"])).unwrap();
     let result = items(&requests[1]["messages"])
@@ -1800,6 +1817,8 @@ fn owner_task_and_memory_search_receive_only_typed_applicable_notes() {
         assert_eq!(rows.len(), 2, "{notes}");
         assert!(rows.iter().any(|m| m["category"] == "knowledge"
             && m["text"] == "report 要核对统计周期"
+            && m["verification"] == "executed"
+            && m["knowledgeType"] == "procedure"
             && m["source"]["type"] == "reply_review"));
         assert!(
             rows.iter()
@@ -2279,7 +2298,8 @@ fn edited_reply_requires_verified_receipt_before_private_review_and_memory_confi
         let instruction = s(&model["messages"][0]["content"]);
         assert!(instruction.contains("本人纠正的业务判断"));
         assert!(instruction.contains("同一条样本可以同时提炼知识库和个人偏好"));
-        assert!(instruction.contains("每类最多一条"));
+        assert!(instruction.contains("知识库可提多条，个人偏好最多一条"));
+        assert!(instruction.contains("indices 必须为 [0]"));
         assert!(instruction.contains("knowledge（知识库）"));
         assert!(instruction.contains("preference（个人偏好）"));
         assert_eq!(
@@ -2598,7 +2618,7 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     let prompt = LEARNING_PROMPT;
     assert_eq!(
         sha256(prompt),
-        "a0ffb8b26f268c89398a8d3f240bdf42bf0ef9bf8dc94e3305bc6c05be41e049"
+        "1f72d3d4f65d08b260c5a9c5f9b8602802d0c7c8d0087a92949aa7a54d6d60ab"
     );
     expected["messages"][0]["content"] = json!(prompt);
     assert_eq!(
@@ -2621,6 +2641,14 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     assert_eq!(view(&v), learn["after"]);
     let notes = v.proposals(&v.active_key().unwrap(), None).unwrap();
     assert_eq!(notes.len(), 1);
+    // Pending reviews now carry local source bindings. All fields captured
+    // by the original replay still have to agree exactly.
+    let mut proposal = merged(learn["proposal"].clone(), &json!({"category":"preference"}));
+    proposal["source"]["citations"] = json!([{
+        "ref":"om_owner","through":NOW+62_000,
+        "hash":"918ceb6f1f5d3d13828cd345d63a1761f5a0a3627753774c21936411c9b07b0c",
+        "anchors":["c53298c6f998c6cba000ba4bb36841233fd131ee5a4ad6fdfc05179ec839ec79"]
+    }]);
     assert_eq!(
         selected(
             &notes[0],
@@ -2637,7 +2665,7 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
                 "conflict"
             ]
         ),
-        merged(learn["proposal"].clone(), &json!({"category":"preference"}))
+        proposal
     );
 
     let focus = &trace["focus"];

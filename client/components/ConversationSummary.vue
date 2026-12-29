@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Chat, SummaryFilter, SummaryPreview, SummaryRow, SummarySelection } from '../../shared/ipc';
-import type { AgentMemory, SummaryProposal } from '../../shared/agent';
+import type { AgentMemory, RelatedMemory, SummaryProposal } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { withinTextLimit } from '../agent';
 import { chatKind, threadName, threadOptions } from '../conversations';
-import { canUseGlobal, memoryOptions, memoryTypes, proposalScope, scopeParams, type MemoryScope } from '../memory';
+import { canUseGlobal, memoryOptions, memoryTypes, proposalScope, scopeParams, relationHint,
+  knowledgeChanges, knowledgeDraft, knowledgeTypes, type KnowledgeDraft, type MemoryScope } from '../memory';
+import KnowledgeFields from './KnowledgeFields.vue';
 import { savedModelName } from '../model-state';
 import { sourceDate } from '../composables/useMemorySource';
 import MemoryScopePicker from './MemoryScopePicker.vue';
@@ -40,17 +42,25 @@ const thread = ref('');
 const rows = computed(() => showingHits.value ? allRows.value : allRows.value.filter(m=>(m.threadId ?? '')===thread.value));
 function chooseThread(id:string) {
   thread.value=id;
-  checked.value=rows.value.map(m=>m.messageId);
+  // Choosing a topic or a search hit grants no permission to send an image.
+  checked.value=rows.value.filter(m=>!m.imageCount).map(m=>m.messageId);
 }
 const canSelect = computed(()=>!showingHits.value && rows.value.length>0);
 const selected = computed(() => rows.value.filter(m => checked.value.includes(m.messageId)));
+const hasImages = computed(()=>rows.value.some(m=>m.imageCount));
+const imageCount = computed(()=>selected.value.reduce((n,m)=>n+(m.imageCount??0),0));
+const tooManyImages = computed(()=>preview.value?.maxImages!=null && imageCount.value>preview.value.maxImages);
 const large = computed(() => selected.value.reduce((sum,m)=>sum+m.bytes,0) > (preview.value?.maxBytes ?? 0));
 const loading = ref(false), error = ref(''), emptyReason = ref('');
 const pending = shallowRef<{id:string; messages:SummaryRow[]}>();
 type Review = {
   memoryId:string; category:AgentMemory['category']; draft:string; scope:MemoryScope;
-  sources:SummaryRow[]; original:string; version?:string;
+  sources:SummaryRow[]; original:string; version?:string; knowledge:KnowledgeDraft; relatedMemory?:RelatedMemory;
 };
+function tabLabel(item:Review) {
+  const type=item.knowledge.knowledgeType??item.knowledge.original.knowledgeType;
+  return item.category==='knowledge'&&type?knowledgeTypes[type]:memoryTypes[item.category].label;
+}
 const reviews = ref<Review[]>([]), index = ref(0);
 const current = computed(() => reviews.value[index.value]);
 const editor = ref<HTMLTextAreaElement>();
@@ -88,7 +98,9 @@ async function load(filter:SummaryFilter){
   if(!data && current() && !client.error) data=await get() as SummaryPreview|undefined;
   if(!current())return;
   loading.value=false;
-  if(!data || data.chatId!==chatId || data.modelFingerprint!==fingerprint || !Array.isArray(data.messages)){
+  if(!data || data.chatId!==chatId || data.modelFingerprint!==fingerprint || !Array.isArray(data.messages)
+    || !data.messages.every(m=>(m.imageCount===undefined || m.imageCount===0) && m.imageHash===undefined
+      || Number.isSafeInteger(m.imageCount) && (m.imageCount??0)>0 && typeof m.imageHash==='string' && /^[a-f0-9]{64}$/i.test(m.imageHash))){
     error.value='未能读取可总结的原文，请核对读取授权、模型和消息状态。';return;
   }
   preview.value=data;
@@ -127,10 +139,10 @@ onMounted(currentConversation);
 async function generate(){
   const p=preview.value;
   if(!p || !canSelect.value || !selected.value.length || selected.value.length!==checked.value.length
-      || large.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
+      || large.value || tooManyImages.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
   const id=crypto.randomUUID(), messages=selected.value;
   const selection:SummarySelection={id,chatId,scope:p.scope,grantId:p.grantId,
-    samples:messages.map(m=>({id:m.messageId,hash:m.hash}))};
+    samples:messages.map(m=>({id:m.messageId,hash:m.hash,...(m.imageCount?{imageCount:m.imageCount,imageHash:m.imageHash}:{})}))};
   error.value='';phase.value='running';
   const ok=await client.call('agent.learnNow',{modelFingerprint:p.modelFingerprint,selection});
   if(closed || !available.value)return;
@@ -140,9 +152,9 @@ async function generate(){
 
 // Bind every citation to the submitted selection, never to the unfiltered preview.
 function validProposals(items:SummaryProposal[], count:number) {
-  return Array.isArray(items) && items.length<=2 && items.every((p,i) =>
-    typeof p?.memoryId==='string' && !!p.memoryId && (!i || p.memoryId!==items[0].memoryId)
-    && (items.length===2 ? p.category===(i?'preference':'knowledge') : p.category==='knowledge' || p.category==='preference')
+  return Array.isArray(items) && items.length<=6 && items.every((p,i) =>
+    typeof p?.memoryId==='string' && !!p.memoryId && items.findIndex(m=>m?.memoryId===p.memoryId)===i
+    && (p.category==='knowledge' || p.category==='preference' && i===items.length-1)
     && Array.isArray(p.indices) && p.indices.length>0
     && p.indices.every((n,j)=>Number.isInteger(n) && n>=0 && n<count && (!j || n>p.indices[j-1]))
   );
@@ -181,6 +193,7 @@ watch([pending,()=>learning.value?.running],async ([run,running])=>{
       continue;
     }
     drafts.push({memoryId:proposal.memoryId,category:proposal.category,draft:row.note.text,
+      knowledge:knowledgeDraft(row.note),relatedMemory:row.note.relatedMemory,
       sources,scope:proposalScope(row.note),original:row.original,version:row.version});
   }
   reviews.value=drafts;
@@ -196,7 +209,8 @@ async function decide(action:'confirm'|'dismiss'){
   const item=current.value;
   if(!item || closed || busy.value || !available.value || phase.value!=='review')return;
   if(action==='confirm' && (!editable.value || item.scope.scope==='global' && !canUseGlobal(item.category)))return;
-  const changes=()=>({text:item.draft.trim(),category:item.category,...scopeParams(item.scope)});
+  const changes=()=>({text:item.draft.trim(),category:item.category,...scopeParams(item.scope),
+    ...knowledgeChanges(item.category,item.knowledge,item.draft)});
   const seen=JSON.stringify(changes());
   const same=()=>!closed && !!available.value && current.value===item && seen===JSON.stringify(changes());
   submitting.value=true;
@@ -239,7 +253,7 @@ async function decide(action:'confirm'|'dismiss'){
             <button :aria-pressed="tab==='find'" @click="openFinder"><Icon name="search"/>查找消息</button>
           </div>
           <button v-if="foundId" @click="openFinder">返回结果</button>
-          <button v-if="canSelect" class="push" @click="checked=checked.length===rows.length?[]:rows.map(m=>m.messageId)">{{checked.length===rows.length?'取消全选':'全选'}}</button>
+          <button v-if="canSelect" class="push" @click="checked=checked.length===rows.length?[]:rows.map(m=>m.messageId)">{{checked.length===rows.length?'取消全选':hasImages?'全选（含图片）':'全选'}}</button>
         </div>
         <form v-if="finding" class="summary-finder" @submit.prevent="search()">
           <div class="summary-dates">
@@ -266,18 +280,19 @@ async function decide(action:'confirm'|'dismiss'){
         <div v-else-if="rows.length" class="summary-rows" aria-label="选择消息">
           <label v-for="m of rows" :key="m.messageId">
             <input type="checkbox" v-model="checked" :value="m.messageId">
-            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}} <b v-if="(tab==='current'?anchorId:foundId)===m.messageId">选定消息</b></small><MessageText :text="m.text"/></span>
+            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}<b v-if="m.imageCount">含 {{m.imageCount}} 张图片</b><b v-if="(tab==='current'?anchorId:foundId)===m.messageId">选定消息</b></small><MessageText :text="m.text"/></span>
           </label>
         </div>
         <p v-if="loading">正在读取本机消息…</p>
         <p v-else-if="finding && queryTooLong" class="warning">关键词最多 160 字节。</p>
         <p v-else-if="finding && !preview && !error">在本会话的本机消息中，按关键词、时间范围或两者一起查找。</p>
-        <p v-else-if="preview && !rows.length">{{finding?'没有找到匹配的消息，试试其他关键词或时间范围。':'当前没有可用的文字消息，可通过「查找消息」选择其他对话。'}}</p>
+        <p v-else-if="preview && !rows.length">{{finding?'没有找到匹配的消息，试试其他关键词或时间范围。':'当前没有可用的消息，可通过「查找消息」选择其他对话。'}}</p>
         <p v-else-if="preview && preview.total>allRows.length">共 {{preview.total}} 条，已加载 {{allRows.length}} 条。可缩小时间范围。</p>
         <p v-else-if="showingHits && rows.length">找到 {{rows.length}} 条消息，点「查看对话」选择要总结的原文。</p>
-        <p v-if="large" class="warning">所选文字较多，请减少勾选后再生成。</p>
+        <p v-if="tooManyImages" class="warning" role="alert">本次读取许可最多支持 {{preview?.maxImages}} 张图片，请减少勾选。</p>
+        <p v-else-if="large" class="warning">所选文字较多，请减少勾选后再生成。</p>
         <p v-else-if="learning?.running">当前有总结正在进行，请稍候。</p>
-        <p v-else-if="canSelect">只把勾选的文字、发言角色和时间交给 {{modelName}} 总结一次，确认后才写入记忆。</p>
+        <p v-else-if="canSelect" aria-live="polite"><template v-if="hasImages && !imageCount">图片默认不选，勾选后会一并交给模型。</template>本次只将勾选的文字、<template v-if="imageCount"><strong>{{imageCount}} 张图片、</strong></template>发言角色和时间交给 {{modelName}} 总结，确认后才写入记忆。</p>
       </template>
       <div v-if="phase==='running'" class="summary-wait" role="status"><Icon name="wand"/>
         <strong>正在总结 {{selected.length}} 条消息…</strong><p>可以先关闭窗口，稍后在「记忆」里核对建议。</p>
@@ -288,7 +303,7 @@ async function decide(action:'confirm'|'dismiss'){
           <div class="summary-tabs" role="group" aria-label="待核对建议">
             <button v-for="(item,i) in reviews" :key="item.memoryId" :aria-pressed="index===i"
               :disabled="busy" @click="choose(i)">
-              <Icon :name="memoryTypes[item.category].icon"/>{{i+1}} · {{memoryTypes[item.category].label}}
+              <Icon :name="memoryTypes[item.category].icon"/>{{i+1}} · {{tabLabel(item)}}
             </button>
           </div>
           <small>请分别确认或忽略</small>
@@ -296,8 +311,11 @@ async function decide(action:'confirm'|'dismiss'){
         <span class="sr-only" aria-live="polite">待核对 {{reviews.length}} 条，当前为{{memoryTypes[current.category].label}}</span>
         <textarea :key="'text-'+current.memoryId" ref="editor" class="vs-input" v-model="current.draft" rows="7" aria-label="记忆内容" :disabled="busy"></textarea>
         <p v-if="!editable" class="warning">请输入有效内容，最多 2,000 字节。</p>
+        <KnowledgeFields v-if="current.category==='knowledge'" :key="'knowledge-'+current.memoryId"
+          v-model="current.knowledge" :text="current.draft" :disabled="busy"/>
+        <p v-if="current.relatedMemory && current.category==='knowledge'" class="warning">{{relationHint(current.relatedMemory)}}</p>
         <details :key="'quotes-'+current.memoryId"><summary>查看本条引用的 {{current.sources.length}} 条原文</summary>
-          <div class="summary-rows"><div v-for="m of current.sources" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span></div></div>
+          <div class="summary-rows"><div v-for="m of current.sources" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}<b v-if="m.imageCount">含 {{m.imageCount}} 张图片</b></small><MessageText :text="m.text"/></span></div></div>
         </details>
         <p>关闭后仍可在「记忆」核对未处理的原建议。确认写入不会向会话发消息。</p>
       </template>
@@ -309,9 +327,9 @@ async function decide(action:'confirm'|'dismiss'){
         <button class="vs-button vs-primary" :disabled="busy || !editable || !available" @click="decide('confirm')">确认写入</button>
       </footer>
       <footer v-else-if="phase==='stopped' || phase==='empty' || phase==='select' && (canSelect || !finding)">
-        <span v-if="phase==='select'">已选 {{selected.length}} 条</span>
+        <span v-if="phase==='select'">已选 {{selected.length}} 条<template v-if="imageCount">，含 {{imageCount}} 张图片</template></span>
         <button class="vs-button push" @click="emit('close')">{{phase==='select'?'取消':'完成'}}</button>
-        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || loading || busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
+        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || tooManyImages || loading || busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
       </footer>
     </section>
   </Modal>

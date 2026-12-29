@@ -160,7 +160,7 @@ impl Run {
                 .result
                 .kept
                 .iter()
-                .any(|g| g.memory_ids == group.memory_ids)
+                .any(|g| g.memory_ids.iter().all(|id| group.memory_ids.contains(id)))
                 && !self
                     .result
                     .groups
@@ -231,10 +231,17 @@ impl Service {
 
     fn start_organization(&mut self, account: &str, cfg: &V, weekly: Option<i64>) -> Result<()> {
         let memories = self.memories(account)?;
-        let rows = index(&memories, account, self.now());
+        let mut rows = index(&memories, account, self.now());
         let mut old = Queue::load(self, account)?;
         let previous = digest(&json!(old));
         old.kept.retain(|g| g.current(&rows).is_some());
+        old.groups
+            .retain(|g| g.learning_update && g.current(&rows).is_some());
+        for group in &old.groups {
+            for id in &group.memory_ids {
+                rows.remove(id.as_str());
+            }
+        }
         let plan = Plan::new(&memories, &rows, &old.kept);
         let mut run = Run {
             id: self.id(),
@@ -247,10 +254,7 @@ impl Service {
             plan,
             batch: 0,
             previous,
-            result: Queue {
-                groups: Vec::new(),
-                kept: old.kept,
-            },
+            result: old,
             trace: Trace::new(Operation::OrganizeMemory, Stage::Scope, self.now()),
         };
         run.current(self)?;

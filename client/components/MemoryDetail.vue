@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
-import { canUseGlobal, memorySourceLabel, scopeLabel } from '../memory';
+import { canUseGlobal, knowledgeMeta, memorySourceLabel, scopeLabel, verificationHelp } from '../memory';
+import MemoryBody from './MemoryBody.vue';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -51,11 +52,15 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
         <MemoryTypeTag :type="memory.category"/>
         <button aria-label="关闭" class="cross" @click="emit('close')"><Icon name="x"/></button>
       </header>
-      <p class="memory-body vs-preserve-text">{{memory.text}}</p>
+      <div v-if="memory.category==='knowledge'" class="detail-verification" :data-verification="memory.verification??'pending'">
+        {{knowledgeMeta(memory)}}<small>{{verificationHelp[memory.verification??'pending']}}</small>
+      </div>
+      <MemoryBody class="memory-body" :memory="memory"/>
       <section class="memory-info">
         <div class="memory-setting">
           <Icon name="sparkle"/><span>启用记忆</span>
-          <Toggle label="启用记忆" :model-value="!memory.disabled" :disabled="locked" @update:model-value="manage($event?'enable':'disable')"/>
+          <Toggle label="启用记忆" :model-value="!memory.disabled && memory.verification!=='invalidated'"
+            :disabled="locked || memory.verification==='invalidated'" @update:model-value="manage($event?'enable':'disable')"/>
         </div>
         <div class="memory-setting">
           <Icon name="messages"/><span>使用范围</span>

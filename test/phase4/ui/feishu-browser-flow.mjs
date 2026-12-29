@@ -392,12 +392,18 @@ try {
         {sender:group?'周航':'林悦',text:group?'登录页白屏，大家能复现吗？':'今天能把测试包发给客户吗？',createTimeMs:reviewTime,truncated:false},
         {sender:'我',text:group?'发下机型、系统版本和操作录屏，我按相同环境试。':'支付回归还没跑完，我问下测试，下午四点前答复你。',createTimeMs:reviewTime+30000,truncated:false},
       ];
+      if(memoryId==='p-1') {
+        Object.assign(lines[0],{role:'提问',kind:'image'});
+        Object.assign(lines[1],{role:'本人回复',kind:'message'});
+        lines.push({sender:'周航',role:'反馈',kind:'message',text:'资料已补充，等待复测。',createTimeMs:reviewTime+40000,truncated:false});
+      }
       if(memoryId==='p-3') {
         await slowSource.promise;
         sourceReturned.resolve();
       }
       const quoted=['p-0','p-1','p-3','p-102'].includes(memoryId);
       const data=note?{memoryId,chatId:note.chatId,updatedAtMs:note.updatedAtMs,
+        ...(memoryId==='p-1'?{unavailableCount:1}:{}),
         messages:quoted?lines:[],reason:quoted?null:memoryId==='p-2'?'cleared':memoryId==='p-4'?'outcome':'unavailable'}:{};
       return {requestId:request.requestId,ok:true,revision:service.revision,data};
     }
@@ -1198,6 +1204,11 @@ try {
   // Direct Feishu replies enter the journal without attributing them by hand.
   await click('配置');
   await dialog.getByRole('switch',{name:'回复学习'}).click();
+  const imageLearning=dialog.getByRole('switch',{name:'图片学习'});
+  assert.equal(await imageLearning.getAttribute('aria-checked'),'false');
+  await imageLearning.click();
+  assert.equal(await imageLearning.getAttribute('aria-checked'),'true');
+  await imageLearning.click();
   await dialog.getByRole('switch',{name:'定期总结'}).click();
   await click('同意并开启');await dialog.waitFor({state:'hidden'});
   assert.equal(commands.filter(m=>m==='agent.learning').length,2,'a single click retries the interrupted save once');
@@ -2757,6 +2768,8 @@ try {
   await excerpt.click();
   await dialog.getByText(/总结于 .*12 月 21 日 22:00/).waitFor();
   await dialog.getByText(/支付回归还没跑完/).waitFor();
+  assert.equal(await dialog.evaluate(el=>el.closest('.memory .group')===null),true,'evidence must remain above both memory columns');
+  assert.equal(await dialog.locator('.memory-evidence li').count(),2);
   await dialog.screenshot({path:join(work,'review-source.png'),animations:'disabled'});
   await dialog.getByRole('button',{name:'关闭'}).click();
   await click('下一条');
@@ -2767,6 +2780,14 @@ try {
   assert.equal(await proposals.locator('.learning-note').innerText(),examples[1]);
   assert.deepEqual(await dimensions(),geometry);
   await library.screenshot({path:join(work,'review-group.png'),animations:'disabled'});
+  await proposals.getByRole('button',{name:'查看 3 条依据'}).click();
+  await dialog.getByText('另有 1 条依据暂不可用。').waitFor();
+  const evidence=dialog.locator('.memory-evidence li');
+  assert.equal(await evidence.count(),3);
+  await evidence.first().getByText('图片').waitFor();
+  await evidence.nth(1).getByText('本人回复').waitFor();
+  await evidence.last().getByText('资料已补充，等待复测。').waitFor();
+  await dialog.getByRole('button',{name:'关闭'}).click();
   await click('下一条');
   await proposals.getByText('原消息已清理，无法核对对话时间。').waitFor();
   assert.equal(await proposals.locator('time').innerText(),'12 月 21 日 22:00 总结');

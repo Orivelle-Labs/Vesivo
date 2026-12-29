@@ -21,6 +21,10 @@ export interface AgentTask {
   localVersion?:string; legacyCandidate?:boolean; note?:string; sourceMessages?:TaskMessage[];
   imageSources?:string[];handledClosed?:string;pendingCalls?:unknown[];pauseSource?:string;incoming?:string;question?:string;questionKind?:'fact';suggestions?:string[];renewedAtMs?:number;ownerReview?:string;mentionsAll?:boolean;informationVersion?:number;localOnly?:boolean;lastProgress?:string;dueDay?:string|null;owner?:string;review?:{incoming?:string;draft:string;actual:string;messageId?:string|null;origin:string};taskId:string;accountKey:string;chatId:string;businessKey:string;title:string;instruction:string;completionCriteria:string;source:{type:'owner_gui'|'message';messageIds:string[]};status:TaskStatus;reason:string|null;dueAtMs:number|null;createdAtMs:number;updatedAtMs:number;steps:TaskStep[];result:unknown;usage:AgentUsage;bodyDeleted?:boolean}
 export type MemoryCategory='knowledge'|'preference';
+export type KnowledgeType='troubleshooting'|'rule'|'procedure'|'fact'|'decision'|'investigation';
+export type Verification='pending'|'executed'|'verified'|'invalidated';
+export interface KnowledgeDetails { knowledgeType?:KnowledgeType; verification?:Verification }
+export interface RelatedMemory { memoryId:string; relation:'complement'|'conflict'; evidenceOnly?:boolean }
 export interface MemorySuggestion {
   groupId:string;
   kind:'duplicate'|'complement'|'conflict';
@@ -38,12 +42,12 @@ export interface MemoryOrganizationRun {
   error?:string;
 }
 export interface MemoryOrigin {chatId:string;type:string;messageIds:string[];taskId?:string;updatedAtMs?:number|null}
-export interface AgentMemory {category:MemoryCategory;scope?:'chat'|'global';disabled?:boolean;pending?:boolean;observations?:number;conflict?:boolean;memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string;origins?:MemoryOrigin[]};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
+export interface AgentMemory extends KnowledgeDetails {category:MemoryCategory;relatedMemory?:RelatedMemory;scope?:'chat'|'global';disabled?:boolean;pending?:boolean;observations?:number;conflict?:boolean;memoryId:string;accountKey:string;chatId:string;text:string;kind:'owner_preference'|'fact';trust:'owner'|'third_party';source:{type:string;messageIds:string[];taskId?:string;origins?:MemoryOrigin[]};allowedChatIds:string[];createdAtMs:number;updatedAtMs:number;expiresAtMs:number|null}
 export interface AgentApproval {callId?:string;canRecheck?:boolean;previousDraft?:string;rewriteFailed?:boolean;incoming?:string;informationVersion?:number;approvalId:string;taskId:string;chatId:string;toolName:string;arguments:Record<string,unknown>;digest:string;policyId:string;policyVersion:number;expiresAtMs:number;status:'pending'|'approved'|'rejected'|'expired';reason:string}
 /** Zero-based, strictly increasing indices into the submitted selection. */
 export interface SummaryProposal {memoryId:string; category:MemoryCategory; indices:number[]}
 export interface SummaryResult {id:string; chatId:string; status:TaskStatus; reason:string|null; proposals:SummaryProposal[]}
-export interface LearningConfig {conversation?:SummaryResult;generation?:string;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
+export interface LearningConfig {conversation?:SummaryResult;generation?:string;includeImages?:boolean;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
 export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'>;
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};

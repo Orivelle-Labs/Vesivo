@@ -12,6 +12,12 @@ pub fn image_cost(message_id: &str, jpeg: &str) -> usize {
         .saturating_add(message_id.len())
         .saturating_add(192)
 }
+/// Pin an ordered picture set across the private supervisor pipe. Only
+/// digests (not another copy of the payload) are needed for the receipt.
+pub fn binding<'a>(images: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let parts: Vec<_> = images.map(|(id, jpeg)| json!([id, sha256(jpeg)])).collect();
+    digest(&V::Array(parts))
+}
 pub fn fits<'a>(images: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
     images
         .into_iter()

@@ -65,6 +65,7 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
         .iter()
         .filter(|m| {
             one_of(&m["source"]["type"], &["scheduled", "reply_review"])
+                && learning::usable_knowledge(m)
                 && !yes(&m["disabled"])
                 && (m["expiresAtMs"].is_null() || n(&m["expiresAtMs"]) > now)
         })
@@ -73,7 +74,19 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
     let notes = notes
         .into_iter()
         .take(2)
-        .map(|m| selected(m, &["memoryId", "category", "text", "expiresAtMs"]))
+        .map(|m| {
+            selected(
+                m,
+                &[
+                    "memoryId",
+                    "category",
+                    "text",
+                    "expiresAtMs",
+                    "knowledgeType",
+                    "verification",
+                ],
+            )
+        })
         .collect::<Vec<_>>();
     json!({"openCount":open.len(),"dueToday":due_today,"upcoming":upcoming,"notes":notes})
 }
@@ -749,6 +762,11 @@ impl Service {
             }
             if t["status"] != "running" {
                 return Ok(());
+            }
+            // A long tool call can outlive a knowledge note. Recheck the
+            // cached search receipts before the next inference in this run.
+            if !items(&pending).is_empty() && self.refresh_memory_context(&mut t, &mut messages)? {
+                self.save_context(id, &messages)?;
             }
             let draft = reply_draft(&t, &p);
             let mut message = match self.infer_images(

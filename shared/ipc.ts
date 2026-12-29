@@ -1,5 +1,5 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, MemoryOrganizationRun, ReplySettings, FocusAction, FocusSettings } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, KnowledgeDetails, MemoryCategory, MemoryOrganizationRun, ReplySettings, FocusAction, FocusSettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
@@ -38,9 +38,9 @@ type SummaryPeriod = {fromMs:number;toMs:number};
 export type SummaryFilter = {mode:'topic';anchorId?:string} | ({mode:'topic';anchorId:string} & SummaryPeriod)
   | {mode:'context';anchorId:string} | ({mode:'range'} & SummaryPeriod)
   | {mode:'search';query:string} | ({mode:'search';query:string} & SummaryPeriod);
-export interface SummaryRow {threadId?:string;threadTitle?:string;messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
-export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
-export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;samples:{id:string;hash:string}[]}
+export interface SummaryRow {threadId?:string;threadTitle?:string;messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number;imageCount?:number;imageHash?:string}
+export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number;maxImages?:number}
+export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;samples:{id:string;hash:string;imageCount?:number;imageHash?:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
 export type TaskReference = { taskId:string; version:string };
 export type PersonalTaskFields = { title:string; note:string; dueAtMs:number|null; dueDay:string|null };
@@ -121,13 +121,13 @@ export interface MethodMap {
   'agent.focusList': {day:string;offset:number;chatId?:string};
   'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
-  'agent.learning': {enabled:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
+  'agent.learning': {enabled:boolean;includeImages?:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
   'memory.organize': {modelFingerprint:string;memoryVersion:string};
   'memory.resolve': {groupId:string;action:'merge';text:string}
     | {groupId:string;action:'choose';memoryId:string}
     | {groupId:string;action:'keep'}
     | {action:'undo';changeId:string};
-  'memory.manage': {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
+  'memory.manage': KnowledgeDetails & {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
   'agent.replies': ReplySettings;
@@ -148,7 +148,7 @@ export interface MethodMap {
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject'|'recheck';replyText?:string;review?:boolean}
     | {approvalId:string;decision:'rewrite';replyText:string;instruction:string};
-  'memory.save': {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
+  'memory.save': KnowledgeDetails & {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
 }
 export type ProductMethod = keyof MethodMap;
