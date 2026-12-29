@@ -65,6 +65,7 @@ impl Window<'_> {
         if r["identity"] != "user"
             || store::validate_message(m, self.chat).is_err()
             || m["messageId"] != id
+            || !crate::topic::same(m, child)
             || yes(&m["bodyDeleted"])
             || !integer(&m["createTimeMs"], since, n(&child["createTimeMs"]))
             || yes(&self.grant["automatic"])

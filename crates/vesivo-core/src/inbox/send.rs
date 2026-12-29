@@ -47,6 +47,9 @@ pub(super) fn authorized(op: &V, key: &str, now: i64, delegation: Option<&V>) ->
         && auth["chatId"] == op["chatId"]
         && auth["text"] == op["text"]
         && auth["parentMessageId"] == op["parentMessageId"]
+        && topic::same(auth, op)
+        && (op["threadId"].is_null()
+            || topic::valid(&op["threadId"]) && platform_id(&op["parentMessageId"], "om_"))
         && auth["maxUses"] == 1
         && timestamp(&auth["approvedAt"]).is_some_and(|t| t <= now)
         && auth
@@ -61,7 +64,11 @@ pub(super) fn message_command(op: &V, dry_run: bool) -> (&'static str, V) {
         ("sendText", p)
     } else {
         p["messageId"] = op["parentMessageId"].clone();
-        p["replyInThread"] = json!(false);
+        let threaded = !op["threadId"].is_null();
+        p["replyInThread"] = json!(threaded);
+        if threaded {
+            p["threadId"] = op["threadId"].clone();
+        }
         ("replyText", p)
     }
 }
@@ -93,9 +100,16 @@ impl Store {
     pub(super) fn prepare_send(&self, op: &V, uuid: &str, now: i64) -> Result<V> {
         let id = s(&op["operationId"]);
         if let Some(existing) = self.operation(id)? {
-            if ["chatId", "text", "parentMessageId", "authorization"]
-                .iter()
-                .any(|name| existing[*name] != op[*name])
+            if [
+                "chatId",
+                "text",
+                "parentMessageId",
+                "threadId",
+                "threadRootId",
+                "authorization",
+            ]
+            .iter()
+            .any(|name| existing[*name] != op[*name])
             {
                 return fail("conflict", "发送操作已经绑定其他参数或许可。");
             }
@@ -213,6 +227,7 @@ impl Service {
             && sent["chatId"] == op["chatId"]
             && sent["text"] == op["arguments"]["text"]
             && sent["parentMessageId"] == op["arguments"]["parentMessageId"]
+            && topic::same(&sent, &op["arguments"])
             && grant["delegationType"] == "owner_exception"
             && grant["accountKey"] == op["accountKey"]
             && grant["chatId"] == op["chatId"]
@@ -262,7 +277,7 @@ impl Service {
         if self.cancelled()
             || ctx["task"]["accountKey"] != key
             || op["operationId"] != ctx["operationId"]
-            || ["chatId", "text", "parentMessageId"]
+            || ["chatId", "text", "parentMessageId", "threadId"]
                 .iter()
                 .any(|field| op[*field] != args[*field])
             || !authorized(op, &key, self.now(), Some(&ctx["authorization"]))
@@ -282,10 +297,18 @@ impl Service {
         let existing = self.current_store()?.operation(id)?;
         let preparing = existing.is_none();
         let mut op = existing.unwrap_or_else(|| {
-            json!({"operationId":id,"chatId":args["chatId"],"text":args["text"],
-                "parentMessageId":args["parentMessageId"],"authorization":ctx["authorization"]})
+            let mut op = json!({"operationId":id,"chatId":args["chatId"],"text":args["text"],
+                "parentMessageId":args["parentMessageId"],"authorization":ctx["authorization"]});
+            if let Some(thread) = args.get("threadId") {
+                op["threadId"] = thread.clone();
+            }
+            op
         });
-        if op["chatId"] != args["chatId"] || ctx["task"]["accountKey"] != key {
+        if op["chatId"] != args["chatId"]
+            || !topic::same(&op, args)
+            || !topic::same(args, &ctx["task"])
+            || ctx["task"]["accountKey"] != key
+        {
             return Err(safe_error("permission"));
         }
         if preparing || op["status"] == "prepared" {
@@ -299,16 +322,37 @@ impl Service {
                 if parent["identity"] != "user" {
                     return Err(safe_error("permission"));
                 }
-                // Revalidate after each read, including the final one.
-                self.verify_send_permission(&op, args, ctx)?;
-                if self
-                    .current_store()?
-                    .refresh_reply_source(&source, &parent["data"]["message"])?
+                let fresh = &parent["data"]["message"];
+                if !topic::same(&op, &source)
+                    || !topic::same(&source, fresh)
+                    || !op["threadId"].is_null() && source["rootId"] != fresh["rootId"]
                 {
                     return Ok(
                         json!({"ok":false,"kind":"conflict","notDispatched":true,"sourceChanged":true}),
                     );
                 }
+                if !op["threadId"].is_null() && source["messageId"] == op["parentMessageId"] {
+                    // The request addresses the reviewed message. Feishu can
+                    // flatten the response's parent_id to the thread root.
+                    let root = fresh
+                        .get("rootId")
+                        .filter(|id| !id.is_null() && *id != "")
+                        .unwrap_or(&fresh["messageId"]);
+                    if !platform_id(root, "om_") || !preparing && op["threadRootId"] != *root {
+                        return Err(safe_error("permission"));
+                    }
+                    op["threadRootId"] = root.clone();
+                }
+                // Revalidate after each read, including the final one.
+                self.verify_send_permission(&op, args, ctx)?;
+                if self.current_store()?.refresh_reply_source(&source, fresh)? {
+                    return Ok(
+                        json!({"ok":false,"kind":"conflict","notDispatched":true,"sourceChanged":true}),
+                    );
+                }
+            }
+            if !op["threadId"].is_null() && !platform_id(&op["threadRootId"], "om_") {
+                return Err(safe_error("permission"));
             }
             if !self.recheck_cloud_send(ctx)? {
                 return Ok(

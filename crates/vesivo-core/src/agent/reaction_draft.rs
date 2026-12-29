@@ -16,7 +16,7 @@ fn single_turn(t: &V, p: &V) -> bool {
         && t["rewrite"].is_null()
         && t["cloudGeneration"].is_null()
         && !yes(&t["bodyDeleted"])
-        && !yes(&p["takenOver"])
+        && !crate::topic::taken_over(p, t)
         && contains(&p["actions"], "reply")
         && items(&t["source"]["messageIds"]).len() == 1
         && items(&t["imageFollowUps"]).is_empty()
@@ -66,10 +66,16 @@ impl Service {
         let past = self.a_rows(
             "SELECT json_extract(task_json,'$.ownerReactions') FROM agent_tasks
              WHERE account_key=?1 AND chat_id=?2 AND task_id<>?3 AND business_key LIKE 'inbox:%'
+             AND json_extract(task_json,'$.threadId') IS ?4
              AND json_type(task_json,'$.ownerReactions')='object'
              AND coalesce(json_extract(task_json,'$.bodyDeleted'),0)=0
              ORDER BY rowid DESC LIMIT 30",
-            params![s(&t["accountKey"]), s(&t["chatId"]), s(&t["taskId"])],
+            params![
+                s(&t["accountKey"]),
+                s(&t["chatId"]),
+                s(&t["taskId"]),
+                crate::topic::id(t)
+            ],
         )?;
         if past.is_empty() {
             return Ok(History::default());
@@ -78,6 +84,7 @@ impl Service {
             .iter()
             .filter(|m| {
                 m["chatId"] == t["chatId"]
+                    && crate::topic::same(m, t)
                     && m["source"] == "peer"
                     && m["sender"]["type"] == "user"
                     && !yes(&m["baseline"])

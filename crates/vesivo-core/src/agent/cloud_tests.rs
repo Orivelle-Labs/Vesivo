@@ -62,6 +62,42 @@ fn cloud_turn_review_is_mandatory_and_only_metadata_is_stored() {
     );
 }
 #[test]
+fn a_cross_thread_quote_never_opens_the_other_threads_document() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.replies",
+        json!({"scope":"both","delivery":"review","cloudDocuments":true}),
+    );
+    h.feed(
+        &mut v,
+        merged(
+            link(GROUP, "om_other_doc", &[DOC]),
+            &json!({"threadId":"omt_other"}),
+        ),
+    );
+    h.push(answer("可以提供这个话题的文档吗？"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_ask", "帮看一下原文"),
+            &json!({
+                "threadId":"omt_current","parentId":"om_other_doc","mentionOpenIds":[OWNER]
+            }),
+        ),
+    );
+    let data = input(&h);
+    assert!(data["cloudDocuments"].is_null());
+    assert_eq!(items(&data["messages"]).len(), 1);
+    assert_eq!(data["messages"][0]["quoteUnavailable"], true);
+    assert!(!data.to_string().contains("om_other_doc"));
+    assert!(!data.to_string().contains(DOC));
+    assert!(h.cloud_calls.lock().unwrap().is_empty());
+    assert_eq!(approval(&v)["arguments"]["threadId"], "omt_current");
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn cloud_changes_or_revocation_cannot_dispatch_an_old_draft() {
     for change in ["content", "revoke", "wiki", "message"] {
         let (_dir, h, mut v) = setup();

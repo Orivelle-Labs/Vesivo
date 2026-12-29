@@ -194,13 +194,24 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
         rows.retain(|m| (start..=n(&filter["toMs"])).contains(&time(m)));
     }
     rows.sort_by_key(|m| (time(m), n(&m["firstSeenMs"])));
-    let anchor = if let Some(id) = filter.get("anchorId") {
+    let mut anchor = if let Some(id) = filter.get("anchorId") {
         rows.iter()
             .position(|m| m["messageId"] == *id)
             .ok_or_else(|| Error::new("permission", "这条消息已不在可总结的本机文字范围内。"))?
     } else {
         rows.len().saturating_sub(1)
     };
+    // A relation or a nearby timestamp can never bridge two Feishu
+    // threads. Search/range previews may list them, selection cannot mix them.
+    if matches!(s(&filter["mode"]), "topic" | "context") && !rows.is_empty() {
+        let thread = rows[anchor]["threadId"].clone();
+        let id = rows[anchor]["messageId"].clone();
+        rows.retain(|m| m["threadId"] == thread);
+        anchor = rows
+            .iter()
+            .position(|m| m["messageId"] == id)
+            .ok_or_else(|| safe_error("conflict"))?;
+    }
     match s(&filter["mode"]) {
         "search" => {
             let query = s(&filter["query"]).to_lowercase();
@@ -391,6 +402,9 @@ impl Service {
         } else {
             HashMap::new()
         };
+        let titles = topic::titles(&rows, |m| {
+            inbox::display_mentions(s(&m["text"]), m, &scope.owner, &names)
+        });
         let mut messages = vec![];
         for m in rows {
             let Some(mut projected) = scope.projection(&m, &echoes) else {
@@ -415,7 +429,14 @@ impl Service {
             // The position is assigned only after selection. Allow for the
             // largest possible index when displaying the preview byte limit.
             projected["index"] = json!(LEARNING_BATCH_LIMIT - 1);
-            messages.push(json!({"messageId":m["messageId"],"senderName":name,"createTimeMs":time(&m),"text":projected["text"],"hash":hash,"bytes":json!(projected.to_string()).to_string().len()-1}));
+            let mut row = json!({"messageId":m["messageId"],"senderName":name,"createTimeMs":time(&m),"text":projected["text"],"hash":hash,"bytes":json!(projected.to_string()).to_string().len()-1});
+            if let Some(thread) = topic::id(&m) {
+                row["threadId"] = json!(thread);
+                if let Some(title) = titles.get(thread) {
+                    row["threadTitle"] = json!(title);
+                }
+            }
+            messages.push(row);
         }
         Ok(
             json!({"chatId":chat,"grantId":scope.grant["grantId"],"scope":scope.stamp,"modelFingerprint":self.model["fingerprint"],"messages":messages,"total":total,"maxBytes":SAMPLE_BYTES}),
@@ -459,6 +480,9 @@ impl Service {
             .map(|r| &r["id"])
             .collect();
         let rows = self.summary_rows(chat, scope.since, scope.now, Some(&json!(ids)))?;
+        if rows.windows(2).any(|pair| !topic::same(&pair[0], &pair[1])) {
+            return fail("validation", "一次只能总结同一话题中的消息。");
+        }
         let echoes = self.possible_reply_echoes(&scope.account, chat, rows.iter())?;
         let mut messages = vec![];
         for (index, r) in items(&selection["samples"]).iter().enumerate() {

@@ -155,6 +155,7 @@ impl Service {
             if let Some(m) = rows.iter().find(|m| {
                 m["messageId"] == line["messageId"]
                     && m["chatId"] == t["chatId"]
+                    && crate::topic::same(t, m)
                     && owner_spoke(m, owner, &echoes, now)
                     && (m["text"] == line["text"] || m["richText"] == line["text"])
             }) {

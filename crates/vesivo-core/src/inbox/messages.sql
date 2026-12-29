@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS messages (
   baseline INTEGER NOT NULL, eligible_for_reply INTEGER NOT NULL,
   PRIMARY KEY(account_key, message_id));
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_key,chat_id);
+-- Only groups with actual threads need a second history query. Keep the
+-- rotation independent of message bodies and inexpensive for all other chats.
+CREATE INDEX IF NOT EXISTS messages_by_thread
+  ON messages(account_key,chat_id,json_extract(message_json,'$.threadId'),json_extract(message_json,'$.createTimeMs'))
+  WHERE CASE WHEN json_valid(message_json) THEN json_type(message_json,'$.threadId') END='text';
 -- Direct reply targets fetched outside a list page never generate inbox events.
 CREATE TABLE IF NOT EXISTS message_quotes (
   account_key TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL,
@@ -26,3 +31,5 @@ CREATE INDEX IF NOT EXISTS operations_platform_id ON operations(account_key,plat
 CREATE TABLE IF NOT EXISTS sync_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, account_key TEXT NOT NULL, chat_id TEXT NOT NULL,
   summary_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS thread_scans ON sync_runs(account_key,chat_id)
+  WHERE CASE WHEN json_valid(summary_json) THEN json_type(summary_json,'$.threads') END='object';

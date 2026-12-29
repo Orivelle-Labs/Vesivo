@@ -67,6 +67,7 @@ impl Service {
                 || !stable_id(mid)
                 || !items(&task["contextMessageIds"]).contains(mid)
                 || m["chatId"] != chat
+                || !crate::topic::same(task, m)
                 || m["source"] != "peer"
                 || m["sender"]["type"] != "user"
                 || !yes(&m["eligibleForReply"])
@@ -96,6 +97,7 @@ impl Service {
         let binding = digest(&json!([
             task["accountKey"],
             chat,
+            task["threadId"],
             grant["grantId"],
             policy["policyId"],
             policy["version"],

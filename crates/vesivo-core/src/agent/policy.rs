@@ -207,6 +207,7 @@ impl Service {
                 json!({"followRead":!g["scope"].is_null(),"chatRevision":n(&chat["permissionRevision"]),"takenOver":yes(&old["takenOver"]),"autoUntil":old["autoUntil"],
                 "usage":old.get("usage").cloned().unwrap_or_else(zero_usage),"reservedTokens":n(&old["reservedTokens"])}),
             );
+            extend(&mut value, selected(&old, &["topicQuietUntil"]));
             self.replace_policy(&value)
         }
     }
@@ -315,6 +316,7 @@ impl Service {
                 "createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"activatedAtMs":self.now()+i64::from(reset&&yes(&old["revoked"])&&!yes(&old["inherited"])),
                 "usage":old.get("usage").cloned().unwrap_or_else(zero_usage),"reservedTokens":n(&old["reservedTokens"])}),
             );
+            extend(&mut next, selected(old, &["topicQuietUntil"]));
             if old.is_null() {
                 self.save_policy(&next)?
             } else {
@@ -352,7 +354,7 @@ impl Service {
                 if yes(&p["revoked"])
                     || !yes(&p["enabled"])
                     || yes(&p["readBlocked"])
-                    || yes(&p["takenOver"]) && is_reply_task(&t)
+                    || topic::taken_over(p, &t) && is_reply_task(&t)
                 {
                     extend(
                         &mut t,
@@ -374,6 +376,27 @@ impl Service {
         let timed = owner.is_some()
             && contains(&p["actions"], "reply")
             && (!yes(&p["takenOver"]) || !p["autoUntil"].is_null());
+        let mut tasks = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
+        let cutoff = owner.map(|m| n(&m["createTimeMs"]));
+        if let Some(m) = owner {
+            tasks.retain(|t| topic::same(t, m));
+            if let Some(thread) = topic::id(m) {
+                if timed {
+                    let now = self.now();
+                    if let Some(map) = p["topicQuietUntil"].as_object_mut() {
+                        map.retain(|_, until| n(until) > now);
+                    }
+                    let until =
+                        n(&p["topicQuietUntil"][thread]).max(n(&m["createTimeMs"]) + 30 * 60_000);
+                    if until > now {
+                        p["topicQuietUntil"][thread] = json!(until);
+                    }
+                    self.save_policy(p)?;
+                }
+                self.change_reply_plans(p, tasks, taken, cutoff)?;
+                return Ok(());
+            }
+        }
         p["autoUntil"] = if timed {
             json!(
                 n(&p["autoUntil"]).max(n(&owner.unwrap_or(&V::Null)["createTimeMs"]) + 30 * 60000)
@@ -381,8 +404,6 @@ impl Service {
         } else {
             V::Null
         };
-        let tasks = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
-        let cutoff = owner.map(|m| n(&m["createTimeMs"]));
         let follow_up = timed
             && tasks.iter().any(|t| {
                 is_reply_task(t) && active_plan(t) && reply_time(t) > cutoff.unwrap_or_default()
@@ -550,18 +571,32 @@ impl Service {
         for (chat, tasks) in chats {
             let messages = self.list_messages(&chat, None)?;
             let echoes = self.possible_reply_echoes(&account, &chat, messages.iter())?;
-            let at = messages
+            let mut spoken = HashMap::<Option<&str>, i64>::new();
+            for m in messages
                 .iter()
                 .filter(|m| owner_spoke(m, &owner, &echoes, self.now()))
-                .map(|m| n(&m["createTimeMs"]))
-                .max();
-            if let Some(at) = at
-                && tasks.iter().any(|t| reply_time(t) <= at)
             {
+                let at = spoken.entry(topic::id(m)).or_default();
+                *at = (*at).max(n(&m["createTimeMs"]));
+            }
+            let mut affected = HashMap::<i64, Vec<V>>::new();
+            for t in tasks {
+                if let Some(&at) = spoken.get(&topic::id(&t))
+                    && reply_time(&t) <= at
+                {
+                    affected.entry(at).or_default().push(t);
+                }
+            }
+            if !affected.is_empty() {
                 let p = self.policy(&account, &chat)?;
                 if p["chatId"] == chat && p["accountKey"] == account {
-                    changed |=
-                        self.agent_tx(|| self.change_reply_plans(&p, tasks, true, Some(at)))?;
+                    changed |= self.agent_tx(|| {
+                        let mut changed = false;
+                        for (at, tasks) in affected {
+                            changed |= self.change_reply_plans(&p, tasks, true, Some(at))?;
+                        }
+                        Ok(changed)
+                    })?;
                 }
             }
         }

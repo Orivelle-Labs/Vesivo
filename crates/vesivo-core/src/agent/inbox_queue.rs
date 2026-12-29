@@ -1,4 +1,6 @@
 use super::*;
+use crate::topic;
+use std::collections::HashSet;
 
 // A draft can become unsafe to send without the underlying question being
 // answered. Only an explicit owner action can start this turn again.
@@ -47,6 +49,7 @@ pub(super) fn reply_only(t: &V) -> bool {
 fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
     if previous.is_null()
         || previous["chatId"] != m["chatId"]
+        || !topic::same(previous, m)
         || s(&m["sender"]["id"]).is_empty()
         || previous["sender"]["id"] != m["sender"]["id"]
         || previous["sender"]["type"] != m["sender"]["type"]
@@ -99,11 +102,11 @@ pub(super) fn starts_new_topic(m: &V) -> bool {
 // Only a still-pending explicit mention can receive unaddressed captions.
 // The image can come before the mention, in the post itself or after it.
 fn mentioned_picture_turn<'a>(
-    messages: &'a [V],
-    index: usize,
+    messages: &'a [&'a V],
     owner: &V,
     documents: bool,
-) -> Option<&'a [V]> {
+) -> Option<&'a [&'a V]> {
+    let index = messages.len().checked_sub(1)?;
     let prior = vision::preceding_turn(messages, index);
     if !mentioned(prior.first()?, owner) {
         return None;
@@ -119,11 +122,23 @@ fn mentioned_picture_turn<'a>(
     illustrated.then_some(turn)
 }
 
+// A timed handoff is tied to where the owner spoke. Keep the existing
+// conversation-wide deadline for unthreaded traffic only.
+fn quiet(p: &V, m: &V) -> bool {
+    match topic::id(m) {
+        Some(id) => n(&p["topicQuietUntil"][id]) > n(&m["createTimeMs"]),
+        None => !p["autoUntil"].is_null(),
+    }
+}
+
 impl Service {
     // Explicit replies to an already tracked message remain progress. A
     // shared word in an unrelated comment is never evidence of progress.
-    fn record_linked_progress(&self, p: &V, m: &V) -> Result<bool> {
+    fn record_linked_progress(&self, p: &V, m: &V, history: &[&V]) -> Result<bool> {
         if !stable_id(&m["parentId"]) || !text(&m["text"], 4000) {
+            return Ok(false);
+        }
+        if !history.iter().any(|row| row["messageId"] == m["parentId"]) {
             return Ok(false);
         }
         let all = self.agent_tasks(s(&p["accountKey"]), Some(s(&p["chatId"])))?;
@@ -232,6 +247,18 @@ impl Service {
             return self.save_task(&job);
         }
         let mut job=self.new_task(&json!({"chatId":chat,"businessKey":key,"title":title,"instruction":incoming.unwrap_or(&title),"completionCriteria":"本人确认完成","source":{"type":"owner_gui","messageIds":&ids[ids.len().saturating_sub(8)..]}}))?;
+        // A manual capture may carry only IDs. Resolve the thread locally
+        // before exposing this work to the related-task lookup.
+        let originals = self.list_messages(chat, Some(&job["source"]["messageIds"]))?;
+        if let Some(last) = originals.iter().find(|m| m["messageId"] == *latest(&job)) {
+            allow(
+                originals.iter().all(|m| topic::same(m, last)),
+                "请从同一话题中选择待办来源。",
+            )?;
+            if let Some(id) = topic::id(last) {
+                job["threadId"] = json!(id);
+            }
+        }
         extend(
             &mut job,
             json!({"localOnly":true,"owner":"我","status":"waiting_information","reason":"待跟进"}),
@@ -307,19 +334,27 @@ impl Service {
             messages.sort_by_key(|m| n(&m["createTimeMs"]));
             let echoes = self.possible_reply_echoes(&account, &id, messages.iter())?;
             let now = self.now();
-            let spoken = messages
+            let mut last_spoken = HashMap::new();
+            for m in messages
                 .iter()
-                .rev()
-                .find(|m| owner_spoke(m, &owner, &echoes, now))
-                .map(|m| n(&m["createTimeMs"]))
-                .unwrap_or_default();
+                .filter(|m| owner_spoke(m, &owner, &echoes, now))
+            {
+                last_spoken.insert(topic::id(m), n(&m["createTimeMs"]));
+            }
             let group = chat["chatType"] == "group";
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
-            let mut check_draft = true;
-            for (index, m) in messages.iter().enumerate() {
+            let mut checked_drafts = HashSet::new();
+            // Preserve event order, but let a caption extend only the previous
+            // turn within its own thread, even if other topics interleaved.
+            let mut timelines: HashMap<_, Vec<&V>> = HashMap::new();
+            for m in &messages {
                 if !stable_id(&m["messageId"]) || m["chatId"] != id {
                     continue;
                 }
+                let topic_id = topic::id(m);
+                let history = timelines.entry(topic_id).or_default();
+                history.push(m);
+                let spoken = last_spoken.get(&topic_id).copied().unwrap_or_default();
                 let event =
                     digest(&json!({"accountKey":account,"chatId":id,"messageId":m["messageId"]}));
                 if self.db.exists("SELECT 1 FROM agent_events WHERE event_id=? OR (account_key=? AND message_id=?)",params![event,account,s(&m["messageId"])])?{continue}
@@ -336,8 +371,14 @@ impl Service {
                         && !yes(&m["baseline"])
                         && !yes(&m["bodyDeleted"])
                         && !yes(&m["deleted"]);
-                    let addressed =
-                        includes_chat(s(&rule["scope"]), chat) && (!group || mentioned(m, &owner));
+                    let routable = if topic_id.is_some() {
+                        topic::valid(&m["threadId"])
+                    } else {
+                        !topic::required(chat)
+                    };
+                    let addressed = routable
+                        && includes_chat(s(&rule["scope"]), chat)
+                        && (!group || mentioned(m, &owner));
                     let peer = fresh
                         && addressed
                         && (at > spoken || !yes(&p["draftOnly"]))
@@ -351,14 +392,15 @@ impl Service {
                     if fresh
                         && at > spoken
                         && group
+                        && routable
                         && !addressed
-                        && !yes(&p["takenOver"])
+                        && !topic::taken_over(&p, m)
                         && includes_chat(s(&rule["scope"]), chat)
                         && !inbox::has_mention(m)
                         && yes(&m["eligibleForReply"])
                         && vision::reply_input(m)
                         && let Some(turn) =
-                            mentioned_picture_turn(&messages, index, &owner, !documents.is_null())
+                            mentioned_picture_turn(history, &owner, !documents.is_null())
                         && n(&turn[0]["createTimeMs"]) > spoken
                     {
                         task_id = self.extend_mentioned_turn(&p, turn)?;
@@ -377,14 +419,11 @@ impl Service {
                         {
                             focused = true;
                         }
-                        if check_draft && vision::reply_input(m) && m["sender"]["type"] == "user" {
-                            self.update_focus_drafts(
-                                &account,
-                                &id,
-                                learning_jobs::FocusUpdate::Review("群内已有新消息，请重新核对"),
-                                None,
-                            )?;
-                            check_draft = false;
+                        if vision::reply_input(m)
+                            && m["sender"]["type"] == "user"
+                            && checked_drafts.insert(topic_id)
+                        {
+                            self.review_focus_for_message(&account, &id, m)?;
                         }
                     }
                     if fresh
@@ -395,7 +434,7 @@ impl Service {
                         if owner_spoke(m, &owner, &echoes, now) {
                             queued |= self.queue_extraction(&p, m, None)?;
                         } else if m["source"] == "peer" {
-                            owner_activity |= self.record_linked_progress(&p, m)?;
+                            owner_activity |= self.record_linked_progress(&p, m, history)?;
                         }
                     }
                     if fresh && m["source"] == "self_unattributed" {
@@ -406,7 +445,15 @@ impl Service {
                             self.takeover(&mut p, true, Some(m))?;
                         }
                     } else if peer {
-                        if at > spoken
+                        if let Some(id) = topic_id {
+                            if at > spoken
+                                && quiet(&p, m)
+                                && at + 30 * 60_000 > n(&p["topicQuietUntil"][id])
+                            {
+                                p["topicQuietUntil"][id] = json!(at + 30 * 60_000);
+                                self.save_policy(&p)?;
+                            }
+                        } else if at > spoken
                             && let Some(until) = p["autoUntil"].as_i64()
                         {
                             // A real follow-up can be drafted immediately. Only
@@ -435,7 +482,7 @@ impl Service {
                             &event,
                             &rule,
                             group.then_some(&owner),
-                            &messages,
+                            history,
                         )?;
                         if task_id.is_some() {
                             queued = true;
@@ -468,7 +515,7 @@ impl Service {
     // A caption or screenshot can complete a pending @mention. Keep the
     // addressed message as the sole reply target. Never start a new group
     // reply here, or reopen a closed, declined or owner-edited draft.
-    fn extend_mentioned_turn(&self, p: &V, turn: &[V]) -> Result<Option<String>> {
+    fn extend_mentioned_turn(&self, p: &V, turn: &[&V]) -> Result<Option<String>> {
         let account = s(&p["accountKey"]);
         let chat = s(&p["chatId"]);
         let anchor = &turn[0]["messageId"];
@@ -478,6 +525,7 @@ impl Service {
             .rev()
             .find(|t| {
                 reply_only(t)
+                    && topic::same(t, turn[0])
                     && (t["ownerReview"].is_null()
                         || one_of(&t["ownerReview"], &["skip", "broadcast"]))
                     && (t["status"] == "queued" || t["status"] == "waiting_owner")
@@ -506,8 +554,7 @@ impl Service {
         }
         // A supplement to an open question or review may update its draft,
         // but it cannot give the agent permission to send the reply.
-        if task["status"] == "waiting_owner" || draft_for_review(&task) || !p["autoUntil"].is_null()
-        {
+        if task["status"] == "waiting_owner" || draft_for_review(&task) || quiet(p, turn[0]) {
             remove(&mut task, &["autoRuleId"]);
             task["reviewFollowUp"] = json!(true);
         }
@@ -540,7 +587,7 @@ impl Service {
         event: &str,
         rule: &V,
         group_owner: Option<&V>,
-        messages: &[V],
+        messages: &[&V],
     ) -> Result<Option<String>> {
         let group = group_owner.is_some();
         let awaiting_choice = broadcast_needs_decision(rule)
@@ -555,7 +602,7 @@ impl Service {
         let jobs = self
             .agent_tasks(account, Some(chat))?
             .into_iter()
-            .filter(|t| !final_state(t) && !yes(&t["bodyDeleted"]))
+            .filter(|t| !final_state(t) && !yes(&t["bodyDeleted"]) && topic::same(t, m))
             .collect::<Vec<_>>();
         let waiting = jobs
             .iter()
@@ -565,6 +612,10 @@ impl Service {
                     && is_work(t)
                     && !yes(&t["localOnly"])
                     && t["status"] == "waiting_information"
+                    && (!group
+                        || items(&t["source"]["messageIds"])
+                            .iter()
+                            .all(|id| messages.iter().any(|m| m["messageId"] == *id)))
             })
             .collect::<Vec<_>>();
         let current = jobs
@@ -600,13 +651,16 @@ impl Service {
         let mut t=match current{Some(t)=>t.clone(),None=>self.new_task(&json!({"chatId":chat,"businessKey":format!("inbox:{event}"),"title":"会话回复","instruction":"结合整轮对话判断是否需要回复，必要时请本人补充。","completionCriteria":"回复已核对、本人接管或本人确认无需处理。","source":{"type":"message","messageIds":[]}}))?};
         // Adding a clarification to a pending question or draft cannot
         // promote that unfinished conversation to an automatic send.
-        let review = !p["autoUntil"].is_null()
+        let review = quiet(p, m)
             || draft_for_review(&t)
             || t["status"] == "waiting_owner"
             || current.is_some() && t["autoRuleId"] != rule["id"];
         if !has(&t["source"]["messageIds"], &m["messageId"]) {
             owner_decision::remember_unanswered(&mut t, &m["messageId"]);
             push(&mut t["source"]["messageIds"], m["messageId"].clone())?
+        }
+        if let Some(id) = topic::id(m) {
+            t["threadId"] = json!(id);
         }
         inc(&mut t, "informationVersion", 1);
         inc(&mut t, "messageGeneration", 1);
@@ -732,6 +786,7 @@ impl Service {
                 if end > messages.len()
                     || !ids.iter().zip(&messages[start..end]).all(|(id, m)| {
                         *id == m["messageId"]
+                            && topic::same(m, &next)
                             && yes(&m["eligibleForReply"])
                             && !yes(&m["baseline"])
                             && (!group || mentioned(m, &owner))

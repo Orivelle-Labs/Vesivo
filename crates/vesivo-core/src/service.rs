@@ -133,12 +133,14 @@ impl Service {
                     });
                 let automatic = agent["replySettings"]["delivery"] == "auto"
                     && items(&p["actions"]).iter().any(|a| a == "reply")
+                    && (!yes(&p["takenOver"])
+                        || c["chatType"] == "group" && n(&p["autoUntil"]) > 0)
                     && agent::includes_chat(s(&agent["replySettings"]["scope"]), c);
-                send |= !yes(&p["takenOver"])
-                    && scopes.iter().any(|v| v == "im:message.send_as_user")
+                send |= scopes.iter().any(|v| v == "im:message.send_as_user")
                     && (automatic
                         || items(&agent["approvals"]).iter().any(|a| {
                             a["toolName"] == "messages_reply"
+                                && !topic::taken_over(p, &a["arguments"])
                                 && a["policyId"] == p["policyId"]
                                 && a["policyVersion"] == p["version"]
                                 && a["status"] == "approved"

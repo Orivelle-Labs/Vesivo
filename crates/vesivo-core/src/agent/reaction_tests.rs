@@ -116,20 +116,26 @@ fn even_a_positive_reaction_can_leave_a_question_or_a_draft_for_review() {
 fn reaction_after_drafting_retires_only_that_proposal_and_survives_restart() {
     let (dir, h, mut v) = setup();
     h.push(answer("原问题草稿"));
-    h.feed(&mut v, incoming(PERSON, "om_first", "之前的问题怎么办？"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_first", "之前的问题怎么办？"),
+            &json!({"mentionOpenIds":[OWNER],"threadId":"omt_first"}),
+        ),
+    );
     let a = approval(&v);
     h.push(answer("另一项的草稿"));
     h.feed(
         &mut v,
         merged(
-            incoming(PERSON, "om_second", "另一项可以吗？"),
-            &json!({"threadId":"omt_other"}),
+            incoming(GROUP, "om_second", "另一项可以吗？"),
+            &json!({"threadId":"omt_other","mentionOpenIds":[OWNER]}),
         ),
     );
     assert_eq!(items(&v.agent_snapshot().unwrap()["approvals"]).len(), 2);
     react(&h, "om_first", "CustomReaction_72");
     h.push(answer(RESOLVED));
-    poll(&h, &mut v, PERSON);
+    poll(&h, &mut v, GROUP);
     assert_eq!(
         v.agent_task(s(&a["taskId"])).unwrap()["status"],
         "cancelled"
@@ -146,8 +152,9 @@ fn reaction_after_drafting_retires_only_that_proposal_and_survives_restart() {
     assert_eq!((h.count(), h.writes()), (3, 0));
     drop(v);
     let mut v = restore(&dir, &h);
-    poll(&h, &mut v, PERSON);
+    poll(&h, &mut v, GROUP);
     assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_second");
+    assert_eq!(approval(&v)["arguments"]["threadId"], "omt_other");
     assert_eq!(h.count(), 3);
     call(&mut v, "data.deleteBodies", json!({}));
     assert!(
@@ -156,6 +163,37 @@ fn reaction_after_drafting_retires_only_that_proposal_and_survives_restart() {
             .to_string()
             .contains("CustomReaction_72")
     );
+}
+
+#[test]
+fn removing_a_reaction_remains_visible_after_new_activity_in_another_thread() {
+    let (_dir, h, mut v) = setup();
+    react(&h, "om_original", "OK");
+    h.push(answer(RESOLVED));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_original", "确认吗？"),
+            &json!({"mentionOpenIds":[OWNER],"threadId":"omt_original"}),
+        ),
+    );
+    assert_eq!(first(&v)["status"], "cancelled");
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_unrelated", "另一个话题"),
+            &json!({"threadId":"omt_other"}),
+        ),
+    );
+    assert_eq!(h.count(), 1);
+    *h.reactions.lock().unwrap() = json!({});
+    h.push(answer("原问题仍需处理。"));
+    poll(&h, &mut v, GROUP);
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["threadId"], "omt_original");
+    assert_eq!(a["arguments"]["parentMessageId"], "om_original");
+    assert!(!context(&h).to_string().contains("om_unrelated"));
+    assert_eq!((h.count(), h.writes()), (2, 0));
 }
 
 #[test]

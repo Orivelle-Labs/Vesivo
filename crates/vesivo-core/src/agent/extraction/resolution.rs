@@ -16,7 +16,9 @@ pub(super) fn automatic(t: &V, generation: &V) -> bool {
 
 // A reply can quote the request rather than our subsequent promise.
 pub(super) fn linked(t: &V, m: &V) -> bool {
-    quotes(t, m) || stable_id(&m["parentId"]) && has(&t["contextMessageIds"], &m["parentId"])
+    topic::same(t, m)
+        && (quotes(t, m)
+            || stable_id(&m["parentId"]) && has(&t["contextMessageIds"], &m["parentId"]))
 }
 
 fn names_object(t: &V, m: &V) -> bool {
@@ -31,6 +33,9 @@ fn names_object(t: &V, m: &V) -> bool {
 }
 
 pub(super) fn matches_item(t: &V, m: &V) -> bool {
+    if !topic::same(t, m) {
+        return false;
+    }
     if stable_id(&m["parentId"]) {
         linked(t, m)
     } else {
@@ -61,6 +66,7 @@ impl Links {
             .rev()
             .filter(|t| {
                 automatic(t, &batch["generation"])
+                    && candidates.iter().all(|m| topic::same(t, m))
                     && (quoted(t) || t["extractionThread"] == batch["thread"])
             })
             .collect::<Vec<_>>();

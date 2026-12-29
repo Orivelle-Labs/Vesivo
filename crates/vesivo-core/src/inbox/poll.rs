@@ -4,6 +4,7 @@ mod images;
 mod pagination;
 mod quotes_read;
 mod reactions;
+mod threads;
 pub(super) use pagination::Pending;
 
 enum RestoreTarget {
@@ -98,14 +99,23 @@ impl Window<'_> {
         self.requests += 1;
         Ok(())
     }
-    fn fetch(&mut self, service: &mut Service, start: i64, end: i64, token: &V) -> Result<V> {
+    fn fetch(
+        &mut self,
+        service: &mut Service,
+        start: i64,
+        end: i64,
+        pages: &pagination::Pages,
+    ) -> Result<V> {
         self.charge(service)?;
         let max_messages = n(&self.grant["maxMessagesPerWindow"]);
         let size = (max_messages - self.received).min(50);
-        let mut args =
-            json!({"chatId":self.chat,"startTimeSec":start,"endTimeSec":end,"pageSize":size});
-        if !token.is_null() {
-            args["pageToken"] = token.clone();
+        let mut args = if let Some(thread) = pages.threads.current() {
+            json!({"chatId":self.chat,"threadId":thread,"pageSize":size})
+        } else {
+            json!({"chatId":self.chat,"startTimeSec":start,"endTimeSec":end,"pageSize":size})
+        };
+        if !pages.token.is_null() {
+            args["pageToken"] = pages.token.clone();
         }
         let r = service.feishu("listMessages", &args)?;
         if yes(&r["ok"]) {
@@ -118,11 +128,7 @@ impl Window<'_> {
                 "UPDATE runs SET messages=? WHERE run_id=?",
                 params![self.received, self.id],
             )?;
-            if self.received > max_messages
-                || yes(&page["hasMore"])
-                    && self.received == max_messages
-                    && !continuous_inbox(&self.grant)
-            {
+            if self.received > max_messages {
                 return Err(safe_error("permission"));
             }
         }
@@ -194,6 +200,7 @@ impl Window<'_> {
         store::validate_message(m, self.chat)?;
         if r["identity"] != "user"
             || m["messageId"] != old["messageId"]
+            || !crate::topic::same(m, &old)
             || m["parentId"] != old["parentId"]
             || m["msgType"] != old["msgType"]
             || m["createTimeMs"] != old["createTimeMs"]
@@ -280,7 +287,7 @@ impl Window<'_> {
         let (end, mut pages) = self.begin_pages(service, start, end, checkpoint)?;
         let max_requests = n(&self.grant["maxRequestsPerWindow"]);
         while self.requests < max_requests {
-            let mut result = self.fetch(service, start, end, &pages.token)?;
+            let mut result = self.fetch(service, start, end, &pages)?;
             let delay = result["retryAfterMs"].as_f64().unwrap_or(0.);
             if !yes(&result["ok"])
                 && matches!(s(&result["kind"]), "network" | "rate_limit")
@@ -300,37 +307,9 @@ impl Window<'_> {
                             .min(Duration::from_millis(20)),
                     );
                 }
-                result = self.fetch(service, start, end, &pages.token)?;
+                result = self.fetch(service, start, end, &pages)?;
             }
-            if !yes(&result["ok"]) {
-                return Err(safe_error(result["kind"].as_str().unwrap_or("protocol")));
-            }
-            let page = &result["data"];
-            if result["identity"] != "user" || !page["hasMore"].is_boolean() {
-                return Err(safe_error("protocol"));
-            }
-            for message in items(&page["items"]) {
-                store::validate_message(message, chat)?;
-                let time = n(&message["createTimeMs"]);
-                if time < history.saturating_mul(1000)
-                    || time > end.saturating_mul(1000)
-                    || automatic && time <= n(&self.grant["approvedAtMs"])
-                {
-                    continue;
-                }
-                let mid = s(&message["messageId"]);
-                if let Some(known) = pages.by_id.get_mut(mid) {
-                    // A recall supersedes the body in either pagination order.
-                    if yes(&message["deleted"]) && known["createTimeMs"] == message["createTimeMs"]
-                    {
-                        known["deleted"] = json!(true);
-                    }
-                    pages.duplicates += 1;
-                } else {
-                    pages.by_id.insert(mid.to_owned(), message.clone());
-                }
-            }
-            if !yes(&page["hasMore"]) {
+            if self.collect_page(service, &view, &mut pages, &result, history, end)? {
                 let mut messages: Vec<_> = pages.by_id.into_values().collect();
                 messages.sort_by(|a, b| {
                     n(&a["createTimeMs"])
@@ -338,10 +317,16 @@ impl Window<'_> {
                         .then_with(|| s(&a["messageId"]).cmp(s(&b["messageId"])))
                 });
                 let quotes = self.fetch_quotes(service, &messages, history)?;
+                if pages.threads.lookup_mode {
+                    self.refresh_group_mode(service, &view, &messages)?;
+                }
                 let mut summary = json!({"baseline":baseline,"startTimeSec":start,"endTimeSec":end,
-                    "requestCount":pages.requests + self.requests,"pageCount":pages.seen_tokens.len() + 1,
+                    "requestCount":pages.requests + self.requests,"pageCount":pages.threads.page_count,
                     "retryCount":pages.retries,"duplicateCount":pages.duplicates,"insertedCount":0,
                     "observedLatencyMs":[],"startedAtMs":pages.started_ms,"completedAtMs":null});
+                if !pages.threads.checked.is_empty() {
+                    summary["threads"] = json!(pages.threads.checked);
+                }
                 self.allowed(service)?;
                 let fresh = service.current_store()?.commit_window(
                     chat,
@@ -351,7 +336,7 @@ impl Window<'_> {
                     &mut summary,
                     service.now(),
                 )?;
-                self.inserted = !fresh.is_empty();
+                self.inserted |= !fresh.is_empty();
                 service.db.execute(
                     "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
                     params![service.now(), self.id],
@@ -372,18 +357,12 @@ impl Window<'_> {
                 }
                 return Ok(());
             }
-            let token = s(&page["nextPageToken"]);
-            if token.is_empty()
-                || token.encode_utf16().count() > 8192
-                || !pages.seen_tokens.insert(token.to_owned())
+            if self.requests == max_requests
+                || self.received == n(&self.grant["maxMessagesPerWindow"])
             {
-                return Err(safe_error("protocol"));
-            }
-            pages.token = page["nextPageToken"].clone();
-            if continuous_inbox(&self.grant)
-                && (self.requests == max_requests
-                    || self.received == n(&self.grant["maxMessagesPerWindow"]))
-            {
+                if !continuous_inbox(&self.grant) {
+                    return Err(safe_error("permission"));
+                }
                 return self.defer_pages(service, pages, start, end, checkpoint);
             }
         }

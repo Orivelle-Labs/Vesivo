@@ -123,11 +123,14 @@ impl Service {
                 items(&page["messages"])
                     .iter()
                     .rev()
+                    .filter(|m| t["threadId"].is_null() || topic::same(t, m))
                     .map(|m| selected(
                         m,
                         &[
                             "messageId",
                             "chatId",
+                            "threadId",
+                            "threadTitle",
                             "source",
                             "createTimeMs",
                             "senderName",

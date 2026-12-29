@@ -398,7 +398,12 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
     } else {
         &raw["chat_id"]
     };
-    if !id(&raw["message_id"], "om_") || !id(chat, "oc_") {
+    if !id(&raw["message_id"], "om_")
+        || !id(chat, "oc_")
+        || !raw["thread_id"].is_null()
+            && raw["thread_id"] != ""
+            && !vesivo_core::valid_thread_id(&raw["thread_id"])
+    {
         return None;
     }
     let time = millis(&raw["create_time"])?;
@@ -527,6 +532,9 @@ fn chat(raw: &V, kind: &str) -> Option<V> {
         return None;
     }
     let mut out = json!({"chatId":raw["chat_id"],"chatType":if mode=="p2p"{"p2p"}else{"group"},"chatMode":mode});
+    if mode == "group" && matches!(s(&raw["group_message_type"]), "thread" | "chat") {
+        out["groupMessageType"] = raw["group_message_type"].clone();
+    }
     if raw["name"].is_string() {
         out["name"] = raw["name"].clone();
     }
@@ -603,7 +611,11 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
                 rows.push(match name {
                     "listMessages" => {
                         let msg = message(raw, &p["chatId"])?;
-                        if msg["chatId"] != p["chatId"] {
+                        if msg["chatId"] != p["chatId"]
+                            || p.get("threadId").is_some_and(|id| {
+                                raw["chat_id"] != p["chatId"] || msg["threadId"] != *id
+                            })
+                        {
                             return None;
                         }
                         msg
@@ -624,6 +636,15 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
                 "items"
             }] = V::Array(rows);
             out
+        }
+        "groupMessageType" => {
+            if d["chat_mode"] != "group"
+                || !matches!(s(&d["group_message_type"]), "thread" | "chat")
+                || d.get("chat_id").is_some_and(|id| id != &p["chatId"])
+            {
+                return None;
+            }
+            json!({"chatId":p["chatId"],"groupMessageType":d["group_message_type"]})
         }
         "groupMuteStatus" => {
             let mut out = json!({});

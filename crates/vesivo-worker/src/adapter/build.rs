@@ -191,6 +191,22 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             page(&mut query, p, 100)?;
             Plan::api("GET", "/open-apis/im/v1/chats", query, none, false)
         }
+        "groupMessageType" => {
+            if p.as_object()?.len() != 1 || !id(&p["chatId"], "oc_") || s(&p["chatId"]).len() > 160
+            {
+                return None;
+            }
+            let mut plan = Plan::api(
+                "GET",
+                &format!("/open-apis/im/v1/chats/{}", s(&p["chatId"])),
+                none,
+                V::Null,
+                false,
+            );
+            plan.timeout = Duration::from_secs(5);
+            plan.cap = 256 * 1024;
+            plan
+        }
         "groupMuteStatus" => {
             let ids = p["chatIds"].as_array()?;
             if ids.len() > 100 || ids.iter().any(|x| !id(x, "oc_")) {
@@ -285,11 +301,26 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             plan
         }
         "listMessages" => {
-            let (a, b) = (uint(&p["startTimeSec"])?, uint(&p["endTimeSec"])?);
-            if !id(&p["chatId"], "oc_") || b <= a {
+            if !id(&p["chatId"], "oc_") {
                 return None;
             }
-            let mut query = json!({"container_id_type":"chat","container_id":p["chatId"],"start_time":a.to_string(),"end_time":b.to_string(),"sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content"});
+            let mut query = if let Some(thread) = p.get("threadId") {
+                // Feishu does not support start/end filters for threads. The
+                // reader checks the authorized time range on every page.
+                if !vesivo_core::valid_thread_id(thread)
+                    || p.get("startTimeSec").is_some()
+                    || p.get("endTimeSec").is_some()
+                {
+                    return None;
+                }
+                json!({"container_id_type":"thread","container_id":thread,"sort_type":"ByCreateTimeDesc","card_msg_content_type":"user_card_content"})
+            } else {
+                let (a, b) = (uint(&p["startTimeSec"])?, uint(&p["endTimeSec"])?);
+                if b <= a {
+                    return None;
+                }
+                json!({"container_id_type":"chat","container_id":p["chatId"],"start_time":a.to_string(),"end_time":b.to_string(),"sort_type":"ByCreateTimeAsc","card_msg_content_type":"user_card_content"})
+            };
             page(&mut query, p, 50)?;
             Plan::api("GET", "/open-apis/im/v1/messages", query, none, false)
         }
@@ -310,7 +341,10 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             }
             let mut body = json!({"msg_type":"text","content":json!({"text":text}).to_string(),"uuid":p["uuid"]});
             let mut plan = if name == "sendText" {
-                if !id(&p["chatId"], "oc_") {
+                if !id(&p["chatId"], "oc_")
+                    || p.get("threadId").is_some()
+                    || p.get("replyInThread").is_some_and(|v| v != false)
+                {
                     return None;
                 }
                 body["receive_id"] = p["chatId"].clone();
@@ -322,11 +356,14 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
                     true,
                 )
             } else {
-                if !id(&p["messageId"], "om_") || p.get("replyInThread").is_some_and(|v| v != false)
+                let threaded = p.get("threadId").is_some();
+                if !id(&p["messageId"], "om_")
+                    || threaded && !vesivo_core::valid_thread_id(&p["threadId"])
+                    || p.get("replyInThread").map_or(threaded, |v| *v != threaded)
                 {
                     return None;
                 }
-                body["reply_in_thread"] = json!(false);
+                body["reply_in_thread"] = json!(threaded);
                 Plan::api(
                     "POST",
                     &format!("/open-apis/im/v1/messages/{}/reply", s(&p["messageId"])),

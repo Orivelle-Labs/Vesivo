@@ -349,7 +349,7 @@ impl Service {
                 allow(
                     messages[0]["content"] == OWNER_FACT_REVIEW_PROMPT
                         && owner_decision_turn(t)
-                        && !yes(&p["takenOver"]),
+                        && !crate::topic::taken_over(&p, t),
                     "本人事实核对范围已变化。",
                 )?;
                 (sources.len(), &[][..], vec![], true)
@@ -410,7 +410,7 @@ impl Service {
                         && matches!(s(&tool["name"]), "documents_read" | "documents_search")
             });
         }
-        if yes(&p["takenOver"]) {
+        if crate::topic::taken_over(&p, t) {
             tools.retain(|tool| tool["name"] != "messages_reply");
         }
         allow(
@@ -490,6 +490,20 @@ impl Service {
             base.clone(),
             &json!({"messages":messages,"tools":tools,"timeoutMs":remaining.min(60000)}),
         );
+        // Keep the local approval digest bound to the route. Only the
+        // provider's original schema is suitable for a later model turn.
+        for line in request["messages"].as_array_mut().into_iter().flatten() {
+            for call in line
+                .get_mut("toolCalls")
+                .and_then(V::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if call["name"] == "messages_reply" {
+                    remove(&mut call["arguments"], &["threadId"]);
+                }
+            }
+        }
         if !images.is_empty() {
             request["images"] = V::Array(images.to_vec());
         }

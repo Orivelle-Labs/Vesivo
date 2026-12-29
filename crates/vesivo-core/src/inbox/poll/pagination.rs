@@ -13,6 +13,7 @@ pub(super) struct Pages {
     pub(super) by_id: HashMap<String, V>,
     pub(super) token: V,
     pub(super) seen_tokens: HashSet<String>,
+    pub(super) threads: threads::Scan,
 }
 
 pub(in crate::inbox) struct Pending {

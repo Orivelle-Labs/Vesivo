@@ -73,7 +73,10 @@ impl Store {
         let Some(raw) = raw else { return Ok(None) };
         let mut q = parse(&raw)?;
         store::validate_message(&q, chat)?;
-        if q["messageId"] != id || n(&q["createTimeMs"]) > n(&m["createTimeMs"]) {
+        if q["messageId"] != id
+            || !crate::topic::same(&q, m)
+            || n(&q["createTimeMs"]) > n(&m["createTimeMs"])
+        {
             return Ok(None);
         }
         if q["source"].is_null() {
@@ -101,6 +104,7 @@ impl Store {
         let Some(q) = q.filter(|q| {
             q["chatId"] == m["chatId"]
                 && q["messageId"] == id
+                && crate::topic::same(q, m)
                 && n(&q["createTimeMs"]) <= n(&m["createTimeMs"])
         }) else {
             return Ok(Some(
@@ -136,8 +140,16 @@ impl Service {
         }
         let store = self.current_store()?;
         let mut query = store.db.prepare_cached(
-            "SELECT message_id FROM messages WHERE account_key=? AND chat_id=? AND baseline=0
-             AND first_seen_ms<=? AND json_extract(message_json,'$.parentId') IN (SELECT value FROM json_each(?))"
+            "SELECT m.message_id FROM messages m
+             LEFT JOIN messages p ON p.account_key=m.account_key AND p.chat_id=m.chat_id
+                AND p.message_id=json_extract(m.message_json,'$.parentId')
+             LEFT JOIN message_quotes q ON q.account_key=m.account_key AND q.chat_id=m.chat_id
+                AND q.message_id=json_extract(m.message_json,'$.parentId')
+             WHERE m.account_key=? AND m.chat_id=? AND m.baseline=0 AND m.first_seen_ms<=?
+               AND json_extract(m.message_json,'$.parentId') IN (SELECT value FROM json_each(?))
+               AND (p.message_id IS NOT NULL OR q.message_id IS NOT NULL)
+               AND json_extract(m.message_json,'$.threadId') IS
+                   json_extract(coalesce(p.message_json,q.message_json),'$.threadId')",
         )?;
         let ids = query
             .query_map(
