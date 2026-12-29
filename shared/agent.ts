@@ -2,11 +2,12 @@
 export type AgentAction = 'reply'|'search_documents'|'create_tasks'|'follow_up'|'calendar_read'|'calendar_create'|'calendar_invite';
 export type TaskStatus = 'queued'|'running'|'waiting_information'|'waiting_owner'|'paused'|'unknown'|'completed'|'failed'|'cancelled';
 export interface AgentUsage {modelCalls:number;toolCalls:number;tokens:number;writes:number;unknownTokenReservations?:number;unreportedModelCalls?:number;reportedPromptTokens?:number;reportedCompletionTokens?:number}
-export interface AgentPolicy {autoUntil?:number|null;draftOnly?:boolean;inherited?:boolean;templateId?:string|null;templateVersion?:number|null;readBlocked?:boolean;policyId:string;version:number;accountKey:string;chatId:string;enabled:boolean;revoked:boolean;takenOver:boolean;expiresAtMs:number|null;readGrantId:string;modelConsent:boolean;modelFingerprint:string;actions:AgentAction[];documentIds:string[];documentSources:Record<string,string>;disclosureDocumentIds:string[];calendarId:string|null;attendeeIds:string[];usage:AgentUsage;source:'owner_gui';createdAtMs:number}
+export interface AgentPolicy {autoUntil?:number|null;topicQuietUntil?:Record<string,number>;draftOnly?:boolean;inherited?:boolean;templateId?:string|null;templateVersion?:number|null;readBlocked?:boolean;policyId:string;version:number;accountKey:string;chatId:string;enabled:boolean;revoked:boolean;takenOver:boolean;expiresAtMs:number|null;readGrantId:string;modelConsent:boolean;modelFingerprint:string;actions:AgentAction[];documentIds:string[];documentSources:Record<string,string>;disclosureDocumentIds:string[];calendarId:string|null;attendeeIds:string[];usage:AgentUsage;source:'owner_gui';createdAtMs:number}
 export type AgentPolicyInput = {expiresAtMs:number} & Pick<AgentPolicy,'chatId'|'enabled'|'readGrantId'|'modelConsent'|'actions'|'documentIds'|'documentSources'|'disclosureDocumentIds'|'calendarId'|'attendeeIds'>;
 export interface TaskStep {stepId:string;name:string;status:string;startedAtMs:number;completedAtMs?:number;result?:unknown}
 export type TaskMessage = {
   messageId:string; chatId:string; source:string; senderName?:string; createTimeMs:number;
+  threadId?:string; threadTitle?:string;
   text?:string; msgType:string; deleted?:boolean; bodyDeleted?:boolean;
 };
 export interface CloudSource {
@@ -14,6 +15,7 @@ export interface CloudSource {
   characters?:number; note?:string; sameAs?:number;
 }
 export interface AgentTask {
+  threadId?:string;
   rewriting?:boolean;
   cloudDocuments?:CloudSource[];
   localVersion?:string; legacyCandidate?:boolean; note?:string; sourceMessages?:TaskMessage[];
@@ -60,7 +62,7 @@ export type FocusItem = {
 export type FocusAction = 'seen'|'track'|'ignore'|'restore'|'useful'|'irrelevant'|'draft';
 export type FocusPage = { items:FocusItem[];more:boolean;days:string[] };
 export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeMs:number;sender:string;text:string;truncated:boolean}[]};
-export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'businessKey' | 'source' | 'updatedAtMs'
+export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'threadId' | 'businessKey' | 'source' | 'updatedAtMs'
   | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'questionKind' | 'suggestions' | 'renewedAtMs' | 'ownerReview' | 'mentionsAll'
   | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources' | 'cloudDocuments' | 'rewriting'>
   & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};

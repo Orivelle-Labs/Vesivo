@@ -365,6 +365,7 @@ impl Service {
                     .eq(originals.iter().map(|m| &m["messageId"]))
                 && originals.iter().all(|m| {
                     attached(m)
+                        && crate::topic::same(m, t)
                         && m["source"] == "peer"
                         && yes(&m["eligibleForReply"])
                         && !yes(&m["baseline"])

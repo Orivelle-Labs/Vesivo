@@ -7,8 +7,29 @@ use std::io::ErrorKind;
 pub(super) const SCHEMA: &str = include_str!("messages.sql");
 
 pub(super) fn message_identity(m: &V) -> V {
-    json!({"messageId":m["messageId"],"chatId":m["chatId"],"msgType":m["msgType"],
-        "sender":{"type":m["sender"]["type"],"id":m["sender"]["id"]},"createTimeMs":m["createTimeMs"]})
+    let mut identity = json!({"messageId":m["messageId"],"chatId":m["chatId"],"msgType":m["msgType"],
+        "sender":{"type":m["sender"]["type"],"id":m["sender"]["id"]},"createTimeMs":m["createTimeMs"]});
+    if let Some(thread) = crate::topic::id(m) {
+        identity["threadId"] = json!(thread);
+    }
+    identity
+}
+
+// A regular message can later become a thread root. Enrich only that
+// verified identity, never reassign an existing thread or replay a body.
+fn attach_thread(old: &mut V, fresh: &V) -> Result<()> {
+    if !old["threadId"].is_null()
+        || !topic::valid(&fresh["threadId"])
+        || required(&fresh["rootId"]) && fresh["rootId"] != fresh["messageId"]
+        || required(&fresh["parentId"]) && fresh["parentId"] != fresh["messageId"]
+    {
+        return fail("protocol", "消息所属话题无法核对。");
+    }
+    old["threadId"] = fresh["threadId"].clone();
+    if message_identity(old) != message_identity(fresh) {
+        return fail("protocol", "无法核实话题的原消息。");
+    }
+    Ok(())
 }
 
 // A recall can arrive with a body. Preserve the original identity only.
@@ -174,8 +195,10 @@ impl Store {
         // seconds of overlap must not resurrect rows already aged out.
         let overlap = n(&chat["checkpointSec"]).saturating_mul(1000);
         {
-            let mut lookup =
-                tx.prepare("SELECT chat_id FROM messages WHERE account_key=? AND message_id=?")?;
+            let mut lookup = tx.prepare(
+                "SELECT chat_id,json_extract(message_json,'$.threadId')
+                 FROM messages WHERE account_key=? AND message_id=?",
+            )?;
             let mut save = tx.prepare("INSERT INTO messages VALUES (?,?,?,?,?,?,?)")?;
             let mut supersede = tx.prepare(
                 "DELETE FROM message_quotes WHERE account_key=? AND chat_id=? AND message_id=?
@@ -185,12 +208,24 @@ impl Store {
                 validate_message(message, id)?;
                 let mid = s(&message["messageId"]);
                 let at = n(&message["createTimeMs"]);
-                if let Some(known) = lookup
-                    .query_row(params![self.key, mid], |r| r.get::<_, String>(0))
+                if let Some((known, thread)) = lookup
+                    .query_row(params![self.key, mid], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                    })
                     .optional()?
                 {
                     if known != id {
                         return fail("protocol", "消息已归属其他会话。");
+                    }
+                    if thread.as_deref() != crate::topic::id(message)
+                        && !(yes(&message["deleted"]) && message["threadId"].is_null())
+                    {
+                        let mut old = self.stored_message(id, mid)?.ok_or_else(invalid_store)?;
+                        attach_thread(&mut old, message)?;
+                        tx.execute(
+                            "UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?",
+                            params![old.to_string(), self.key, id, mid],
+                        )?;
                     }
                     // The overlap can carry a recall of a previously
                     // quoted message. A duplicate must never restore it.
@@ -224,7 +259,13 @@ impl Store {
                 let cached = supersede
                     .query_row(params![self.key, id, mid], |row| row.get::<_, String>(0))
                     .optional()?;
-                let cached = cached.as_deref().map(parse).transpose()?;
+                let mut cached = cached.as_deref().map(parse).transpose()?;
+                if let Some(q) = cached.as_mut()
+                    && !topic::same(q, message)
+                    && !(yes(&message["deleted"]) && message["threadId"].is_null())
+                {
+                    attach_thread(q, message)?;
+                }
                 // A delayed list page cannot undo a recall or a local deletion.
                 let removed = cached
                     .as_ref()
@@ -311,6 +352,7 @@ impl Store {
         let chat = s(&old["chatId"]);
         validate_message(fresh, chat)?;
         if fresh["messageId"] != old["messageId"]
+            || !crate::topic::same(old, fresh)
             || fresh["createTimeMs"] != old["createTimeMs"]
             || fresh["sender"]["id"] != old["sender"]["id"]
             || fresh["sender"]["type"] != old["sender"]["type"]
@@ -403,11 +445,22 @@ pub(super) fn matches_message(op: &V, m: &V) -> bool {
     } else {
         m["text"].is_string() && m["text"] == op["text"]
     };
+    let parent = if topic::valid(&op["threadId"]) {
+        // In a Feishu thread parent_id and root_id can both name the root,
+        // even when the reply command addressed a particular child.
+        platform_id(&op["threadRootId"], "om_")
+            && m["rootId"] == op["threadRootId"]
+            && (m["parentId"] == op["parentMessageId"] || m["parentId"] == op["threadRootId"])
+    } else {
+        op["threadId"].is_null()
+            && (m["parentId"] == op["parentMessageId"]
+                || m["parentId"] == "" && op["parentMessageId"].is_null())
+    };
     m["chatId"] == op["chatId"]
+        && crate::topic::same(op, m)
         && m["msgType"] == "text"
         && content
-        && (m["parentId"] == op["parentMessageId"]
-            || m["parentId"] == "" && op["parentMessageId"].is_null())
+        && parent
 }
 pub(super) fn validate_message(m: &V, chat: &str) -> Result<()> {
     let sender = &m["sender"];

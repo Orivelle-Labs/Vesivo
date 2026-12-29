@@ -48,6 +48,7 @@ struct Mock {
     methods: Mutex<Vec<V>>,
     pages: Mutex<VecDeque<V>>,
     directory: Mutex<V>,
+    group_detail: Mutex<V>,
     mute: Mutex<V>,
     read_status: Mutex<V>,
     status: Mutex<V>,
@@ -136,6 +137,7 @@ impl Host for Mock {
             "userInfo" => ok(json!({"userOpenId":"ou_fixture_owner","tenantId":"tenant_fixture"})),
             "listChats" => self.directory.lock().unwrap().clone(),
             "groupMuteStatus" => self.mute.lock().unwrap().clone(),
+            "groupMessageType" => self.group_detail.lock().unwrap().clone(),
             "messageReadStatus" => {
                 self.advance(self.advance_on_status.load(SeqCst));
                 if self.cancel_on_status.load(SeqCst) {
@@ -180,6 +182,7 @@ mod pagination;
 mod quotes;
 mod read_status;
 mod retention;
+mod threads;
 fn connected(root: &Scratch, host: &Arc<Mock>) -> Service {
     #[cfg(windows)]
     {

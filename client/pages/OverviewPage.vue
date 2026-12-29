@@ -4,7 +4,7 @@ import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
-import { type ConversationItem, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, turnSize } from '../conversations';
+import { type ConversationItem, issueThread, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
 import { memoryTypes } from '../memory';
@@ -63,6 +63,10 @@ onMounted(refreshDay);
 watch(() => date.value.toDateString(), refreshDay);
 
 function chatName(id:string) { return id ? chats.value.get(id)?.name || '关联会话' : '手动创建'; }
+function reviewName(row:ConversationItem) {
+  const id=issueThread(row);
+  return chatName(row.chatId)+(id ? ' · '+threadName(id) : '');
+}
 function reply(row:ConversationItem) { return (row.approval ?? row.heldDraft)?.toolName === 'messages_reply'; }
 function incoming(row:ConversationItem) { return (row.approval ?? row.heldDraft)?.incoming || row.task?.incoming || row.summary; }
 function sender(row:ConversationItem) {
@@ -133,7 +137,7 @@ async function complete() {
             <button class="trigger" :aria-expanded="expanded?.key===r.key" @click="showReview(r)">
               <ConversationAvatar :seed="r.chatId" :group="chats.get(r.chatId)?.chatType==='group'" :size="38"/>
               <span class="copy">
-                <strong><span>{{chatName(r.chatId)}}</span>
+                <strong><span>{{reviewName(r)}}</span>
                   <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
                 <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview/></span>
@@ -204,7 +208,7 @@ async function complete() {
       </section>
     </div>
   </div>
-  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reactionFor(review)?'审阅表情回应':reply(review)?'审阅回复':reviewLabel(review))+' · '+chatName(review.chatId)"
+  <Modal v-if="review" :key="reviewKey" :open="true" :title="(reactionFor(review)?'审阅表情回应':reply(review)?'审阅回复':reviewLabel(review))+' · '+reviewName(review)"
     wide @update:open="reviewKey=''">
     <div class="vc vo-review" @click.capture="guardTurnClick($event,review.key)">
       <p v-if="!reactionFor(review)" class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template><MessageText :text="incoming(review)" preview/></p>

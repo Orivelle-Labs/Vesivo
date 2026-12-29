@@ -57,6 +57,8 @@ test('only same-chat references are rendered. Captured messages and assistant ec
   ];
   const rows=taskSources(t,refs,'产品项目组',true);
   assert.deepEqual(rows.map(m=>m.author),['江林','青雀','我']);
+  const threaded=refs.map(m=>({...m,threadId:m.messageId==='p'?'omt_A':'omt_B'}));
+  assert.deepEqual(taskSources({...t,threadId:'omt_A'},threaded,'产品项目组',true).map(m=>m.id),['p']);
   assert.equal(rows[2].text,'消息已删除');
   assert.equal(taskSources(t,[],'产品项目组',true)[0].me,false);
   assert.equal(taskSources({...t,localOnly:false},refs,'产品项目组',true).at(-1).tag,'我的要求');

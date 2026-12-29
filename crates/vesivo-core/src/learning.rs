@@ -80,13 +80,13 @@ const CONTEXT_MS: i64 = 30 * 60_000;
 fn context(m: &V, peer: &V) -> bool {
     let dt = n(&m["createTimeMs"]) - n(&peer["createTimeMs"]);
     peer["source"] == "peer"
+        && topic::same(m, peer)
         && experience::message_text(peer).is_some()
         && dt >= 0
         && if !s(&m["parentId"]).is_empty() {
             m["parentId"] == peer["messageId"]
         } else {
             dt <= CONTEXT_MS
-                && (s(&m["threadId"]).is_empty() || m["threadId"] == peer["threadId"])
                 && (s(&m["rootId"]).is_empty()
                     || m["rootId"] == peer["rootId"]
                     || m["rootId"] == peer["messageId"])
@@ -113,7 +113,11 @@ fn manual_peer<'a>(m: &V, messages: &'a [V], since: i64) -> Option<&'a V> {
 }
 fn current(a: &V, m: &V, peer: &V) -> bool {
     let at = n(&m["createTimeMs"]);
-    if a["toolName"] != "messages_reply" || n(&a["createdAtMs"]) > at || n(&a["expiresAtMs"]) < at {
+    if a["toolName"] != "messages_reply"
+        || !topic::same(m, &a["arguments"])
+        || n(&a["createdAtMs"]) > at
+        || n(&a["expiresAtMs"]) < at
+    {
         return false;
     }
     let parent = if m["parentId"].is_null() {
@@ -680,8 +684,20 @@ impl Service {
                 }
             }
             let samples = self.sample_items(&c, cfg, &rows, slot)?;
-            if !samples.is_empty() {
-                eligible.push(json!({"chatId":c,"grantId":id,"items":samples}))
+            // Keep stable first-seen order, but never put two independent
+            // discussions in the same scheduled or manual inference.
+            let mut scopes = HashMap::new();
+            for sample in samples {
+                let index = *scopes
+                    .entry(s(&sample["threadId"]).to_owned())
+                    .or_insert_with(|| {
+                        eligible.push(json!({"chatId":c,"grantId":id,"items":[]}));
+                        eligible.len() - 1
+                    });
+                eligible[index]["items"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(sample);
             }
         }
         Ok(eligible)
@@ -856,6 +872,12 @@ impl Service {
         let rows=self.db.prepare("SELECT s.* FROM json_each(?) ids JOIN agent_samples s ON s.sample_id=ids.value WHERE s.account_key=? AND s.chat_id=? AND s.status='ready' AND s.grant_id=? AND s.created_ms>=? ORDER BY ids.key")?
             .query_map(params![info["samples"].to_string(),a,c,s(&p["readGrantId"]),n(&cfg["since"])],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         let examples = V::Array(self.sample_items(c, &cfg, &rows, n(&info["slot"]))?);
+        if items(&examples)
+            .windows(2)
+            .any(|pair| !topic::same(&pair[0], &pair[1]))
+        {
+            return fail("conflict", "待学习的样本分属不同话题，请重新核对。");
+        }
         if !items(&examples).is_empty()
             && info
                 .get("evidenceHash")
@@ -887,7 +909,8 @@ impl Service {
                 "SELECT created_ms,json_extract(arguments_json,'$.text'),
              coalesce(json_extract(result_json,'$.data.platformMessageId'),
                       json_extract(result_json,'$.evidence.platformMessageId'),
-                      json_extract(result_json,'$.platformMessageId')) AS messageId
+                      json_extract(result_json,'$.platformMessageId')) AS messageId,
+             json_extract(arguments_json,'$.threadId')
              FROM agent_operations WHERE account_key=? AND chat_id=? AND tool_name='messages_reply'
              AND (status IN ('executing','unknown','accepted')
              OR (status='verified' AND messageId IN (SELECT value FROM json_each(?))))",
@@ -897,21 +920,28 @@ impl Service {
                     r.get::<_, i64>(0)?,
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut echoes = HashSet::new();
         for m in manual {
             let id = s(&m["messageId"]);
-            if sends.iter().any(|(at, text, receipt)| match receipt {
-                Some(mid) if !mid.is_empty() => mid == id,
-                _ => {
-                    *at <= m["firstSeenMs"].as_i64().unwrap_or(n(&m["createTimeMs"]))
-                        && text
-                            .as_ref()
-                            .is_none_or(|t| t.is_empty() || body(&json!(t)) == body(&m["text"]))
-                }
-            }) {
+            if sends
+                .iter()
+                .any(|(at, text, receipt, thread)| match receipt {
+                    Some(mid) if !mid.is_empty() => mid == id,
+                    _ => {
+                        // An unknown send can suppress attribution by matching
+                        // text only in the conversation it was dispatched to.
+                        thread.as_deref() == topic::id(m)
+                            && *at <= m["firstSeenMs"].as_i64().unwrap_or(n(&m["createTimeMs"]))
+                            && text
+                                .as_ref()
+                                .is_none_or(|t| t.is_empty() || body(&json!(t)) == body(&m["text"]))
+                    }
+                })
+            {
                 echoes.insert(id.to_owned());
             }
         }
@@ -995,6 +1025,7 @@ impl Service {
                 continue;
             }
             let reference = s(&r["ref"]);
+            let thread;
             let sample = match s(&r["source"]) {
                 "manual" => {
                     let Some(m) = known
@@ -1003,6 +1034,7 @@ impl Service {
                     else {
                         continue;
                     };
+                    thread = m["threadId"].clone();
                     let actual = body(&m["text"]);
                     if actual.is_empty() || echoes.contains(reference) {
                         continue;
@@ -1063,6 +1095,7 @@ impl Service {
                     let Some((op, sent)) = edits.get(reference) else {
                         continue;
                     };
+                    thread = op["arguments"]["threadId"].clone();
                     let Some(x) = approvals.iter().find(|x| x["approvalId"] == r["related"]) else {
                         continue;
                     };
@@ -1072,6 +1105,7 @@ impl Service {
                         || unavailable.contains(s(&sent.id))
                         || known.get(s(&sent.id)).is_some_and(|m| {
                             m["sender"]["id"] != binding["userOpenId"]
+                                || !topic::same(m, &op["arguments"])
                                 || m["sender"]["type"] != "user"
                                 || body(&m["text"]) != sent.text
                         })
@@ -1104,6 +1138,7 @@ impl Service {
                 }
                 "outcome" => {
                     let t = self.agent_task(reference)?;
+                    thread = t["threadId"].clone();
                     if t["accountKey"] != a
                         || t["chatId"] != c
                         || yes(&t["bodyDeleted"])
@@ -1123,7 +1158,11 @@ impl Service {
                 }
                 _ => continue,
             };
-            result.push(json!({"id":r["id"],"ref":reference,"at":r["at"],"source":r["source"],"sample":sample}));
+            let mut row = json!({"id":r["id"],"ref":reference,"at":r["at"],"source":r["source"],"sample":sample});
+            if !thread.is_null() {
+                row["threadId"] = thread;
+            }
+            result.push(row);
         }
         self.attach_feedback(c, &mut result, &turns, &known, since, through)?;
         Ok(result)

@@ -24,7 +24,7 @@ const reactionConsent = '表情回应始终等你确认。';
 const action = computed(() => bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
 const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
-  const collect = grant ? '' : '持续收集未排除的私聊和普通群新消息。';
+  const collect = grant ? '' : '持续收集未排除的私聊、普通群和话题群新消息。';
   if (!bind) return collect;
   return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
     ' 判断是否需要你决定或补充事实。起草后会再调用模型核对回复。' + (settings.delivery === 'auto'

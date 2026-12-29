@@ -5,6 +5,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 import * as Vue from 'vue';
 import { parse } from 'vue/compiler-sfc';
 import * as agent from '../../../client/agent.ts';
+import * as conversations from '../../../client/conversations.ts';
 import * as memory from '../../../client/memory.ts';
 import { componentScript } from './component-script-fixture.mjs';
 
@@ -16,7 +17,7 @@ const messages=['om_rule','om_other','om_reply'].map((messageId,i)=>({
   messageId,hash:String(i).repeat(64),bytes:50,text:['报销时间','午饭','我先回复结论'][i]
 }));
 
-async function fixture(t, proposals=[knowledge,preference], {running=false, rows={}, result={}}={}) {
+async function fixture(t, proposals=[knowledge,preference], {running=false, rows={}, result={}, preview=messages, selectOnly=false}={}) {
   const modelFingerprint='stored', grantId='grant';
   const props=Vue.reactive({chat:{chatId,selected:true,permissionRevision:1,expiresAtMs:null}});
   const calls=[],writes=[],events=[],reads=[];
@@ -33,7 +34,7 @@ async function fixture(t, proposals=[knowledge,preference], {running=false, rows
       readGrants:[{grantId,decision:'allowed',chatIds:[chatId],expiresAtMs:null}]},
     async call(method,params,options){
       calls.push(method);
-      if(method==='data.messages')return {chatId,modelFingerprint,grantId,scope:'range',messages,total:3,maxBytes:1000};
+      if(method==='data.messages')return {chatId,modelFingerprint,grantId,scope:'range',messages:preview,total:preview.length,maxBytes:1000};
       if(method==='agent.learnNow'){
         const id=params.selection.id;
         assert.deepEqual(params,{modelFingerprint,selection:{id,chatId,grantId,scope:'range',
@@ -57,7 +58,7 @@ async function fixture(t, proposals=[knowledge,preference], {running=false, rows
   const stub={default:()=>null};
   const component=componentScript(descriptor,{
     vue:{...Vue,onBeforeUnmount:Vue.onScopeDispose,onMounted(){}},
-    '../stores/client':{useClientStore:()=>client},'../agent':agent,'../memory':memory,
+    '../stores/client':{useClientStore:()=>client},'../agent':agent,'../memory':memory,'../conversations':conversations,
     '../model-state':{savedModelName:()=>''},'../composables/useMemorySource':{sourceDate:()=>''},
     './ChoiceMenu.vue':stub,'./Icon.vue':stub,'./MemoryScopePicker.vue':stub,'./MessageText.vue':stub,'./Modal.vue':stub,
   });
@@ -65,11 +66,35 @@ async function fixture(t, proposals=[knowledge,preference], {running=false, rows
   t.after(()=>scope.stop());
   const ui=scope.run(()=>component.setup(props,{expose(){},emit:e=>events.push(e)}));
   await ui.currentConversation();
+  if(selectOnly)return {ui,calls};
   ui.checked.value=['om_rule','om_reply'];
   await ui.generate();
   await settle();
   return {ui,client,props,calls,reads,writes,events,originals,close:()=>scope.stop()};
 }
+
+test('a time range with interleaved topics selects only one topic, never all search results',async t=>{
+  const preview=messages.map((m,i)=>({...m,threadId:i===1?'omt_B':'omt_A'}));
+  preview.push({...messages[0],messageId:'om_plain'});
+  const {ui,calls}=await fixture(t,[],{preview,selectOnly:true});
+  assert.deepEqual(ui.checked.value,['om_plain']);
+  ui.chooseThread('omt_B');
+  assert.deepEqual(ui.checked.value,['om_other']);
+  ui.chooseThread('omt_A');
+  assert.deepEqual(ui.checked.value,['om_rule','om_reply']);
+  ui.checked.value.push('om_other');
+  await ui.generate();
+  assert.deepEqual(calls,['data.messages']);
+  ui.tab.value='find';
+  ui.query.value='全部';
+  await ui.search();
+  assert.equal(ui.rows.value.length,4);
+  assert.deepEqual(ui.checked.value,[]);
+  await ui.search('om_reply');
+  assert.deepEqual(ui.checked.value,['om_rule','om_reply']);
+  await ui.generate();
+  assert.ok(calls.includes('agent.learnNow'));
+});
 
 test('one preference may cite only the second selected message and can be manually filed as save-only knowledge', async t=>{
   const {ui,writes,events}=await fixture(t,[preference]);

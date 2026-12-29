@@ -763,6 +763,55 @@ fn group_illustrations_can_have_several_captions_without_crossing_a_conversation
 }
 
 #[test]
+fn interleaved_topics_pair_only_the_illustrations_and_caption_in_the_same_thread() {
+    let (_dir, h, mut v) = setup();
+    let a = |m| merged(m, &json!({"threadId":"omt_screenshots"}));
+    let b = |m| merged(m, &json!({"threadId":"omt_another"}));
+    h.push(answer("已对比两张图。"));
+    batch(
+        &h,
+        &mut v,
+        vec![
+            a(photo(GROUP, "om_before")),
+            b(photo(GROUP, "om_private")),
+            a(mention(incoming(GROUP, "om_question", "对比这两张图"))),
+            b(merged(
+                photo(GROUP, "om_wrong_quote"),
+                &json!({"parentId":"om_question"}),
+            )),
+            incoming(GROUP, "om_unthreaded", "普通消息"),
+            a(photo(GROUP, "om_after")),
+        ],
+    );
+    // The chat and two thread pages leave one image slot in this window.
+    assert_eq!(first(&v)["status"], "queued");
+    assert_eq!((h.count(), h.image_reads.lock().unwrap().len()), (0, 1));
+    h.advance(31_000);
+    v.agent_tick().unwrap();
+    assert_eq!(seen(&h), vec![json!("om_before"), json!("om_after")]);
+    assert_eq!(h.image_reads.lock().unwrap().len(), 2);
+    assert_eq!(first(&v)["imageFollowUps"], json!(["om_after"]));
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["parentMessageId"], "om_question");
+    assert_eq!(a["arguments"]["threadId"], "omt_screenshots");
+    for req in [&h.requests, &h.decision_requests, &h.fact_requests] {
+        let requests = req.lock().unwrap();
+        let data = parse(s(&requests[0]["messages"][1]["content"])).unwrap();
+        assert_eq!(items(&data["messages"]).len(), 3);
+        for hidden in [
+            "om_private",
+            "om_wrong_quote",
+            "om_unthreaded",
+            "omt_screenshots",
+            "omt_another",
+        ] {
+            assert!(!data.to_string().contains(hidden), "{hidden}");
+        }
+    }
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn more_than_four_group_photos_never_silently_loses_the_first_one() {
     let (_dir, h, mut v) = setup();
     let mut turn = (0..5)

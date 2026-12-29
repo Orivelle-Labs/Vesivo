@@ -33,6 +33,8 @@ mod learning;
 mod request;
 mod service;
 mod storage;
+mod topic;
+pub use topic::valid as valid_thread_id;
 pub mod vision;
 pub use inbox::reconcile_account_set;
 pub use learning::conversation::{

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { Chat, MessageView } from '../../shared/ipc';
 import { sender, timeLabel } from '../conversation-history';
-import { reviewLabel, turnSize, type ConversationItem } from '../conversations';
+import { issueThread, reviewLabel, threadName, turnSize, type ConversationItem } from '../conversations';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
 import MessageText from './MessageText.vue';
@@ -28,7 +28,9 @@ function describe(item:ConversationItem) {
     : props.chat.chatType==='p2p' ? props.chat.name : activity?.senderName;
   const time = timeLabel(message?.createTimeMs ?? activity?.atMs ?? item.time,true);
   const count = turnSize(item.task);
-  return [author,time,count>1 ? count+' 条消息' : ''].filter(Boolean).join(' · ');
+  const thread = issueThread(item) || message?.threadId;
+  const topic = thread ? threadName(thread,message?.threadId===thread ? message.threadTitle : undefined) : '';
+  return [topic,author,time,count>1 ? count+' 条消息' : ''].filter(Boolean).join(' · ');
 }
 const options = computed(()=>props.items.map(item=>({
   value:item.key,

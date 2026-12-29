@@ -474,6 +474,7 @@ impl Service {
                 && text(&m["text"], 4000)
         });
         history.extend(receipts);
+        history.retain(|m| topic::same(&candidates[0], m));
         let links = Links::new(batch, &candidates, &history, local);
         let until = (end + QUIET).min(n(&batch["due"]));
         history.retain(|m| {
@@ -601,13 +602,17 @@ impl Service {
             let existing = plan.existing.map(|idx| &input.open[idx]).or_else(|| {
                 all.iter().find(|t| {
                     t["title"] == plan.title
+                        && topic::same(t, m)
                         && automatic(t, &batch["generation"])
                         && (t["extractionThread"] == batch["thread"] || quotes(t, m))
                 })
             });
             let mut task = if let Some(earlier) = existing {
                 let t = self.agent_task(s(&earlier["taskId"]))?;
-                if !automatic(&t, &batch["generation"]) || has(&t["source"]["messageIds"], id) {
+                if !topic::same(&t, m)
+                    || !automatic(&t, &batch["generation"])
+                    || has(&t["source"]["messageIds"], id)
+                {
                     continue;
                 }
                 t
@@ -615,6 +620,7 @@ impl Service {
                 if all.iter().any(|t| {
                     yes(&t["localOnly"])
                         && !final_state(t)
+                        && topic::same(t, m)
                         && t["title"] == plan.title
                         && (t["extractionThread"] == batch["thread"] || quotes(t, m))
                 }) {
@@ -630,6 +636,7 @@ impl Service {
                     "reason":"待跟进","extractionGeneration":batch["generation"],"extractionThread":batch["thread"],
                     "extractionObject":plan.object}),
                 );
+                extend(&mut t, selected(m, &["threadId"]));
                 t
             };
             let ids = task["source"]["messageIds"]
@@ -680,7 +687,7 @@ fn quotes(t: &V, m: &V) -> bool {
 
 fn related(candidate: &V, m: &V) -> bool {
     let elapsed = n(&candidate["createTimeMs"]) - n(&m["createTimeMs"]);
-    if !(0..=DAY).contains(&elapsed) {
+    if !topic::same(candidate, m) || !(0..=DAY).contains(&elapsed) {
         return false;
     }
     if candidate["parentId"] == m["messageId"] || candidate["rootId"] == m["messageId"] {

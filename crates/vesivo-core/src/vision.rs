@@ -127,6 +127,7 @@ pub(crate) fn content_hash(m: &V) -> String {
 fn adjacent(first: &V, next: &V) -> bool {
     first["sender"]["id"] == next["sender"]["id"]
         && first["chatId"] == next["chatId"]
+        && crate::topic::same(first, next)
         && first["source"] == "peer"
         && next["source"] == "peer"
         && first["sender"]["type"] == "user"
@@ -140,13 +141,13 @@ fn adjacent(first: &V, next: &V) -> bool {
 
 /// The immediately preceding part of the same two-minute burst. A mention
 /// can anchor the burst, but we never cross it to find an older addressee.
-pub(crate) fn preceding_turn(messages: &[V], index: usize) -> &[V] {
+pub(crate) fn preceding_turn<T: std::borrow::Borrow<V>>(messages: &[T], index: usize) -> &[T] {
     let mut start = index;
-    let end = n(&messages[index]["createTimeMs"]);
+    let end = n(&messages[index].borrow()["createTimeMs"]);
     while start > 0 {
-        let prev = &messages[start - 1];
+        let prev = messages[start - 1].borrow();
         if !(0..=120_000).contains(&(end - n(&prev["createTimeMs"])))
-            || !adjacent(prev, &messages[start])
+            || !adjacent(prev, messages[start].borrow())
             || !reply_input(prev)
             || !yes(&prev["eligibleForReply"])
             || yes(&prev["baseline"])

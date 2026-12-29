@@ -4,7 +4,7 @@ export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'p
 export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
 export interface Preferences {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean;closeBehavior?:CloseBehavior}
-export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;mentionsAll?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
+export interface Chat {muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;mentionsAll?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;groupMessageType?:'thread'|'chat';name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
 export interface Connection {dpopMode?:'preferred'|'required';dpopPinned?:true;diagnosticId?:string;bearerRecovery?:'single'|'same'|'failed'|'multiple';replacingApp?:true;dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
@@ -22,12 +22,12 @@ export type IncomingTraffic = {
 export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun}
 export interface MessageContent {msgType:string;text?:string;richText?:string;deleted?:boolean;bodyDeleted?:boolean}
 export type MessageQuote = {unavailable:true;canRestore:boolean} | (MessageContent & {unavailable?:false;source?:string;senderName?:string});
-export interface MessageView extends MessageContent {cloudLinks?:string[];senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;messageId:string;parentId?:string;quote?:MessageQuote;chatId:string;createTimeMs:number;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean}
+export interface MessageView extends MessageContent {threadId?:string;rootId?:string;threadTitle?:string;cloudLinks?:string[];senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;messageId:string;parentId?:string;quote?:MessageQuote;chatId:string;createTimeMs:number;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean}
 type SummaryPeriod = {fromMs:number;toMs:number};
 export type SummaryFilter = {mode:'topic';anchorId?:string} | ({mode:'topic';anchorId:string} & SummaryPeriod)
   | {mode:'context';anchorId:string} | ({mode:'range'} & SummaryPeriod)
   | {mode:'search';query:string} | ({mode:'search';query:string} & SummaryPeriod);
-export interface SummaryRow {messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
+export interface SummaryRow {threadId?:string;threadTitle?:string;messageId:string;senderName:string;createTimeMs:number;text:string;hash:string;bytes:number}
 export interface SummaryPreview {chatId:string;grantId:string;scope:string;modelFingerprint:string;messages:SummaryRow[];total:number;maxBytes:number}
 export interface SummarySelection {id:string;chatId:string;grantId:string;scope:string;samples:{id:string;hash:string}[]}
 export interface WikiDocumentResolution {documentId:string;sourceUrl:string;sourceType:'wiki';nodeToken:string;title:string}
@@ -85,7 +85,7 @@ export interface MethodMap {
   'reading.run': {grantId:string;chatId:string;restoreMessageId?:string};
   'runtime.pause': {paused:boolean};
   'preferences.save': Preferences;
-  'data.messages': {chatId:string;offset?:number;limit?:number} | {chatId:string;summary:SummaryFilter};
+  'data.messages': {chatId:string;threadId?:string;offset?:number;limit?:number} | {chatId:string;summary:SummaryFilter};
   'data.operations': {offset?:number;limit?:number};
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};

@@ -799,6 +799,111 @@ fn reactions_never_turn_malformed_or_incomplete_results_into_empty_lists() {
 }
 
 #[test]
+fn topic_chat_and_thread_mode_keep_distinct_metadata() {
+    let page = envelope(
+        "listChats",
+        &json!({"chatType":"group","pageSize":10}),
+        json!({
+            "items":[{"chat_id":"oc_topic","chat_mode":"topic"},
+                      {"chat_id":"oc_group","chat_mode":"group","group_message_type":"thread"}],
+            "has_more":false
+        }),
+    );
+    assert_eq!(
+        page["data"]["items"],
+        json!([
+            {"chatId":"oc_topic","chatType":"group","chatMode":"topic"},
+            {"chatId":"oc_group","chatType":"group","chatMode":"group","groupMessageType":"thread"}
+        ])
+    );
+}
+
+#[test]
+fn thread_history_and_reply_use_bound_ids_and_never_fall_back_to_chat() {
+    let mut p =
+        json!({"chatId":"oc_fixture","threadId":"omt_test","pageSize":20,"pageToken":"next"});
+    let plan = cli("listMessages", &p);
+    assert_eq!(
+        query(&plan),
+        json!({"container_id_type":"thread","container_id":"omt_test","sort_type":"ByCreateTimeDesc","card_msg_content_type":"user_card_content","page_size":20,"page_token":"next"})
+    );
+    let page = |m: V| envelope("listMessages", &p, json!({"items":[m],"has_more":false}));
+    assert_eq!(page(raw())["data"]["items"][0]["threadId"], "omt_test");
+    for (key, value) in [
+        ("chat_id", json!("oc_other")),
+        ("chat_id", V::Null),
+        ("thread_id", json!("omt_other")),
+        ("thread_id", V::Null),
+        ("thread_id", json!(123)),
+    ] {
+        let mut m = raw();
+        m[key] = value;
+        assert_eq!(page(m)["kind"], "protocol");
+    }
+    p["startTimeSec"] = json!(123);
+    assert!(build::plan("listMessages", &p).is_none());
+    let mut args = send();
+    args["replyInThread"] = json!(true);
+    args["threadId"] = json!("omt_test");
+    let reply = cli("replyText", &args);
+    assert_eq!(reply.args[2], "/open-apis/im/v1/messages/om_parent/reply");
+    assert_eq!(body(&reply)["reply_in_thread"], true);
+    assert!(body(&reply).get("thread_id").is_none());
+    assert!(build::plan("sendText", &args).is_none());
+    args["replyInThread"] = json!(false);
+    assert!(build::plan("replyText", &args).is_none());
+    args["replyInThread"] = json!(true);
+    for bad in ["omt_", "oc_other", "omt_../other"] {
+        args["threadId"] = json!(bad);
+        assert!(build::plan("replyText", &args).is_none());
+        assert!(
+            build::plan(
+                "listMessages",
+                &json!({"chatId":"oc_fixture","threadId":bad,"pageSize":10})
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn group_message_type_reads_only_the_matching_group_mode() {
+    let name = "groupMessageType";
+    let p = json!({"chatId":"oc_fixture"});
+    let plan = cli(name, &p);
+    assert!(!plan.write);
+    assert_eq!(
+        &plan.args[..5],
+        [
+            "api",
+            "GET",
+            "/open-apis/im/v1/chats/oc_fixture",
+            "--as",
+            "user"
+        ]
+    );
+    for mode in ["thread", "chat"] {
+        let response = envelope(
+            name,
+            &p,
+            json!({"chat_mode":"group","group_message_type":mode,"description":"private"}),
+        );
+        assert_eq!(
+            response["data"],
+            json!({"chatId":"oc_fixture","groupMessageType":mode})
+        );
+    }
+    for bad in [
+        json!({"chat_mode":"topic","group_message_type":"thread"}),
+        json!({"chat_mode":"group","group_message_type":"unsupported"}),
+        json!({"chat_mode":"group","group_message_type":"chat","chat_id":"oc_other"}),
+    ] {
+        assert_eq!(envelope(name, &p, bad)["kind"], "protocol");
+    }
+    assert!(build::plan(name, &json!({"chatId":"oc_other/elsewhere"})).is_none());
+}
+
+#[test]
 fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
     let plan = cli("listMessages", &history());
     assert_eq!(

@@ -77,7 +77,8 @@ impl Service {
             || policy["version"] != current["version"]
             || policy["enabled"] != true
             || yes(&policy["revoked"])
-            || action == Some("reply") && (yes(&policy["takenOver"]) || yes(&current["takenOver"]))
+            || action == Some("reply")
+                && (topic::taken_over(policy, task) || topic::taken_over(current, task))
             || deadline(policy) <= now
             || policy["modelConsent"] != true
             || policy["modelFingerprint"] != self.model["fingerprint"]

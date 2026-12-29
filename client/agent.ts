@@ -109,8 +109,10 @@ export function approvalFields(approval: AgentApproval, chatName: (id: string) =
   const target = string('chatId') || approval.chatId;
   const fields: ApprovalField[] = [{ label: '目标会话', value: `${chatName(target)} · ${target}` }];
   if (approval.toolName === 'messages_reply') {
+    if (string('threadId')) fields.push({label:'目标话题',value:string('threadId')});
     fields.push({ label: '最终发送正文', value: string('text'), multiline: true });
-    fields.push({ label: '回复关系', value: string('parentMessageId') ? `回复原会话消息 ${string('parentMessageId')}` : '在原会话发送新消息' });
+    fields.push({ label: '回复关系', value: string('threadId') ? `在原话题内回复消息 ${string('parentMessageId')}`
+      : string('parentMessageId') ? `回复原会话消息 ${string('parentMessageId')}` : '在原会话发送新消息' });
     if (strings('sourceDocumentIds').length) fields.push({ label: '将引用的资料', value: strings('sourceDocumentIds').map(id => documentSources[id] || id).join('\n'), multiline: true });
   } else if (approval.toolName === 'calendar_create') {
     fields.push({ label: '日程主题', value: string('summary') }, { label: '开始时间', value: string('startTime') }, { label: '结束时间', value: string('endTime') }, { label: '时区', value: string('timeZone') }, { label: '目标日历', value: string('calendarId') });

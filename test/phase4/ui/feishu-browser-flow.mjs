@@ -223,6 +223,7 @@ try {
   let queuedDraft;
   let focusRecovery;
   let reactionReview;
+  let topicHistory;
   let reauthorizations=0;
   const reactionScope='im:message.reactions:read';
   const dismissals = [];
@@ -252,6 +253,7 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    if (topicHistory && request.method==='data.messages') return local(topicHistory(request.params));
     if (reactionReview && ['snapshot','approvals.decide','tasks.inbox'].includes(request.method)) return local(reactionReview(request));
     // The archived JS service predates reactions. Project the native grant
     // without changing its saved scopes or opening a real authorization URL.
@@ -3047,6 +3049,92 @@ try {
   await dock.getByText(question,{exact:true}).waitFor();
   assert.equal(await cardQuick.count(),0);
   assert.equal(service.agent.storage.task(separate.taskId).status,'waiting_owner');
+  assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
+  // Native topic snapshots and filtered local pages. Do not pass these
+  // approvals to the archived, non-thread-aware JS worker.
+  await page.locator('.vs-error-banner button,.vs-notice-banner button').evaluateAll(buttons=>buttons.forEach(b=>b.click()));
+  const grouped=structuredClone(nativeView(service.snapshot()));
+  const channel={...grouped.chats.find(c=>c.chatId==='oc_group'),chatId:'oc_topics',name:'产品反馈',
+    chatType:'group',chatMode:'topic',selected:true,selectable:true,decision:'allowed',paused:false,
+    takenOver:true,actions:{read_context:true},activity:undefined};
+  grouped.chats=[channel];
+  grouped.agent.enabled=true;
+  grouped.agent.replySettings={scope:'both',delivery:'review'};
+  grouped.agent.policies=[{chatId:channel.chatId,policyId:'topics',version:1,enabled:true,takenOver:true,
+    autoUntil:Date.now()+60000,topicQuietUntil:{omt_1:Date.now()+60000},actions:['reply']}];
+  const topicMessages=['发布安排','采购流程'].map((threadTitle,i)=>({
+    threadId:'omt_'+i,threadTitle,chatId:channel.chatId,messageId:'om_child_'+i,rootId:'om_root_'+i,
+    source:'peer',msgType:'text',senderName:'林悦',text:['发布时间定了吗？','申请表在哪里？'][i],createTimeMs:clock-i,
+  }));
+  grouped.agent.tasks=topicMessages.map((m,i)=>({
+    taskId:'topic-'+i,businessKey:'inbox:topic-'+i,status:'waiting_owner',threadId:m.threadId,
+    chatId:m.chatId,source:{type:'message',messageIds:[m.messageId]},incoming:m.text,updatedAtMs:m.createTimeMs,
+  }));
+  grouped.agent.approvals=topicMessages.map((m,i)=>({
+    approvalId:'topic-draft-'+i,taskId:'topic-'+i,policyId:'topics',policyVersion:1,chatId:m.chatId,
+    status:'pending',expiresAtMs:Date.now()+60000,reason:'请核对并确认这条回复。',digest:'digest-'+i,toolName:'messages_reply',
+    arguments:{chatId:m.chatId,text:['周二发布。','我发你链接。'][i],parentMessageId:m.messageId,threadId:m.threadId},
+  }));
+  const topicReads=[];
+  topicHistory=({chatId,threadId,offset,limit})=>{
+    assert.equal(chatId,channel.chatId);
+    topicReads.push(threadId);
+    const messages=topicMessages.filter(m=>!threadId || threadId===m.threadId);
+    return {messages:messages.slice(offset,offset+limit),total:messages.length};
+  };
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
+  const topicDraft=page.getByRole('textbox',{name:'回复草稿'});
+  const visibleTopic=async i=>{
+    const m=topicMessages[i];
+    await page.locator('.history .msg.current').filter({hasText:m.text}).waitFor();
+    assert.equal(await page.locator('.history .msg').count(),1);
+    assert.match(await dock.innerText(),new RegExp('回复到话题「'+m.threadTitle+'」'));
+    assert.equal(topicReads.at(-1),m.threadId);
+    assert.ok(await button('重新起草').isEnabled());
+  };
+  await visibleTopic(0);
+  assert.equal(await page.locator('.detail-title .tag').innerText(),'话题群');
+  await topicDraft.fill('周二下午发布。');
+  await click('下一项');
+  await visibleTopic(1);
+  assert.equal(await topicDraft.inputValue(),'我发你链接。');
+  assert.equal(await page.locator('.detail-title .identity small').innerText(),'此话题的新回复发送前由你确认');
+  await click('审阅回复');
+  await dialog.getByText('采购流程 · omt_1').waitFor();
+  await dialog.getByText('在原话题内回复消息 om_child_1').waitFor();
+  await click('稍后决定');
+  await dialog.waitFor({state:'hidden'});
+  await click('全群消息');
+  await page.getByRole('combobox',{name:'按话题查看'}).click();
+  assert.equal(await topicDraft.count(),0);
+  assert.equal(await page.locator('.history .topic-link').count(),2);
+  await page.screenshot({path:join(work,'topic-picking.png'),animations:'disabled'});
+  await page.getByRole('option',{name:'发布安排'}).click();
+  await visibleTopic(0);
+  assert.equal(await topicDraft.inputValue(),'周二下午发布。');
+  assert.doesNotMatch(await page.locator('.detail-title .identity small').innerText(),/新回复发送前|由你回复/);
+  await click('全群消息');
+  await page.locator('.history .topic-link').filter({hasText:'采购流程'}).click();
+  await visibleTopic(1);
+  await click('上一项');
+  await visibleTopic(0);
+  Object.assign(channel,{chatMode:'group',groupMessageType:'thread'});
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
+  await page.locator('.detail-title .tag').filter({hasText:'群聊 · 话题模式'}).waitFor();
+  assert.ok(await page.locator('.vc-thread').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.screenshot({path:join(work,'topics.png'),animations:'disabled'});
+  // Once both turns are handled, switching records still scopes the history.
+  grouped.agent.approvals=[];
+  grouped.agent.tasks.forEach(t=>Object.assign(t,{status:'completed',reason:'已回复'}));
+  grouped.data.taskCount=grouped.agent.tasks.length;
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
+  await click('已处理');
+  await click('2 条处理记录');
+  await dialog.locator('.vc-records button').filter({hasText:topicMessages[1].text}).click();
+  await page.locator('.history .msg.current').filter({hasText:topicMessages[1].text}).waitFor();
+  assert.equal(await page.locator('.history .msg').count(),1);
+  assert.equal(topicReads.at(-1),topicMessages[1].threadId);
+  assert.equal(await topicDraft.count(),0);
   assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
