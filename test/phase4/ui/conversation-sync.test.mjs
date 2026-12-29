@@ -1143,6 +1143,7 @@ test('only supported owner edits recover once. External approvals, grants and de
     ['tasks.control',{taskId:draft.taskId,action:'resume'},false],
     ['tasks.create',{chatId,title:'新委托'},false],
     ['agent.focusAction',{itemId:'f1',action:'draft',version:2},false],
+    ['agent.focusAction',{itemId:'f1',action:'delete',version:2},false],
     ['model.delete',{},false],['data.eraseAll',{confirm:'ERASE_ALL_LOCAL_DATA'},false],
   ];
   for(const [method,params,retry,change] of scenarios)for(const altered of change?[false,true]:[false]){

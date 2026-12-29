@@ -20,6 +20,12 @@ static DATE: LazyLock<Regex> =
 fn excerpt(t: &V, len: usize) -> String {
     s(t).chars().take(len).collect()
 }
+fn prior_context(x: &V) -> V {
+    json!({"topic":x["topic"],"status":x["status"],"summary":excerpt(&x["summary"],96),"tracking":x["tracking"]})
+}
+fn feedback_reason(x: &V) -> String {
+    excerpt(&x["reason"], 60)
+}
 fn nfkc(t: &V) -> String {
     icu_normalizer::ComposingNormalizer::new_nfkc()
         .normalize(s(t))
@@ -578,7 +584,7 @@ impl Service {
             add(
                 &mut data,
                 "feedback",
-                json!({"topic":x["topic"],"reason":excerpt(&x["reason"],60),"result":if yes(&x["ignored"]){"ignore"}else{s(&x["feedback"])}}),
+                json!({"topic":x["topic"],"reason":feedback_reason(x),"result":if yes(&x["ignored"]){"ignore"}else{s(&x["feedback"])}}),
             )
         }
         let input = [&r["role"], &r["instruction"]]
@@ -621,11 +627,7 @@ impl Service {
             )
         }
         for x in prior.iter().filter(|x| !yes(&x["ignored"])).take(10) {
-            add(
-                &mut data,
-                "prior",
-                json!({"topic":x["topic"],"status":x["status"],"summary":excerpt(&x["summary"],96),"tracking":x["tracking"]}),
-            )
+            add(&mut data, "prior", prior_context(x))
         }
         let prior = all.partition_point(|x| by_time(x, &fresh[0]).is_lt());
         for m in &all[prior.saturating_sub(5)..prior] {
@@ -753,14 +755,17 @@ impl Service {
                 } else if yes(&old["tracking"]) && x["level"] == "info" {
                     x["level"] = json!("important")
                 }
-                let mut sources = items(&old["sources"]).to_vec();
+                // A deleted card still carries the watch preferences and version.
+                // New evidence starts a fresh card, including its urgent alert.
+                let live = if yes(&old["deleted"]) { &V::Null } else { old };
+                let mut sources = items(&live["sources"]).to_vec();
                 for m in cited {
                     if !sources.contains(&m["messageId"]) {
                         sources.push(m["messageId"].clone())
                     }
                 }
                 sources.drain(..sources.len().saturating_sub(24));
-                if !old.is_null()
+                if !live.is_null()
                     && [
                         "level",
                         "summary",
@@ -770,7 +775,7 @@ impl Service {
                         "title",
                     ]
                     .iter()
-                    .all(|k| old[k] == x[k])
+                    .all(|k| live[k] == x[k])
                 {
                     continue;
                 }
@@ -791,7 +796,7 @@ impl Service {
                     params![a, c, day, id, update.to_string()],
                 )?;
                 updates.push(id);
-                notify |= yes(&r["notify"]) && update["level"] == "urgent" && old["level"] != "urgent";
+                notify |= yes(&r["notify"]) && update["level"] == "urgent" && live["level"] != "urgent";
             }
             self.focus_transition(batch, "")?;
             Ok(json!({"updates":updates,"notify":notify}))
@@ -846,16 +851,17 @@ impl Service {
             ))?
             .query_map(params![a, chats], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let (table, day) = if p["day"] == "" {
-            ("focus_items", "")
+        let live = "AND json_extract(data,'$.deleted') IS NOT 1";
+        let (table, selection) = if p["day"] == "" {
+            ("focus_items", live)
         } else {
             ("focus_daily", "AND day=?4")
         };
         let sql = format!(
-            "SELECT data FROM {table} {filter} {day} ORDER BY json_extract(data,'$.ignored'),json_extract(data,'$.seen'),CASE json_extract(data,'$.level') WHEN 'urgent' THEN 0 WHEN 'important' THEN 1 ELSE 2 END,json_extract(data,'$.at') DESC,item LIMIT 41 OFFSET ?3"
+            "SELECT data FROM {table} {filter} {selection} ORDER BY json_extract(data,'$.ignored'),json_extract(data,'$.seen'),CASE json_extract(data,'$.level') WHEN 'urgent' THEN 0 WHEN 'important' THEN 1 ELSE 2 END,json_extract(data,'$.at') DESC,item LIMIT 41 OFFSET ?3"
         );
         let offset = n(&p["offset"]);
-        let mut rows = if day.is_empty() {
+        let mut rows = if p["day"] == "" {
             self.focus_rows(&sql, params![a, chats, offset])?
         } else {
             self.focus_rows(&sql, params![a, chats, offset, s(&p["day"])])?
@@ -871,7 +877,7 @@ impl Service {
             x["related"] = json!([]);
             if !s(&x["key"]).is_empty() && linked.contains(&x["chatId"]) {
                 let sql = format!(
-                    "SELECT json_object('chatId',chat,'itemId',item,'title',json_extract(data,'$.title'),'status',json_extract(data,'$.status')) FROM focus_items {filter} AND chat<>?3 AND json_extract(data,'$.key')=?4 AND json_extract(data,'$.ignored')=0 ORDER BY at DESC LIMIT 5"
+                    "SELECT json_object('chatId',chat,'itemId',item,'title',json_extract(data,'$.title'),'status',json_extract(data,'$.status')) FROM focus_items {filter} {live} AND chat<>?3 AND json_extract(data,'$.key')=?4 AND json_extract(data,'$.ignored')=0 ORDER BY at DESC LIMIT 5"
                 );
                 x["related"] = V::Array(self.focus_rows(
                     &sql,
@@ -896,6 +902,7 @@ impl Service {
             )?
         };
         if x.is_null()
+            || yes(&x["deleted"])
             || !self
                 .focus_visible(&a)?
                 .iter()
@@ -923,13 +930,50 @@ impl Service {
         }
         Ok(json!({"item":x,"messages":messages}))
     }
+    fn delete_focus_update(&self, a: &str, x: &V) -> Result<V> {
+        if yes(&x["ignored"]) {
+            return fail("conflict", "请先恢复此事项。");
+        }
+        // Preserve the exact model context, explicit preferences and references
+        // needed by existing drafts. Do not retain a renderable card or reuse
+        // its version when the same topic gets another update.
+        let mut state = merged(
+            prior_context(x),
+            &json!({
+                "itemId":x["itemId"],"chatId":x["chatId"],"ruleId":x["ruleId"],
+                "threadId":x["threadId"],"key":x["key"],"at":x["at"],"sources":x["sources"],
+                "version":n(&x["version"])+1,"deleted":true,"seen":true,"ignored":false,
+                "feedback":x["feedback"]
+            }),
+        );
+        if !x["feedback"].is_null() {
+            state["reason"] = json!(feedback_reason(x));
+        }
+        self.atomic(|| {
+            // Actions such as "seen" advance the live version only. The
+            // original timestamp identifies the matching daily snapshot.
+            self.db.execute(
+                "DELETE FROM focus_daily WHERE account=? AND chat=? AND item=? AND json_extract(data,'$.at')=?",
+                params![a, s(&x["chatId"]), s(&x["itemId"]), n(&x["at"])],
+            )?;
+            self.focus_save_item(a, &state)?;
+            Ok(state)
+        })
+    }
     pub(crate) fn focus_action(&self, p: &V) -> Result<V> {
         let action = s(&p["action"]);
         if !stable_id(&p["itemId"])
             || !matches!(p["version"].as_u64(), Some(1..=9_007_199_254_740_991))
             || !matches!(
                 action,
-                "seen" | "track" | "ignore" | "useful" | "irrelevant" | "restore" | "draft"
+                "seen"
+                    | "track"
+                    | "ignore"
+                    | "useful"
+                    | "irrelevant"
+                    | "restore"
+                    | "draft"
+                    | "delete"
             )
         {
             return fail("validation", "请选择有效的关注操作。");
@@ -937,6 +981,7 @@ impl Service {
         let a = self.active_key()?;
         let mut x = self.focus_item(&a, s(&p["itemId"]))?;
         if x.is_null()
+            || yes(&x["deleted"])
             || x["version"] != p["version"]
             || !self
                 .focus_visible(&a)?
@@ -957,6 +1002,7 @@ impl Service {
                 }
                 return Ok(x);
             }
+            "delete" => return self.delete_focus_update(&a, &x),
             "seen" => x["seen"] = json!(true),
             "track" => {
                 x["tracking"] = json!(!yes(&x["tracking"]));
@@ -967,12 +1013,13 @@ impl Service {
                 x["seen"] = x["ignored"].clone();
                 x["tracking"] = json!(false)
             }
-            _ => {
+            "useful" | "irrelevant" => {
                 x["feedback"] = json!(action);
                 if action == "irrelevant" {
                     x["seen"] = json!(true)
                 }
             }
+            _ => return fail("validation", "请选择有效的关注操作。"),
         }
         x["version"] = json!(n(&x["version"]) + 1);
         self.focus_save_item(&a, &x)?;
