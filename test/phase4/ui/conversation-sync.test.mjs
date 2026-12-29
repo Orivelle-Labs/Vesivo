@@ -522,12 +522,12 @@ test('a held draft names the actual blocker and keeps its send and review guards
   assert.equal(client.connectionOpen,false);
 });
 
-function decisionFixture(t) {
+function decisionFixture(t,question={}) {
   const {client,initial,draft}=replyFixture(t);
   initial.agent.policies[0].takenOver=initial.chats[0].takenOver=false;
   initial.agent.replySettings.delivery='auto';
   Object.assign(initial.agent.tasks[0],{businessKey:'inbox:turn',ownerReview:undefined,
-    source:{type:'message',messageIds:['om_decide']},question:'你想怎么回应？',suggestions:[' 表示理解 ','先问原因','其他']});
+    source:{type:'message',messageIds:['om_decide']},question:'你想怎么回应？',suggestions:[' 表示理解 ','先问原因','其他'],...question});
   client.snapshot=initial;
   const render=reviewRenderer(client),calls=[];
   client.call=async(method,params)=>{calls.push([method,params]);return true;};
@@ -539,17 +539,17 @@ test('a suggested direction requests one draft without prefilling an answer or a
   client.snapshot={...initial,runtime:{...initial.runtime,paused:true}};
   const paused=view();
   assert.match(await paused.html(),/<button[^>]*disabled[^>]*>表示理解<\/button>/);
-  await paused.ui.chooseDirection('表示理解');
+  await paused.ui.act('answer','表示理解');
   client.snapshot=initial;
   const {ui,html}=view();
   const shown=await html();
   assert.doesNotMatch(shown,/<textarea|>起草回复<|aria-pressed/);
   assert.equal(shown.match(/>其他<\/button>/g)?.length,1);
-  await ui.chooseDirection('其他');
+  await ui.act('answer','其他');
   assert.deepEqual(calls,[]);
-  const first=ui.chooseDirection('表示理解');
+  const first=ui.act('answer','表示理解');
   assert.deepEqual(client.decisionNotes,{});
-  await ui.chooseDirection('先问原因');
+  await ui.act('answer','先问原因');
   await first;
   assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'表示理解'}]]);
 });
@@ -570,12 +570,39 @@ test('other accepts only a nonblank answer and keeps it on failure until a choic
   assert.equal(client.decisionNotes[key],'  我先问问同事  ');
   assert.match(await view().html(),/<textarea/);
   client.call=success;
-  await ui.chooseDirection('先问原因');
+  await ui.act('answer','先问原因');
   assert.deepEqual(calls,[
     ['tasks.inbox',{...draft,action:'answer',note:'我先问问同事'}],
     ['tasks.inbox',{...draft,action:'answer',note:'先问原因'}],
   ]);
   assert.equal(client.decisionNotes[key],undefined);
+});
+
+test('a fact choice submits only the explicit answer and never approves delivery',async t=>{
+  const {client,draft,calls,view}=decisionFixture(t,{questionKind:'fact',question:'你到了吗？',suggestions:['到了',' 没到 ','其它']});
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/实际情况.*到了.*没到.*其他/s);
+  assert.doesNotMatch(shown,/<textarea|>起草回复<|aria-pressed|其它/);
+  await ui.act('answer','其它');
+  await ui.act('answer','其他');
+  assert.deepEqual(calls,[]);
+  await Promise.all([ui.act('answer','没到'),ui.act('answer','到了')]);
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'没到'}]]);
+  assert.deepEqual(client.decisionNotes,{});
+});
+
+test('a fact question without usable choices accepts free text immediately',async t=>{
+  const {client,draft,calls,view}=decisionFixture(t,{questionKind:'fact',question:'你在哪儿？',suggestions:[' ','其他']});
+  const {ui,html}=view();
+  const shown=await html();
+  assert.doesNotMatch(shown,/class="directions"/);
+  assert.match(shown,/<textarea[^>]*placeholder="填写实际情况"/);
+  await ui.act('answer');
+  assert.deepEqual(calls,[]);
+  client.decisionNotes[client.queue.decisions[0].key]='  还在路上  ';
+  await ui.act('answer');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'还在路上'}]]);
 });
 
 function reactionFixture(t,emojiType='OK') {

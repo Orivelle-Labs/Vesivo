@@ -228,6 +228,7 @@ try {
   const dismissals = [];
   const confirmations = [];
   const broadcastActions = [];
+  const factAnswers = [];
   const replyChanges = [];
   let showingBroadcast = false;
   const deletions = [], scopeChanges = [];
@@ -402,6 +403,13 @@ try {
     if (request.method==='tasks.inbox' && request.params.taskId==='broadcast-choice') {
       assert.equal(request.expectedRevision,service.revision);
       broadcastActions.push(request.params);
+      return local(nativeView(service.snapshot()));
+    }
+    // Fact questions exist only in the native service. Capture the answer
+    // without advancing the archived worker's unrelated scheduling question.
+    if (request.method==='tasks.inbox' && request.params.taskId==='missing-fact') {
+      assert.equal(request.expectedRevision,service.revision);
+      factAnswers.push(request.params);
       return local(nativeView(service.snapshot()));
     }
     if (request.method==='tasks.inbox' && request.params.taskId==='quick-before-draft') {
@@ -2209,30 +2217,56 @@ try {
   // The same owner input flow must never select an answer for a missing fact.
   const missingFact=structuredClone(suggested);
   const factTask=missingFact.agent.tasks.find(t=>t.source.messageIds.includes('om_decide'));
-  Object.assign(factTask,{questionKind:'fact',question:'你去税务了吗？',incoming:'你是不是去税务了',
+  Object.assign(factTask,{taskId:'missing-fact',questionKind:'fact',question:'你去税务了吗？',incoming:'你是不是去税务了',
     suggestions:['去了','没去'],informationVersion:factTask.informationVersion+1});
   await page.evaluate(s=>globalThis.pushState(s),missingFact);
   const factsBox=page.getByRole('group',{name:'实际情况'});
   await factsBox.waitFor();
-  assert.equal(await factsBox.locator('[aria-pressed=true]').count(),0);
-  assert.equal(await noteEditor.inputValue(),'');
-  assert.ok(await button('起草回复').isDisabled());
+  assert.deepEqual(await factsBox.getByRole('button').allInnerTexts(),['去了','没去','其他']);
+  assert.equal(await factsBox.locator('[aria-pressed]').count(),0);
+  assert.equal(await noteEditor.count(),0);
+  assert.equal(await button('起草回复').count(),0);
+  const approvalsBeforeFact=approvalCount();
+  await click('没去');
+  await factsBox.waitFor({state:'hidden'});
+  assert.deepEqual(factAnswers,[{taskId:'missing-fact',version:factTask.informationVersion,action:'answer',note:'没去'}]);
+  factTask.informationVersion++;
+  await page.evaluate(s=>globalThis.pushState(s),missingFact);
+  await factsBox.waitFor();
+  await page.setViewportSize({width:1248,height:900});
   await nav('概览');
   await page.getByText('待你补充',{exact:true}).first().waitFor();
   await page.screenshot({path:join(work,'owner-fact-overview.png'),animations:'disabled'});
   await click('补充信息');
   await dialog.getByText('你去税务了吗？',{exact:true}).waitFor();
+  assert.equal(await noteEditor.count(),0);
+  assert.equal(await button('起草回复').count(),0);
   await page.screenshot({path:join(work,'owner-fact-question.png'),animations:'disabled'});
-  await click('没去');
-  assert.equal(await noteEditor.inputValue(),'没去');
-  await noteEditor.fill('我还在路上');
-  assert.equal(await factsBox.locator('[aria-pressed=true]').count(),0);
+  await click('其他');
+  assert.ok(await noteEditor.evaluate(el=>el===document.activeElement));
+  assert.equal(await noteEditor.inputValue(),'');
+  assert.equal(await noteEditor.getAttribute('placeholder'),'填写实际情况');
+  await noteEditor.fill('   ');
+  assert.ok(await button('起草回复').isDisabled());
+  await noteEditor.fill(' 我还在路上 ');
   assert.ok(await button('起草回复').isEnabled());
+  assert.equal(factAnswers.length,1);
+  await screenshot('owner-fact-other');
+  const layout=await noteEditor.evaluate(el=>{
+    const box=el.getBoundingClientRect(),style=getComputedStyle(el);
+    return {height:box.height,lineHeight:style.lineHeight,margin:parseFloat(style.marginBottom),
+      gap:el.nextElementSibling.getBoundingClientRect().top-box.bottom};
+  });
+  assert.ok(Math.abs(layout.gap-layout.margin)<1);
+  writeFileSync(join(work,'owner-fact-layout.json'),JSON.stringify(layout));
+  await click('起草回复');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(factAnswers.length,2);
+  assert.deepEqual(factAnswers[1],{taskId:'missing-fact',version:factTask.informationVersion,action:'answer',note:'我还在路上'});
+  assert.equal(approvalCount(),approvalsBeforeFact);
   assert.equal(sends.length,1);assert.equal(modelRequests.length,8);
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await nav('会话');
-  await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
-  await page.setViewportSize({width:1248,height:900});
+  assert.equal(await noteEditor.inputValue(),'');
   await nav('概览');await click('处理来信');
   assert.equal(await button('周三下午').count(),0);
   assert.ok(await button('起草回复').isDisabled());
