@@ -11,11 +11,13 @@ import { useUpdates } from './stores/updates';
 import { useClientStore } from './stores/client';
 import { useMenubar } from './menubar';
 import { useLaunch } from './composables/useLaunch';
+import { useBrandMotion } from './composables/useBrandMotion';
 import { useSelectionIndicator } from './composables/useSelectionIndicator';
 
 const client = useClientStore();
 const route = useRoute();
 const { launching, canvas: launchMark } = useLaunch();
+const brandMark = useBrandMotion(launching);
 const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
@@ -69,7 +71,10 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       <aside ref="sidebar" class="vs-sidebar">
         <div v-if="!client.isWindows" class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
         <div class="vs-brand" data-tauri-drag-region>
-          <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
+          <div ref="brandMark" class="vs-brand-mark" data-tauri-drag-region aria-hidden="true">
+            <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
+            <svg viewBox="0 0 320 320" fill="#0b4a80"><path /></svg>
+          </div>
           <span>Vesivo</span>
         </div>
         <nav class="vs-nav" aria-label="主导航">

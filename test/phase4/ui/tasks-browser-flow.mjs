@@ -47,7 +47,7 @@ let work=[
   ...Array.from({length:98},(_,i)=>task('done'+i,'已完成样例 '+i,3,'已核对。',null,{status:'completed',updatedAtMs:now-i*60000})),
   task('tail','跨页检索回归',3,'最后一页的任务',null,{status:'completed',updatedAtMs:at(16,30,-1)})
 ];
-state.agent.approvals=[{approvalId:'draft-id',taskId:'notice',chatId:'oc_4',toolName:'messages_reply',arguments:{chatId:'oc_4',text:draft,sourceDocumentIds:[]},
+state.agent.approvals=[{approvalId:'draft-id',callId:'send-notice',taskId:'notice',chatId:'oc_4',toolName:'messages_reply',arguments:{chatId:'oc_4',text:draft,sourceDocumentIds:[]},
   policyVersion:1,digest:'first',expiresAtMs:now+3600000,status:'pending',reason:'请核对并确认这条回复。'}];
 state.data.bodyCount=8;
 function snapshot() {
@@ -174,6 +174,13 @@ try {
   };
   await page.goto('https://vesivo.test/#/tasks');
   await page.getByText('林悦',{exact:true}).waitFor();
+  const mark=el('.vs-brand-mark');
+  await mark.evaluate(host=>{
+    window.nods=0;
+    new MutationObserver(()=>{ if(host.dataset.motion==='nod') window.nods++; })
+      .observe(host,{attributes:true,attributeFilter:['data-motion']});
+  });
+  const nods=()=>page.evaluate(()=>window.nods);
   await shot('tasks');
   assert.equal(await el('.vt .task').count(),4);
   assert.deepEqual(reads,[0,100]);
@@ -307,6 +314,7 @@ try {
   } finally { completing.resolve(); completing=undefined; }
   await el('.snack').getByText(/已标记完成/).waitFor();
   assert.equal(await dialog.getByLabel('任务标题').inputValue(),'尚未提交的新任务');
+  assert.equal(await nods(),0,'automatic completion and a late receipt while typing stay quiet');
   await click('取消',dialog);
   assert.equal(await el('.vt .task').count(),3);
   await undoLast();
@@ -342,6 +350,7 @@ try {
   assert.deepEqual(mutations.slice(-2).map(m=>[m.method,m.action]),[['tasks.local','pause'],['tasks.local','resume']]);
   await click('标记完成',el('.foot'));
   await el('.snack').getByText(/已标记完成/).waitFor();
+  assert.equal(await nods(),1,'manual completion gives one nod');
   await tab('done');await click('查看 周五整理测试结果');await click('重新打开');
   await heading('周五整理测试结果');
   assert.equal(await el('[data-tab="todo"]').getAttribute('aria-pressed'),'true');
@@ -397,6 +406,15 @@ try {
   await click('确认发送',dialog);
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(mutations.at(-1),{method:'approvals.decide',approvalId:'draft-id',decision:'approve',replyText:changedDraft,review:true});
+  assert.equal(await nods(),1,'approval alone only queues the message');
+  const notice=work.find(t=>t.taskId==='notice');
+  notice.steps=[{stepId:'send-notice',name:'messages_reply',status:'completed',result:{status:'verified'}}];
+  notice.status='completed';
+  state.agent.workVersion++;
+  await push();
+  await el('.vs-brand-mark[data-motion="nod"]').waitFor({state:'detached'});
+  await push();
+  assert.equal(await nods(),2,'the verified write gives one nod across repeated state events');
   const delegated=work.at(-1);
   Object.assign(delegated,{status:'waiting_owner',question:'这次要调整交付范围吗？',informationVersion:7,suggestions:['保持原范围','先了解新增需求']});
   state.agent.workVersion++;

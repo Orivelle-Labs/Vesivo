@@ -11,6 +11,7 @@ import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
+import { observeCompletions } from '../../../client/completion-feedback.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -329,6 +330,75 @@ function holdRequests() {
   }));
   return requests;
 }
+
+test('only confirmed writes with a new, matching verified step give completion feedback once',async t=>{
+  const {client,initial,a}=timedReplyFixture(t);
+  const requests=holdRequests();
+  let count=0;
+  t.after(observeCompletions(client,()=>count++));
+  const decide=()=>client.call('approvals.decide',{approvalId:a.approvalId,decision:'approve'});
+  const receipt={stepId:a.callId,name:'messages_reply',status:'completed',result:{status:'verified'}};
+  const update=(steps,approval,revision=client.snapshot.revision+1)=>({
+    ...initial,revision,agent:{...initial.agent,approvals:approval?[approval]:[],tasks:[{...initial.agent.tasks[0],steps}]}
+  });
+  const first=decide();
+  requests[0].finish(update([], {...a,status:'approved'}));
+  await first;
+  const other={...receipt,stepId:'another-send'};
+  client.snapshot=update([other,{...receipt,status:'unknown'}]);
+  client.snapshot=update([{...receipt,result:{status:'accepted'}}]);
+  client.snapshot=update([{...receipt,name:'messages_react'}]);
+  assert.equal(count,0,'approval, activity in another turn and unverified writes stay quiet');
+  client.snapshot=update([receipt]);
+  client.snapshot=update([receipt]);
+  assert.equal(count,1);
+  const reaction={...a,toolName:'messages_react',callId:'reaction'};
+  client.snapshot=update([receipt],reaction);
+  const second=decide();
+  const queued=update([receipt]);
+  client.snapshot=update([{...receipt,stepId:reaction.callId,name:reaction.toolName}],null,queued.revision+1);
+  assert.equal(count,1,'wait for the actual decision to succeed even when the state event arrived early');
+  requests[1].finish(queued);
+  await second;
+  assert.equal(count,2);
+  client.snapshot=update([],a);
+  const third=decide();
+  requests[2].finish(update([]));
+  await third;
+  client.snapshot={...update([receipt]),connection:{...initial.connection,sessionId:'other'}};
+  client.snapshot=update([receipt]);
+  assert.equal(count,2,'an old session cannot animate a new one');
+  assert.equal(requests.length,3,'receipt observation never issues an extra request');
+  client.snapshot=update([],a);
+  mockIPC((_,{request})=>({requestId:request.requestId,ok:false,revision:client.snapshot.revision,error:{kind:'permission'}}));
+  await decide();
+  client.snapshot=update([receipt]);
+  assert.equal(count,2,'a rejected decision cannot arm a later success animation');
+});
+
+test('only the requested completion, while the same observer is active, gives task feedback',async t=>{
+  const {client,initial}=timedReplyFixture(t);
+  let count=0;
+  const stop=observeCompletions(client,()=>count++);
+  const requests=holdRequests();
+  const finish=async(method,action,taskId)=>{
+    const call=client.call(method,{action,taskId:'target',...(method==='tasks.local'?{version:'a'.repeat(64)}:{})});
+    requests.at(-1).finish({...initial,revision:client.snapshot.revision+1,taskChange:{taskId}});
+    await call;
+  };
+  await finish('tasks.local','remove','target');
+  await finish('tasks.local','complete','other');
+  await finish('tasks.control','pause');
+  assert.equal(count,0);
+  await finish('tasks.local','complete','target');
+  await finish('tasks.control','complete');
+  assert.equal(count,2);
+  const pending=finish('tasks.local','complete','target');
+  stop();
+  await pending;
+  await finish('tasks.control','complete');
+  assert.equal(count,2);
+});
 
 test('independent inbox decisions release their own buttons even when the newer reply arrives first',async t=>{
   const {client,initial,chatId,draft}=replyFixture(t);
