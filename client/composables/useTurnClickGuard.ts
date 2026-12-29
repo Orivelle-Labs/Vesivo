@@ -4,7 +4,7 @@
 export function useTurnClickGuard() {
   let last: {key:string; at:number; x:number; y:number} | undefined;
   return (event:MouseEvent, key:string) => {
-    if (!event.detail || !(event.target as Element).closest('.primary, .draft-actions button')) {
+    if (!event.detail || !(event.target as Element).closest('.primary, .draft-actions button, .directions button')) {
       // An explicit navigation, edit or keyboard activation ends the gesture.
       last = undefined;
       return;
