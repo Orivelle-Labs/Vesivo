@@ -1,6 +1,6 @@
 use super::*;
 
-fn setup(root: &Scratch, h: &Arc<Mock>, mode: &str) -> (Service, String) {
+pub(super) fn setup(root: &Scratch, h: &Arc<Mock>, mode: &str) -> (Service, String) {
     let mut v = connected(root, h);
     let mut group = oracle()["directory"][1].clone();
     group["chatMode"] = json!(mode);
@@ -58,6 +58,7 @@ fn group_detail_is_lazy_cached_and_optional_for_thread_isolation() {
         h.push(page(json!([peer("om_plain", 1_000)])));
         v.read_window(&g, CHAT).unwrap();
         assert!(h.calls("groupMessageType").is_empty());
+        assert!(v.snapshot().unwrap()["chats"][0]["hasTopics"].is_null());
         h.advance(31_000);
         h.push(page(json!([topic("om_a", "omt_a", 40_000)])));
         h.push(page(json!([reply("om_child", "omt_a", "om_a", 41_000)])));
@@ -76,6 +77,11 @@ fn group_detail_is_lazy_cached_and_optional_for_thread_isolation() {
         assert_eq!(h.calls("groupMessageType").len(), 1);
         let rows = v.list_messages(CHAT, None).unwrap();
         assert_eq!(rows.iter().filter(|m| m["threadId"] == "omt_a").count(), 3);
+        if !available {
+            assert_eq!(v.snapshot().unwrap()["chats"][0]["hasTopics"], true);
+            call(&mut v, "reading.revoke", json!({"grantId":g}));
+            assert!(v.snapshot().unwrap()["chats"][0]["hasTopics"].is_null());
+        }
     }
 }
 
@@ -453,7 +459,7 @@ fn creating_thread_indexes_on_an_old_store_leaves_damaged_rows_to_the_owner() {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(store::SCHEMA).unwrap();
     db.execute_batch(
-        "DROP INDEX messages_by_thread; DROP INDEX thread_scans;
+        "DROP INDEX messages_by_thread; DROP INDEX thread_scans; DROP INDEX mentions_by_thread;
          INSERT INTO messages VALUES ('key','om_a','oc_a','{bad',1,0,0);
          INSERT INTO sync_runs (account_key,chat_id,summary_json) VALUES ('key','oc_a','{bad');",
     )

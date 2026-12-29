@@ -21,6 +21,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 const { useClientStore } = await import('../../../client/stores/client.ts');
 const { useLocalPage } = await import('../../../client/composables/useLocalPage.ts');
 const { useConversationHistory } = await import('../../../client/conversation-history.ts');
+const { useTopicDirectory } = await import('../../../client/composables/useTopicDirectory.ts');
 hook.deregister();
 
 function reviewFixture(t) {
@@ -85,6 +86,94 @@ test('topic paging discards stale and misrouted rows and never acknowledges the 
   assert.deepEqual(pages[4].params,{chatId,offset:0,limit:30});
   pages[4].finish(page('omt_a','om_all'));await settle();
   assert.deepEqual(writes,[['chats.markRead',{chatId,activityId:'batch'}]]);
+});
+
+test('the topic directory searches beyond the current page and isolates filters, stale pages and logins',async t=>{
+  const client=reviewFixture(t), profile='vesivo-owned-v1';
+  const group={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed'};
+  client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true},
+    chats:[{...group,chatId:'oc_a',chatMode:'topic'},{...group,chatId:'oc_b',groupMessageType:'thread'},
+      {...group,chatId:'oc_c',hasTopics:true},{...group,chatId:'oc_plain'},{...group,chatId:'oc_excluded',hasTopics:true,selected:false}]};
+  const calls=[];
+  client.call=async(method,params,{isCurrent})=>new Promise(finish=>calls.push({method,params,isCurrent,finish}));
+  const scope=Vue.effectScope(),dir=scope.run(useTopicDirectory);
+  t.after(()=>scope.stop());
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const page=(offset,...ids)=>({topics:ids.map(threadId=>({threadId})),total:8,offset,counts:{all:8,at:1,pending:2,mine:1}});
+  dir.open('oc_a','omt_8');
+  assert.deepEqual(dir.groups.map(g=>g.chatId),['oc_a','oc_b','oc_c']);
+  assert.deepEqual(calls[0].params,{chatId:'oc_a',filter:'all',threadId:'omt_8',limit:6});
+  calls[0].finish(page(6,'omt_7','omt_8'));await settle();
+  assert.equal(dir.thread,'omt_8');
+  dir.move(-1);
+  assert.equal(calls[1].params.offset,0);
+  calls[1].finish(page(0,'omt_1'));await settle();
+  dir.find(' 登录 ');
+  await new Promise(resolve=>setTimeout(resolve,210));
+  assert.deepEqual(calls[2].params,{chatId:'oc_a',filter:'all',query:'登录',limit:6,offset:0});
+  calls[2].finish(page(0,'omt_8'));await settle();
+  assert.equal(dir.term,'登录');
+  dir.allMessages();assert.equal(dir.thread,'');assert.equal(dir.term,'');
+  dir.choose('omt_8');assert.equal(dir.term,'登录');
+  dir.find(dir.query,'at');
+  assert.deepEqual(calls[3].params,{chatId:'oc_a',filter:'at',threadId:'omt_8',limit:6,query:'登录'});
+  dir.open('oc_b');
+  assert.equal(calls[3].isCurrent(),false);
+  assert.equal(dir.thread,'');assert.equal(dir.query,'');assert.equal(dir.filter,'all');
+  calls[4].finish(page(0,'omt_new'));await settle();
+  calls[3].finish(page(0,'omt_late'));await settle();
+  assert.equal(dir.thread,'omt_new');
+  dir.find('超'.repeat(81));
+  assert.match(dir.queryError,/80/);assert.equal(calls.length,5);
+  dir.find('','mine');
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,sessionId:'reconnected'}};
+  calls[5].finish(page(0,'omt_wrong'));await settle();
+  assert.equal(dir.page,undefined);assert.equal(dir.thread,'');assert.equal(dir.chat,undefined);
+  assert.ok(calls.every(c=>c.method==='data.topics'));
+});
+
+test('search matches use their own offset and wrap both ways without moving the approval anchor',async t=>{
+  let app;
+  t.after(()=>app?.unmount());
+  const client=reviewFixture(t),profile='vesivo-owned-v1';
+  client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
+  globalThis.window.addEventListener=globalThis.window.removeEventListener=()=>{};
+  const chatId='oc_topics',threadId='omt_thread',calls=[],query=Vue.ref('登录'),target=Vue.ref('om_source');
+  const page=(offset,...ids)=>({messages:ids.map(messageId=>({chatId,threadId,messageId})),total:90,offset});
+  client.call=async(method,params)=>new Promise(finish=>calls.push({method,params,finish}));
+  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
+  let history;
+  app=renderer.createApp({setup(){
+    history=useConversationHistory(Vue.ref({chatId,selected:true}),target,Vue.ref(true),Vue.ref(threadId),query);
+    return ()=>null;
+  }});
+  app.mount({});
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls[0].params,{chatId,threadId,limit:30,query:'登录'});
+  calls[0].finish({...page(2,'om_b','om_a'),hitCount:2,hitIndex:1,hitMessageId:'om_b'});await settle();
+  assert.equal(history.hit.value.messageId,'om_b');
+  history.loadNewer();
+  assert.deepEqual(calls[1].params,{chatId,threadId,offset:0,limit:2});
+  calls[1].finish(page(0,'om_d','om_c'));await settle();
+  assert.deepEqual(history.history.value.map(m=>m.messageId),['om_a','om_b','om_c','om_d']);
+  history.moveHit(1);assert.equal(calls[2].params.hitIndex,0);
+  calls[2].finish({...page(40,'om_old'),hitCount:2,hitIndex:0,hitMessageId:'om_old'});await settle();
+  assert.equal(history.hit.value.index,0);
+  const older=history.load(true);
+  assert.deepEqual(calls[3].params,{chatId,threadId,offset:41,limit:30});
+  calls[3].finish(page(41,'om_older'));await older;
+  assert.equal(history.hit.value.messageId,'om_old');
+  history.moveHit(-1);assert.equal(calls[4].params.hitIndex,1);
+  query.value='';await Vue.nextTick();
+  assert.deepEqual(calls[5].params,{chatId,threadId,anchorMessageId:'om_source',limit:30});
+  calls[5].finish(page(0,'om_source'));await settle();
+  calls[4].finish({...page(2,'om_b'),hitCount:2,hitIndex:1,hitMessageId:'om_b'});await settle();
+  assert.equal(history.hit.value.count,0);
+  assert.deepEqual(history.history.value.map(m=>m.messageId),['om_source']);
+  assert.equal(target.value,'om_source');
+  assert.ok(calls.every(c=>c.method==='data.messages'));
 });
 
 test('collector revisions keep a reviewed proposal actionable, but a changed source invalidates it',async t=>{

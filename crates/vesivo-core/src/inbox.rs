@@ -10,6 +10,7 @@ mod chats;
 mod data;
 mod display;
 mod grants;
+mod mention_settings;
 mod monitor;
 mod poll;
 mod quotes;
@@ -29,6 +30,7 @@ use store::Store;
 pub(crate) struct Inbox {
     stores: HashMap<String, Store>,
     monitor: Monitor,
+    mention_schedule: mention_settings::Schedule,
     mute_cursor: usize,
     reaction_retry_at: i64,
     reading: bool,
@@ -136,12 +138,14 @@ impl Service {
             "chats.update" => self.update_chat(p)?,
             "reading.inbox" => self.start_inbox(p)?,
             "reading.pause" => self.pause_inbox(p)?,
+            "reading.mentions" => self.configure_mentions(p)?,
             "reading.grant" => self.create_grant(p)?,
             "reading.revoke" => self.revoke_grant(p)?,
             "reading.run" => {
                 self.run_window(s(&p["grantId"]), s(&p["chatId"]), p.get("restoreMessageId"))?
             }
             "data.messages" => return self.message_page(p),
+            "data.topics" => return self.topic_page(p),
             "data.operations" => return self.operation_page(p),
             "data.deleteBodies" => self.cleanup_data(false, false)?,
             "data.clearConfiguration" | "data.eraseAll" => {

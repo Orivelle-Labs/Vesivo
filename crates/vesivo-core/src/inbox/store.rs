@@ -386,7 +386,12 @@ impl Store {
         let updated = if yes(&fresh["deleted"]) {
             recalled(old)
         } else {
-            fresh.clone()
+            let mut updated = fresh.clone();
+            if yes(&old["mentionBackfill"]) {
+                updated["mentionBackfill"] = json!(true);
+                updated["mentionEnabledAtMs"] = old["mentionEnabledAtMs"].clone();
+            }
+            updated
         };
         if self.db.execute(
             "UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?

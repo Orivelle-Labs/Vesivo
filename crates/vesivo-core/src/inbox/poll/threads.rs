@@ -37,16 +37,30 @@ impl Store {
         end: i64,
         fresh: &[&str],
         capacity: usize,
+        continuous: bool,
     ) -> Result<Vec<(String, i64, bool)>> {
         // A root can recur in the chat's overlap. Prioritize it only on
         // first discovery; a duplicate retains its own watermark and any
         // visibility backoff, even if its old body is no longer available.
+        // When search alone rediscovered an old thread, start at the time
+        // of opt-in. An ordinary root or a separately retained message keeps
+        // the usual read range. A mention is not a completed thread scan.
         let mut q = self.db.prepare_cached(
             "WITH known AS (
                 SELECT json_extract(message_json,'$.threadId') AS thread,
-                       max(json_extract(message_json,'$.createTimeMs')) AS latest
+                       max(json_extract(message_json,'$.createTimeMs')) AS latest,
+                       count(*) AS total
                   FROM messages WHERE account_key=?1 AND chat_id=?2
                    AND CASE WHEN json_valid(message_json) THEN json_type(message_json,'$.threadId') END='text'
+                   AND json_extract(message_json,'$.createTimeMs') BETWEEN ?3 AND ?4
+                 GROUP BY 1
+             ), mentions AS (
+                SELECT json_extract(message_json,'$.threadId') AS thread,
+                       max(json_extract(message_json,'$.createTimeMs')) AS mention,
+                       min(json_extract(message_json,'$.mentionEnabledAtMs')+1) AS earliest,
+                       count(*) AS hits
+                  FROM messages WHERE ?8 AND account_key=?1 AND chat_id=?2
+                   AND CASE WHEN json_valid(message_json) THEN json_type(message_json,'$.mentionEnabledAtMs') END='integer'
                    AND json_extract(message_json,'$.createTimeMs') BETWEEN ?3 AND ?4
                  GROUP BY 1
              ), checked AS (
@@ -58,14 +72,22 @@ impl Store {
                    AND CASE WHEN json_valid(r.summary_json) THEN json_type(r.summary_json,'$.threads') END='object'
                  GROUP BY 1
              ), candidates AS (
-                SELECT thread,latest,NULL AS incoming FROM known
+                SELECT thread,latest,NULL AS incoming,coalesce(mention,0) AS mention,
+                       CASE WHEN hits=total THEN earliest ELSE 0 END AS earliest
+                  FROM known LEFT JOIN mentions USING(thread)
                 UNION ALL
-                SELECT value,0,key FROM json_each(?6) WHERE value NOT IN (SELECT thread FROM known)
+                SELECT value,0,key,0,0 FROM json_each(?6) WHERE value NOT IN (SELECT thread FROM known)
              )
-             SELECT candidates.thread,coalesce(checked.through,0),incoming IS NOT NULL
+             SELECT candidates.thread,
+                    max((coalesce(checked.through,0)-2)*1000,
+                        CASE WHEN ?8 AND earliest>0 AND candidates.thread NOT IN (SELECT value FROM json_each(?6))
+                             THEN earliest ELSE 0 END),
+                    incoming IS NOT NULL
                FROM candidates LEFT JOIN checked USING(thread)
               WHERE checked.hidden IS NULL OR checked.hidden < checked.through OR checked.hidden<=?5
-              ORDER BY 3 DESC,incoming,2,latest,candidates.thread LIMIT ?7",
+              ORDER BY 3 DESC,incoming,
+                       (?8 AND mention>coalesce(checked.through,0)*1000) DESC,
+                       coalesce(checked.through,0),latest,candidates.thread LIMIT ?7",
         )?;
         Ok(q.query_map(
             params![
@@ -75,7 +97,8 @@ impl Store {
                 end,
                 end / 1000 - VISIBILITY_RETRY_SEC,
                 json!(fresh).to_string(),
-                capacity + fresh.len()
+                capacity + fresh.len(),
+                continuous
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?
@@ -174,7 +197,7 @@ impl Window<'_> {
         };
         let mut candidates = service
             .current_store()?
-            .thread_candidates(self.chat, cutoff, end, &fresh, capacity)?;
+            .thread_candidates(self.chat, cutoff, end, &fresh, capacity, continuous)?;
         candidates.retain(|(id, _, _)| topic::valid(&json!(id)));
         let activity = !fresh.is_empty()
             || view["groupMessageType"] == "thread"
@@ -194,9 +217,8 @@ impl Window<'_> {
         if continuous && capacity > 1 && new >= capacity && candidates.len() > new {
             candidates.swap(capacity - 1, new);
         }
-        for (id, through, _) in candidates.into_iter().take(capacity) {
-            let since = through.saturating_sub(2).saturating_mul(1000).max(cutoff);
-            pages.threads.queue.push_back((id, since));
+        for (id, since, _) in candidates.into_iter().take(capacity) {
+            pages.threads.queue.push_back((id, since.max(cutoff)));
         }
         Ok(())
     }

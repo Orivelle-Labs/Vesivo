@@ -14,6 +14,11 @@ CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_key,chat_id);
 CREATE INDEX IF NOT EXISTS messages_by_thread
   ON messages(account_key,chat_id,json_extract(message_json,'$.threadId'),json_extract(message_json,'$.createTimeMs'))
   WHERE CASE WHEN json_valid(message_json) THEN json_type(message_json,'$.threadId') END='text';
+-- Keep ordinary polling on the existing thread index. Only search hits
+-- need their additional consent boundary and priority checked.
+CREATE INDEX IF NOT EXISTS mentions_by_thread
+  ON messages(account_key,chat_id,json_extract(message_json,'$.threadId'))
+  WHERE CASE WHEN json_valid(message_json) THEN json_type(message_json,'$.mentionEnabledAtMs') END='integer';
 -- Direct reply targets fetched outside a list page never generate inbox events.
 CREATE TABLE IF NOT EXISTS message_quotes (
   account_key TEXT NOT NULL, chat_id TEXT NOT NULL, message_id TEXT NOT NULL,

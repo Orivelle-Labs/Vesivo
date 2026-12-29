@@ -151,6 +151,58 @@ impl Service {
         }
         Ok(names)
     }
+    // Topic-mode groups have an entry point even before the first message.
+    // In a regular chat a thread can be older than the loaded history page.
+    // Use the partial thread index, stopping at the first readable match.
+    pub(crate) fn topic_indicators(&self, chats: &mut [V], grants: &[V]) -> Result<()> {
+        let now = self.now();
+        let mut allowed = HashMap::new();
+        for g in grants.iter().filter(|g| {
+            g["decision"] == "allowed"
+                && read_deadline(g) > now
+                && integer(&g["earliestReadSec"], 0, i64::MAX)
+                && (!yes(&g["automatic"]) || integer(&g["approvedAtMs"], 0, i64::MAX))
+        }) {
+            let mut since = n(&g["earliestReadSec"])
+                .saturating_mul(1000)
+                .max(retention::cutoff(now));
+            if yes(&g["automatic"]) {
+                since = since.max(n(&g["approvedAtMs"]).saturating_add(1));
+            }
+            for chat in items(&g["chatIds"]) {
+                allowed
+                    .entry((s(chat), g["scope"] == "global"))
+                    .or_insert(since);
+            }
+        }
+        if allowed.is_empty() {
+            return Ok(());
+        }
+        let store = self.current_store()?;
+        let mut q = store.db.prepare_cached(concat!(
+            "WITH visible AS (",
+            include_str!("data/visible.sql"),
+            ") SELECT 1 FROM chats c JOIN visible v ON v.created >= c.history_start_sec*1000
+               WHERE c.account_key=?1 AND c.chat_id=?2 AND c.chat_type='group' LIMIT 1"
+        ))?;
+        for c in chats.iter_mut().filter(|c| {
+            c["chatType"] == "group"
+                && !topic::required(c)
+                && c["decision"] == "allowed"
+                && yes(&c["selected"])
+                && !yes(&c["paused"])
+                && yes(&c["actions"]["read_context"])
+                && self.has_message_scope(c)
+        }) {
+            let id = s(&c["chatId"]);
+            if let Some(since) = allowed.get(&(id, c["readMode"] == "inherit"))
+                && q.exists(params![store.key, id, since, now])?
+            {
+                c["hasTopics"] = json!(true);
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn activity_previews(&self, chats: &mut [V]) -> Result<()> {
         if !self.verified_connection() || self.active_key()?.is_empty() {
             return Ok(());

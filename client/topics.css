@@ -1,0 +1,121 @@
+/* The topic directory replaces the chat list, keeping the native workspace
+   controls, message actions and review pane in one place. */
+#vesivo-ui .vc-topic-workspace {
+  container:topics/inline-size;
+  grid-template-columns:clamp(280px,30vw,352px) minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+  --g:clamp(16px,1.85vw,26px);
+}
+#vesivo-ui .vc-topic-workspace mark {color:inherit;background:color-mix(in srgb,#ffd04f 48%,var(--paper));border-radius:2px}
+:root[data-vs-theme="dark"] #vesivo-ui .vc-topic-workspace mark {background:#735721;color:#fff8da}
+#vesivo-ui .vc .topic-toolbar {position:relative;z-index:3;display:flex;align-items:center;gap:12px;grid-column:1/-1;border-bottom:1px solid var(--line);padding:9px 18px 9px 13px;min-height:68px}
+#vesivo-ui .vc .topic-toolbar .to-index {display:none}
+#vesivo-ui .vc .topic-toolbar .plain {font-size:12.5px}
+#vesivo-ui .vc .list-title:has(.topic-compact) {position:relative;z-index:3}
+#vesivo-ui .vc .topic-compact .mention-menu {left:12px;right:auto;width:min(320px,100vw - 32px)}
+#vesivo-ui .vc .list-title :is(.group-topics,.topic-compact .plain) {font-size:12.5px}
+#vesivo-ui .topic-divider {height:22px;border-left:1px solid var(--line)}
+#vesivo-ui .vc .topic-groups .choose {height:48px;padding-inline:8px;border:none;background:none;box-shadow:none}
+#vesivo-ui .vc .topic-groups .choose:is(:hover,[aria-expanded=true]) {background:var(--soft)}
+#vesivo-ui .vc .topic-groups .choose:focus-visible {outline:2px solid var(--focus)}
+#vesivo-ui .vc .topic-groups .choose strong {font-size:16px;font-weight:620}
+#vesivo-ui .vc .topic-groups .choices button {height:48px}
+#vesivo-ui .vc .topic-mentions {margin-left:auto;flex:none}
+#vesivo-ui .vc .topic-mentions>.plain[aria-expanded=true] {background:var(--soft)}
+#vesivo-ui .vc .topic-mentions .live {color:var(--green)}
+#vesivo-ui .vc .topic-mentions i {display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%}
+#vesivo-ui .vc .topic-mentions b {font-weight:550}
+#vesivo-ui .vc .mention-menu {position:absolute;right:12px;top:calc(100% - 4px);width:min(324px,100% - 24px);padding:18px 18px 11px;border:1px solid var(--line);background:var(--paper);border-radius:13px;box-shadow:0 9px 30px #18355023,0 2px 5px #18355018;font-size:12px;max-height:calc(100dvh - 150px);overflow:auto}
+#vesivo-ui .vc .mention-menu>div {display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:13px}
+#vesivo-ui .vc .mention-menu>div:first-child {align-items:center;margin:0 0 10px;font-size:14px}
+#vesivo-ui .vc .mention-menu :is(p,span:not(.vs-reka-thumb)) {color:var(--muted);line-height:1.7}
+#vesivo-ui .vc .mention-menu>div>span {flex:none}
+#vesivo-ui .vc .mention-menu .mention-scope {overflow-wrap:anywhere;text-align:right;max-height:6em;overflow:auto}
+#vesivo-ui .vc .mention-menu .plain {margin-left:-8px}
+#vesivo-ui .vc .mention-menu footer {border-top:1px solid var(--line);margin-top:13px;padding-top:7px}
+#vesivo-ui .vc .mention-menu .vs-reka-switch[data-state=checked] {background:var(--green)}
+
+#vesivo-ui .vc .topic-heading {display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);padding:18px 17px 12px}
+#vesivo-ui .vc .topic-heading h2 {font-size:19px;font-weight:650;color:var(--ink)}
+#vesivo-ui .vc .topic-heading svg {width:14px;height:14px}
+#vesivo-ui .vc .topic-index .searchbar {margin-inline:15px;height:35px;padding-inline:9px}
+#vesivo-ui .vc .topic-index input[type=search]::-webkit-search-cancel-button {display:none}
+#vesivo-ui .vc .topic-index .searchbar input {font-size:12.5px}
+#vesivo-ui .vc .topic-index .searchbar kbd {white-space:nowrap}
+#vesivo-ui .vc .topic-filters {display:flex;align-items:center;justify-content:space-between;gap:4px;margin:9px 15px 0;border-bottom:1px solid var(--line)}
+#vesivo-ui .vc .topic-filters button {display:flex;align-items:center;gap:4px;position:relative;font-size:12px;white-space:nowrap;color:var(--muted);padding:9px 2px 10px;font-weight:500}
+#vesivo-ui .vc .topic-filters button:is([aria-pressed=true],:hover:enabled) {color:var(--blue);font-weight:600}
+#vesivo-ui .vc .topic-filters button[aria-pressed=true]::after {content:'';position:absolute;bottom:-1px;left:0;right:0;height:2px;background:currentColor;border-radius:2px}
+#vesivo-ui .vc .topic-filters b {font-size:11px;color:var(--blue)}
+#vesivo-ui .vc .topic-results {flex:1;overflow:auto;min-height:0;padding:9px;scrollbar-width:thin}
+#vesivo-ui .vc .topic-entry {width:100%;display:flex;flex-direction:column;text-align:left;justify-content:center;gap:5px;padding:10px 11px;border-radius:10px;min-height:clamp(62px,9.25vh,76px);margin-bottom:2px}
+#vesivo-ui .vc .topic-entry>span {display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+#vesivo-ui .vc .topic-entry time,#vesivo-ui .vc .topic-entry small {margin-left:auto;flex:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+#vesivo-ui .vc .topic-entry strong {font-size:13.5px;font-weight:600}
+#vesivo-ui .vc .topic-preview {font-size:12px;color:var(--muted);line-height:1.55}
+#vesivo-ui .vc .topic-preview b {color:var(--blue);flex:none;font-weight:550}
+#vesivo-ui .vc .topic-entry:enabled:hover {background:var(--soft)}
+#vesivo-ui .vc .topic-entry[aria-current=true] {background:var(--tint);color:var(--strong)}
+#vesivo-ui .vc .topic-entry[aria-current=true] :is(time,.topic-preview) {color:var(--blue)}
+#vesivo-ui .vc .topic-empty {display:flex;flex-direction:column;align-items:center;gap:10px;font-size:13px;color:var(--muted);padding:35px 0 12px}
+#vesivo-ui .vc .topic-pages {display:flex;align-items:center;gap:4px;font-size:11.5px;min-height:44px;color:var(--muted);font-variant-numeric:tabular-nums;padding:7px 14px 10px 18px}
+#vesivo-ui .vc .topic-pages span,#vesivo-ui .vc .topic-hitbar span {margin-right:auto}
+#vesivo-ui .vc :is(.topic-pages,.topic-hitbar) .icon {width:25px;height:25px;flex-basis:25px}
+#vesivo-ui .vc .topic-pages .icon {border:1px solid var(--line)}
+#vesivo-ui .vc :is(.topic-pages,.topic-hitbar) .icon svg {width:14px;height:14px}
+#vesivo-ui .vc .topic-head {height:66px;gap:5px}
+#vesivo-ui .vc .topic-head>.ic {margin-right:4px;color:var(--blue)}
+#vesivo-ui .vc .topic-head .identity h2 {font-size:16px}
+#vesivo-ui .vc .topic-head .identity small {font-size:11.5px}
+#vesivo-ui .vc .topic-head .tag {background:var(--tint);color:var(--blue)}
+#vesivo-ui .vc .topic-head .plain {font-size:12px;padding:7px 5px}
+#vesivo-ui .vc .topic-hitbar {display:flex;align-items:center;gap:5px;min-height:40px;padding:7px var(--g);font-size:12px;background:color-mix(in srgb,var(--tint) 40%,var(--paper));color:var(--muted)}
+#vesivo-ui .vc .topic-hitbar .turn-up {transform:rotate(180deg)}
+#vesivo-ui .vc-topic-workspace .msg.found .bubble {outline:1.5px solid #d89b13;outline-offset:1px}
+#vesivo-ui .vc-topic-workspace .history {gap:16px}
+#vesivo-ui .vc-topic-workspace .date {font-size:11px;margin-top:15px}
+#vesivo-ui .vc-topic-workspace .date::before,#vesivo-ui .vc-topic-workspace .date::after {content:'';width:32px;border-bottom:1px solid var(--line)}
+#vesivo-ui .vc-topic-workspace .msg {gap:9px}
+#vesivo-ui .vc-topic-workspace .bubble {font-size:14px;padding:10px 14px}
+#vesivo-ui .vc-topic-workspace .sender {font-size:12px;color:var(--blue);gap:7px;flex-wrap:wrap;max-width:100%}
+#vesivo-ui .vc .caught {display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--green);flex:none}
+#vesivo-ui .vc .caught svg {width:13px;height:13px}
+#vesivo-ui .vc .caught::before {content:'';height:10px;border-left:1px solid var(--line);margin-inline:2px}
+#vesivo-ui .vc .topic-done {justify-content:center;padding:10px;min-height:50px;font-size:12.5px}
+#vesivo-ui .vc-topic-workspace .editor-title {gap:6px}
+#vesivo-ui .vc-topic-workspace .editor-title small {margin:0;padding-left:8px;font-size:11.5px}
+#vesivo-ui .vc-topic-workspace .editor-title .plain {margin:0;padding-inline:3px;font-size:12px}
+#vesivo-ui .vc-topic-workspace .msg.current:not(.found) .bubble {box-shadow:inset 3px 0 color-mix(in srgb,var(--blue) 38%,var(--paper))}
+@media (max-height:740px) {
+  #vesivo-ui .vc-topic-workspace .topic-hitbar {min-height:35px;padding-block:4px}
+  #vesivo-ui .vc-topic-workspace .topic-hitbar+.history {gap:9px;padding-bottom:10px}
+  #vesivo-ui .vc-topic-workspace .topic-hitbar+.history .date {margin-top:9px}
+  #vesivo-ui .vc-topic-workspace .topic-hitbar+.history .content {gap:4px}
+  #vesivo-ui .vc-topic-workspace .topic-hitbar+.history .bubble {padding-block:8px}
+}
+@container thread (max-width:680px) {
+  #vesivo-ui .vc .topic-head :is(.group-action,.vc-summary-action) span {display:none}
+  #vesivo-ui .vc .topic-head .separator {display:none}
+}
+@container thread (max-width:420px) {
+  #vesivo-ui .vc .topic-head>.ic,#vesivo-ui .vc .topic-head .tag {display:none}
+  #vesivo-ui .vc .topic-head {gap:1px}
+  #vesivo-ui .vc .topic-head .plain {padding-inline:4px}
+  #vesivo-ui .vc-topic-workspace .draft-actions .spacer {display:none}
+  #vesivo-ui .vc-topic-workspace .editor-title {flex-wrap:wrap}
+}
+@container topics (max-width:689px) {
+  #vesivo-ui .vc-topic-workspace :is(.topic-index,.vc-thread) {grid-column:1/-1}
+  #vesivo-ui .vc-topic-workspace:not(.topic-detail-open) .vc-thread,
+  #vesivo-ui .vc-topic-workspace.topic-detail-open .topic-index,
+  #vesivo-ui .vc.topic-detail-open .topic-toolbar .to-chats {display:none}
+  #vesivo-ui .vc .topic-toolbar .to-index {display:inline-flex}
+  #vesivo-ui .vc .topic-toolbar {gap:5px;padding-inline:8px}
+  #vesivo-ui .vc .topic-toolbar .tag {display:none}
+}
+@container topics (max-width:510px) {
+  #vesivo-ui .vc .topic-toolbar .vc-avatar,#vesivo-ui .vc .topic-divider,#vesivo-ui .vc .topic-mentions>.plain b {display:none}
+  #vesivo-ui .vc .topic-toolbar .plain {gap:3px;font-size:12px;padding-inline:3px}
+  #vesivo-ui .vc .topic-groups .choose {gap:4px;padding-inline:3px}
+  #vesivo-ui .vc .topic-groups .choose strong {font-size:13px}
+}

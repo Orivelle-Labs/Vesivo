@@ -1840,7 +1840,10 @@ impl Worker {
             return Err(NativeError::new("process", "无法向本机运行组件提交操作。"));
         }
         if cancel_model {
-            if request.method == "reading.pause" {
+            if matches!(
+                request.method.as_str(),
+                "reading.pause" | "reading.mentions"
+            ) {
                 // Pausing collection leaves independent login and credential
                 // checks alone, just like a worker-side model_cancel.
                 self.model.cancel_production();

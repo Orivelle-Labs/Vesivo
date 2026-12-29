@@ -601,6 +601,39 @@ fn normalize(name: &str, p: &V, d: &V) -> Option<V> {
             }
             info
         }
+        "searchMentions" => {
+            // A search hit identifies a candidate only. Never persist its
+            // highlighted text, identifiers of other people or chat metadata.
+            let more = d["has_more"].as_bool()?;
+            let rows = d["items"].as_array()?;
+            if rows.len() > p["pageSize"].as_u64().unwrap_or(50) as usize {
+                return None;
+            }
+            let mut ids = Vec::with_capacity(rows.len());
+            for item in rows {
+                let value = &item["meta_data"]["message_id"];
+                if !id(value, "om_") || s(value).len() > 160 {
+                    return None;
+                }
+                ids.push(value);
+            }
+            let token = if more {
+                let token = if s(&d["page_token"]).is_empty() {
+                    &d["next_page_token"]
+                } else {
+                    &d["page_token"]
+                };
+                if !(1..=8192).contains(&s(token).encode_utf16().count())
+                    || *token == p["pageToken"]
+                {
+                    return None;
+                }
+                token.clone()
+            } else {
+                V::Null
+            };
+            json!({"items":ids,"hasMore":more,"nextPageToken":token})
+        }
         "listMessages" | "listChats" | "listAttendees" => {
             let more = d["has_more"].as_bool()?;
             if more && s(&d["page_token"]).is_empty() {

@@ -13,6 +13,7 @@ import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mj
 import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
 import { focusRecoveryFixture } from './focus-recovery-flow.mjs';
 import { memorySuggestionsFixture } from './memory-suggestions-flow.mjs';
+import { topicFixture, checkTopicDirectory } from './topic-directory-flow.mjs';
 
 const scratch = resolve('.local/phase4-test');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -254,7 +255,7 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
-    if (topicHistory && request.method==='data.messages') return local(topicHistory(request.params));
+    if (topicHistory && ['data.messages','data.topics','reading.mentions'].includes(request.method)) return local(topicHistory(request));
     if (reactionReview && ['snapshot','approvals.decide','tasks.inbox'].includes(request.method)) return local(reactionReview(request));
     // The archived JS service predates reactions. Project the native grant
     // without changing its saved scopes or opening a real authorization URL.
@@ -3193,12 +3194,7 @@ try {
     arguments:{chatId:m.chatId,text:['周二发布。','我发你链接。'][i],parentMessageId:m.messageId,threadId:m.threadId},
   }));
   const topicReads=[];
-  topicHistory=({chatId,threadId,offset,limit})=>{
-    assert.equal(chatId,channel.chatId);
-    topicReads.push(threadId);
-    const messages=topicMessages.filter(m=>!threadId || threadId===m.threadId);
-    return {messages:messages.slice(offset,offset+limit),total:messages.length};
-  };
+  topicHistory=topicFixture(grouped,channel,topicMessages,topicReads,clock);
   await page.evaluate(s=>globalThis.pushState(s),grouped);
   const topicDraft=page.getByRole('textbox',{name:'回复草稿'});
   const visibleTopic=async i=>{
@@ -3222,16 +3218,22 @@ try {
   await click('稍后决定');
   await dialog.waitFor({state:'hidden'});
   await click('全群消息');
-  await page.getByRole('combobox',{name:'按话题查看'}).click();
+  await page.locator('.history .topic-link').last().waitFor();
   assert.equal(await topicDraft.count(),0);
   assert.equal(await page.locator('.history .topic-link').count(),2);
+  await click('本群话题');
+  await page.locator('.topic-entry').filter({hasText:'发布安排'}).waitFor();
   await page.screenshot({path:join(work,'topic-picking.png'),animations:'disabled'});
-  await page.getByRole('option',{name:'发布安排'}).click();
+  await page.locator('.topic-entry').filter({hasText:'发布安排'}).click();
   await visibleTopic(0);
   assert.equal(await topicDraft.inputValue(),'周二下午发布。');
   assert.doesNotMatch(await page.locator('.detail-title .identity small').innerText(),/新回复发送前|由你回复/);
+  await checkTopicDirectory(page,work);
   await click('全群消息');
   await page.locator('.history .topic-link').filter({hasText:'采购流程'}).click();
+  await visibleTopic(1);
+  assert.equal(await topicDraft.inputValue(),'我发你链接。');
+  await click('会话列表');
   await visibleTopic(1);
   await click('上一项');
   await visibleTopic(0);
@@ -3252,6 +3254,20 @@ try {
   assert.equal(await page.locator('.history .msg').count(),1);
   assert.equal(topicReads.at(-1),topicMessages[1].threadId);
   assert.equal(await topicDraft.count(),0);
+  // The entry point stays available without a pending turn. Simulate loss
+  // of the optional scope without affecting either group's local history.
+  grouped.runtime.mentionInbox.granted=false;
+  grouped.runtime.mentionInbox.status='needs_authorization';
+  grouped.connection.scopeGranted=grouped.connection.scopeGranted.filter(s=>s!=='search:message');
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
+  await click('群话题');
+  await page.locator('.topic-entry').filter({hasText:'采购流程'}).waitFor();
+  await click('@我专项收信，待授权');
+  await click('授权搜索消息');
+  await dialog.getByText('@我专项收信',{exact:true}).waitFor();
+  assert.equal(await dialog.getByRole('checkbox',{checked:true}).count(),1);
+  assert.equal(await button('前往飞书授权').isDisabled(),true);
+  await page.screenshot({path:join(work,'topic-authorization.png'),animations:'disabled'});
   assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));
