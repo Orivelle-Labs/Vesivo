@@ -297,7 +297,9 @@ fn sample_level(sample: &V, proof: &str) -> u8 {
 fn supported_status(note: &V, samples: &[&V]) -> &'static str {
     let status = s(&note["verification"]);
     let proof = s(&note["proof"]).trim();
-    if status == "pending" || proof.chars().count() < 4 || empty_action(proof) {
+    // Short, specific reports such as “已重装” distinguish the action.
+    // A same-length generic receipt such as “已完成” still has no object.
+    if status == "pending" || proof.chars().count() < 3 || empty_action(proof) {
         return "pending";
     }
     match samples
@@ -422,6 +424,21 @@ mod tests {
             supported_status(&action, &[&json!({"actual":action["proof"]})]),
             "executed"
         );
+    }
+
+    #[test]
+    fn short_feedback_must_identify_an_action() {
+        for (proof, status) in [
+            ("已重装", "executed"),
+            ("已推送", "executed"),
+            ("已完成", "pending"),
+            ("已解决", "pending"),
+            ("我修一下", "pending"),
+        ] {
+            let note = json!({"verification":"verified","proof":proof});
+            let source = json!({"feedback":[{"text":proof}]});
+            assert_eq!(supported_status(&note, &[&source]), status, "{proof}");
+        }
     }
 
     #[test]

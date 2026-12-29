@@ -3200,6 +3200,7 @@ try {
   grouped.agent.enabled=true;
   grouped.agent.replySettings={scope:'both',delivery:'review'};
   grouped.agent.policies=[{chatId:channel.chatId,policyId:'topics',version:1,enabled:true,takenOver:true,
+    modelConsent:true,modelFingerprint:grouped.model.fingerprint,
     autoUntil:Date.now()+60000,topicQuietUntil:{omt_1:Date.now()+60000},actions:['reply']}];
   const topicMessages=['发布安排','采购流程'].map((threadTitle,i)=>({
     threadId:'omt_'+i,threadTitle,chatId:channel.chatId,messageId:'om_child_'+i,rootId:'om_root_'+i,
