@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { savedModelName } from '../model-state';
+import { needsGlobalModelReview } from '../conversations';
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, reactive, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
@@ -16,14 +17,30 @@ const needsPermissions = computed(() => settings.cloudDocuments && !client.snaps
   && !client.snapshot?.connection.scopeGranted?.some(scope => ['docx:document:readonly', 'docx:document'].includes(scope)));
 const grant = client.globalRead;
 const model = client.snapshot?.model;
-const bind = mode === 'drafts';
+const renew = mode === 'review-model';
+const bind = mode === 'drafts' || renew;
+const reviewChat = client.conversationPanel?.chatId;
+const reviewContext = computed(() => {
+  const s=client.snapshot;
+  if (!renew || !s?.agent.enabled || s.runtime.paused || s.runtime.sleeping
+      || !needsGlobalModelReview(s,client.now) || !grant?.automatic || grant.grantId!==s.agent.defaultPolicy?.readGrantId) return '';
+  const p=reviewChat && s.agent.policies.find(p=>p.chatId===reviewChat);
+  if (reviewChat && (!p || !p.inherited || p.revoked || p.readBlocked || !p.enabled
+      || p.templateId!==s.agent.defaultPolicy.policyId || p.templateVersion!==s.agent.defaultPolicy.version)) return '';
+  return JSON.stringify([s.connection.sessionId,s.model?.fingerprint,s.agent.defaultPolicy.policyId,
+    s.agent.defaultPolicy.version,client.globalRead?.grantId,client.globalRead?.revision,s.agent.replySettings,
+    s.agent.broadcastNeedsDecision,p && p.version]);
+});
+const openedContext=reviewContext.value;
+const stale=computed(()=>renew && (!openedContext || reviewContext.value!==openedContext));
 const legacy = grant && !grant.automatic;
 const needsReactionGrant = computed(() => settings.delivery === 'auto' && client.missingFeishuPermissions?.reactions);
 const reactionHint = '在飞书账号补充表情回应权限后，才能自动发送。';
 const reactionConsent = '表情回应始终等你确认。';
-const action = computed(() => bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
+const action = computed(() => renew ? '确认并继续' : bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
 const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
+  if (renew) return '仅更新跟随全局策略的会话。单独设置的会话不受影响。';
   const collect = grant ? '' : '持续收集未排除的私聊、普通群和话题群新消息。';
   if (!bind) return collect;
   return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
@@ -52,13 +69,13 @@ async function save() {
   }
 }
 async function start() {
-  if (legacy || busy.value || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
+  if (stale.value || legacy || busy.value || !client.feishuReady || (bind && (!model || !client.canRunAgent))) return;
   const result = grant && bind && model
     ? await client.call('agent.drafts', { confirm:true, grantId:grant.grantId, modelFingerprint:model.fingerprint })
     : await client.call('reading.inbox', { confirm:true, drafts:bind, modelFingerprint:bind && model ? model.fingerprint : null });
   if (result) {
     close();
-    client.notify(bind ? '自主代理已开启。' : '已开启持续收信。');
+    client.notify(renew ? '已确认全局模型授权。' : bind ? '自主代理已开启。' : '已开启持续收信。');
   }
 }
 </script>
@@ -99,11 +116,22 @@ async function start() {
       </div>
     </form>
   </Modal>
-  <Modal v-else :open="true" :title="bind ? '开启自主代理' : '自动收信'" :description="description" @update:open="close">
+  <Modal v-else :open="true" :title="renew ? '确认全局模型授权' : bind ? '开启自主代理' : '自动收信'" :description="description" @update:open="close">
+    <p v-if="stale" class="vs-inline-notice" role="alert">当前授权或会话设置已变化，请关闭后重新核对。</p>
+    <template v-else-if="renew">
+      <p class="vs-break-anywhere"><strong>{{client.modelLabel}}</strong>
+        <span v-if="model?.protocol==='openai-responses'" class="vs-field-help"> · {{model.endpoint}}</span>
+      </p>
+      <p class="vs-field-help">允许将必要的消息、图片、表情回应和相关记忆交给上述模型，用于判断、起草和复核回复，并从你的发言中识别待办。</p>
+      <p class="vs-field-help"><strong>之前因模型授权暂停的来信会重新处理，发送前仍需你确认。</strong>
+        {{settings.delivery==='auto' ? (needsReactionGrant ? reactionHint : '后续新来信按原范围自动发送文字回复。') + reactionConsent : '后续回复和表情回应仍需逐条确认。'}}
+      </p>
+    </template>
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
     <div class="vs-form-actions">
+      <button v-if="renew" type="button" class="vs-button" :disabled="busy" @click="close">取消</button>
       <button v-if="legacy" class="vs-button" @click="close(); client.connectionOpen=true">飞书账号</button>
-      <button v-else class="vs-button vs-primary" :disabled="busy || !client.feishuReady || (bind && !client.canRunAgent)" @click="start">{{ action }}</button>
+      <button v-else class="vs-button vs-primary" :disabled="stale || busy || !client.feishuReady || (bind && !client.canRunAgent)" @click="start">{{ action }}</button>
     </div>
   </Modal>
 </template>
