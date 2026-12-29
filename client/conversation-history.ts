@@ -1,6 +1,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComputedRef } from 'vue';
 import type { AgentTask, ConversationTask } from '../shared/agent';
-import type { Chat, MessageView } from '../shared/ipc';
+import type { Chat, MessageView, MethodMap } from '../shared/ipc';
 import { handledConversations, handledTurn, hasNewActivity } from './conversations';
 import { useClientStore } from './stores/client';
 
@@ -56,13 +56,21 @@ export function useHandledHistory(active: ComputedRef<boolean>) {
   return { rows, loading, failed, load };
 }
 
-export function useConversationHistory(chat: ComputedRef<Chat | undefined>, target: ComputedRef<string>, opened: ComputedRef<boolean>, thread: ComputedRef<string>) {
+type MessagePage = {
+  messages:MessageView[]; total:number; offset?:number;
+  hitCount?:number; hitIndex?:number; hitMessageId?:string;
+};
+export function useConversationHistory(chat: ComputedRef<Chat | undefined>, target: ComputedRef<string>,
+  opened: ComputedRef<boolean>, thread: ComputedRef<string>, search?: ComputedRef<string|undefined>) {
   const client = useClientStore();
   const scroller = ref<HTMLElement>();
   const history = ref<MessageView[]>([]);
   const loading = ref(false), more = ref(false), failed = ref(false);
+  const newer = ref(0);
+  const hit = ref<{count:number;index:number;messageId?:string}>({count:0,index:0});
   const identity = computed(() => client.feishuReady && chat.value?.selected
-    ? JSON.stringify([client.snapshot?.connection.accountAlias, chat.value.chatId, thread.value]) : '');
+    ? JSON.stringify([client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,
+      chat.value.chatId, thread.value, search?.value, thread.value ? chat.value.permissionRevision : undefined]) : '');
   const scope = () => thread.value ? {threadId:thread.value} : {};
   let generation = 0;
   let renderedActivity = '', marking = '';
@@ -71,7 +79,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   // the message the decision refers to, without scrolling the page itself.
   let followTurn = false;
   function revealTurn(view:HTMLElement) {
-    const current = view.querySelector('.msg.current');
+    const current = view.querySelector('.msg.found') ?? view.querySelector('.msg.current');
     // A switch need not produce a scroll event if both messages fit right
     // now. Remember the new target before the editor or window resizes.
     followTurn = !!current;
@@ -81,7 +89,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     }
     const bounds = view.getBoundingClientRect();
     const focus = current.getBoundingClientRect();
-    const first = view.querySelector('.msg.grouped')?.getBoundingClientRect() ?? focus;
+    const first = hit.value.messageId ? focus : view.querySelector('.msg.grouped')?.getBoundingClientRect() ?? focus;
     const top = focus.bottom-first.top <= bounds.height-24 ? first.top : focus.top;
     if (focus.bottom > bounds.bottom-12) view.scrollTop += focus.bottom-bounds.bottom+12;
     else if (top < bounds.top+12) view.scrollTop += top-bounds.top-12;
@@ -92,7 +100,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   watch(scroller, (view, _, cleanup) => {
     if (!view) return;
     const rememberPosition = () => {
-      const current = view.querySelector('.msg.current');
+      const current = view.querySelector('.msg.found') ?? view.querySelector('.msg.current');
       if (!current || current===view.lastElementChild) {
         followTurn = !!current && view.scrollHeight-view.scrollTop-view.clientHeight < 64;
         return;
@@ -139,7 +147,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     // An increased body count already refreshes the newest page. Older
     // pages and name-only repairs need the exact local row refreshed.
     const index = history.value.findIndex(row => row.messageId === messageId);
-    const offset = history.value.length - index - 1;
+    const offset = newer.value + history.value.length - index - 1;
     if (index < 0 || m.canRestore && offset < 30 && m.msgType !== 'text') return;
     const token = generation;
     const current = () => generation === token && key === identity.value;
@@ -177,37 +185,62 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   onMounted(() => window.addEventListener('focus', markRead));
   onBeforeUnmount(() => { generation++; window.removeEventListener('focus', markRead); });
 
-  async function load(older = false) {
+  function moveHit(delta:number) {
+    const {index,count} = hit.value;
+    if (!loading.value && count>1 && search?.value) void load(false,(index+delta+count)%count);
+  }
+  function loadNewer() {
+    if (!loading.value && newer.value) void load(false,'newer');
+  }
+  async function load(older = false, position?:number|'newer') {
     const chatId = chat.value?.chatId;
     if (!chatId || !identity.value) return;
-    const offset = older ? history.value.length : 0;
+    const forward = position==='newer';
+    const offset = older ? newer.value+history.value.length : forward ? Math.max(0,newer.value-30) : 0;
+    const query = search?.value;
+    // A search hit changes only the viewed page. The original target is
+    // still used for the draft, approval, summary and task actions.
+    const locate = !older && !forward && thread.value && query!==undefined;
+    const hitIndex = typeof position==='number' ? position : hit.value.count ? hit.value.index : undefined;
+    const params:MethodMap['data.messages'] = locate && query
+      ? {chatId,threadId:thread.value,query,limit:30,...(hitIndex!==undefined?{hitIndex}:{})}
+      : locate && target.value.startsWith('om_') ? {chatId,threadId:thread.value,anchorMessageId:target.value,limit:30}
+      : {chatId,...scope(),offset,limit:forward ? newer.value-offset : 30};
     const token = ++generation, key = identity.value;
     const current = () => generation === token && identity.value === key;
     const el = scroller.value;
     const nearEnd = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 64;
     loading.value = true;
-    const result = await client.call('data.messages', {chatId, ...scope(), offset, limit:30}, {isCurrent:current});
+    const read=()=>client.call('data.messages',params,{isCurrent:current});
+    let result = await read() as MessagePage | undefined;
+    if (!result && locate && current() && !client.error) result=await read() as MessagePage | undefined;
     if (!current()) return;
     loading.value = false;
-    if (!result || typeof result !== 'object' || !('messages' in result) || !Array.isArray(result.messages)
-      || thread.value && result.messages.some(m => m?.threadId !== thread.value || m.chatId !== chatId)) {
+    const found = result?.hitMessageId;
+    if (!result || !Array.isArray(result.messages)
+      || thread.value && result.messages.some(m => m?.threadId !== thread.value || m.chatId !== chatId)
+      || locate && query && result.hitCount && !result.messages.some(m=>m.messageId===found)) {
       failed.value = true;
       return;
     }
     failed.value = false;
-    const page = (result.messages as MessageView[]).filter(m => m.chatId === chatId).reverse();
+    const page = result.messages.filter(m => m.chatId === chatId).reverse();
     const first = history.value[0]?.messageId;
     const top = el?.scrollTop ?? 0, height = el?.scrollHeight ?? 0;
     // Preserve previously loaded pages if a fresh page overlaps them.
     const overlap = history.value.findIndex(m => m.messageId === page[0]?.messageId);
-    const rows = older ? [...page, ...history.value] : [...history.value.slice(0, Math.max(0,overlap)), ...page];
+    const rows = older ? [...page, ...history.value] : forward ? [...history.value,...page]
+      : locate ? page : [...history.value.slice(0, Math.max(0,overlap)), ...page];
     history.value = [...new Map(rows.map(m => [m.messageId, m])).values()];
-    more.value = page.length > 0 && 'total' in result && history.value.length < Number(result.total);
+    if (!older) newer.value=result.offset ?? offset;
+    if (locate && query) hit.value={count:result.hitCount ?? 0,index:result.hitIndex ?? 0,messageId:result.hitMessageId};
+    more.value = page.length > 0 && newer.value+history.value.length < result.total;
     await nextTick();
     const view = scroller.value;
     if (!view || !current()) return;
     if (older) view.scrollTop = top + view.scrollHeight - height;
-    else if (!first || nearEnd) revealTurn(view);
+    else if (forward) view.scrollTop = top;
+    else if (locate || !first || nearEnd) revealTurn(view);
     if (!older && (page.length || chat.value?.activity?.kind === 'discovered')) renderedActivity = chat.value?.activity?.id ?? '';
     void markRead();
   }
@@ -230,11 +263,13 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     if (key !== previous || message !== oldMessage || (bodies ?? 0) < (oldBodies ?? 0) || (count ?? 0) < (oldCount ?? 0)) {
       renderedActivity = '';
       history.value = [];
+      hit.value={count:0,index:0};
+      newer.value=0;
       more.value = failed.value = loading.value = false;
     }
     if (key) void load();
   }, {immediate:true});
-  return { scroller, history, loading, failed, more, load, markRead, restore, restoreOption };
+  return { scroller, history, loading, failed, more, load, markRead, restore, restoreOption, hit, moveHit, newer, loadNewer };
 }
 
 export const outgoing = (message: {source?:string}) => ['agent_echo','self_unattributed'].includes(message.source ?? '');

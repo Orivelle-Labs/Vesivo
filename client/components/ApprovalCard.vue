@@ -183,7 +183,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <article v-else-if="inline && isReply" class="draft" :class="{revising}">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" :disabled="revising" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
-      <small v-if="threadId || !inCard || imageCount" class="ellipsis" :title="threadId || undefined">
+      <small v-if="threadId || !inCard || imageCount" class="ellipsis" :title="threadId ? (topicName ? topicName+' · ' : '')+threadId : undefined">
         <template v-if="threadId">回复到话题「{{topicName || threadId}}」</template>
         <template v-else-if="!inCard">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template></template>
         <template v-if="imageCount">{{inCard && !threadId?'':' · '}}起草参考 {{ imageCount }} 张图片</template>

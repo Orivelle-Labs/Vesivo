@@ -168,6 +168,25 @@ test('busy native-unavailable and backend refusal paths never imply archival suc
   assert.deepEqual(declined.calls, [{ method: 'connection.archivePreparation', params: { attemptId, confirm: true } }]);
 });
 
+test('mention collection only preselects search and waits for explicit permission confirmation',async t=>{
+  const f=fixture(t,{connection:{identityState:'verified',configState:'ready',oauthState:'complete'}});
+  f.client.connectionOpen=false;
+  await Vue.nextTick();
+  f.client.notify=()=>{};
+  f.client.showSearchPermission=true;
+  f.client.connectionOpen=true;
+  await Vue.nextTick();
+  assert.equal(f.ui.panel.value,'tools');
+  assert.deepEqual(f.ui.toolCapabilities.value,['message_search']);
+  assert.equal(f.ui.toolsConsent.value,false);
+  assert.match(await f.html(),/搜索消息.*搜索本机话题无需此权限/s);
+  assert.doesNotMatch(await f.html(),/云文档|读取日历|发送与回复/);
+  await f.ui.authorizeTools();assert.deepEqual(f.calls,[]);
+  f.ui.toolsConsent.value=true;
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls,[{method:'connection.authorizeTools',params:{capabilities:['message_search'],confirm:true}}]);
+});
+
 test('cloud document permissions open with no authorization and never select replies or calendar', async t => {
   const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete' } });
   f.client.connectionOpen = false;

@@ -56,23 +56,27 @@ impl Window<'_> {
             "UPDATE runs SET messages=? WHERE run_id=?",
             params![self.received, self.id],
         )?;
-        let m = &r["data"]["message"];
         // Feishu cannot filter a single-message lookup by time. Discard any
         // result outside the same local history and grant before it is stored.
-        let since = history
+        let mut since = history
             .saturating_mul(1000)
             .max(retention::cutoff(service.now()));
-        if r["identity"] != "user"
-            || store::validate_message(m, self.chat).is_err()
-            || m["messageId"] != id
-            || !crate::topic::same(m, child)
-            || yes(&m["bodyDeleted"])
-            || !integer(&m["createTimeMs"], since, n(&child["createTimeMs"]))
-            || yes(&self.grant["automatic"])
-                && n(&m["createTimeMs"]) <= n(&self.grant["approvedAtMs"])
-        {
-            return Ok(None);
+        if yes(&self.grant["automatic"]) {
+            since = since.max(n(&self.grant["approvedAtMs"]).saturating_add(1));
         }
-        Ok(Some(m.clone()))
+        Ok(verified_quote(&r, child, since))
     }
+}
+
+pub(super) fn verified_quote(r: &V, child: &V, since: i64) -> Option<V> {
+    let m = &r["data"]["message"];
+    let id = quotes::parent(child)?;
+    (yes(&r["ok"])
+        && r["identity"] == "user"
+        && store::validate_message(m, s(&child["chatId"])).is_ok()
+        && m["messageId"] == id
+        && crate::topic::same(m, child)
+        && !yes(&m["bodyDeleted"])
+        && integer(&m["createTimeMs"], since, n(&child["createTimeMs"])))
+    .then(|| m.clone())
 }

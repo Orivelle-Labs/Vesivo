@@ -33,6 +33,7 @@ fn allowed(scope: &str) -> bool {
     matches!(
         scope,
         "im:chat:read"
+            | "search:message"
             | "im:message"
             | "im:message.p2p_msg:get_as_user"
             | "im:message.group_msg:get_as_user"
@@ -298,6 +299,46 @@ pub(super) fn plan(name: &str, p: &V) -> Option<Plan> {
             );
             plan.timeout = Duration::from_secs(5);
             plan.cap = 256 * 1024;
+            plan
+        }
+        // Never expose arbitrary search text or sender filters. The only
+        // remote search is for fresh mentions in the authorized chat batch.
+        "searchMentions" => {
+            let ids = p["chatIds"].as_array()?;
+            let start = p["startTimeSec"].as_i64()?;
+            let end = p["endTimeSec"].as_i64()?;
+            let mut seen = HashSet::new();
+            if !p.as_object()?.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "chatIds" | "startTimeSec" | "endTimeSec" | "pageSize" | "pageToken"
+                )
+            }) || !(1..=10).contains(&ids.len())
+                || ids
+                    .iter()
+                    .any(|x| !id(x, "oc_") || s(x).len() > 160 || !seen.insert(s(x)))
+                || start <= 0
+                || end < start
+                || end - start > 7 * 86400 + 2
+            {
+                return None;
+            }
+            let stamp = |sec| {
+                DateTime::from_timestamp(sec, 0)
+                    .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false))
+            };
+            let mut params = json!({});
+            page(&mut params, p, 50)?;
+            let data = json!({"query":"","filter":{"chat_ids":ids,"is_at_me":true,
+                "time_range":{"start_time":stamp(start)?,"end_time":stamp(end)?}}});
+            let mut plan = Plan::api(
+                "POST",
+                "/open-apis/im/v1/messages/search",
+                params,
+                data,
+                false,
+            );
+            plan.timeout = Duration::from_secs(8);
             plan
         }
         "listMessages" => {

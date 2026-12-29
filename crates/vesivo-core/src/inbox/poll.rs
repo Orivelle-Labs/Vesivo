@@ -1,6 +1,8 @@
 use super::*;
 use std::time::{Duration, Instant};
 mod images;
+mod mentions;
+pub(super) use mentions::Scan as MentionScan;
 mod pagination;
 mod quotes_read;
 mod reactions;
@@ -22,6 +24,44 @@ struct Window<'a> {
     received: i64,
     inserted: bool,
 }
+impl Store {
+    fn open_window(&self, view: &V, grant: &V, now: i64) -> Result<(i64, i64, bool)> {
+        let approved = n(&grant["earliestReadSec"]);
+        let chat = s(&view["chatId"]);
+        let original = match self.chat(chat)? {
+            Some(chat) => chat,
+            None => self.select_chat(chat, s(&view["chatType"]), approved)?,
+        };
+        if original["chatType"] != view["chatType"] {
+            return Err(safe_error("permission"));
+        }
+        let history = n(&original["historyStartSec"]);
+        if grant["scope"].is_null() && approved < history {
+            return fail(
+                "permission",
+                "已有基线不能自动扩展到更早历史，请另行规划明确的数据范围。",
+            );
+        }
+        let history = history.max(approved);
+        if yes(&grant["automatic"]) && !yes(&original["baselineDone"]) {
+            // An automatic grant's baseline is the instant of consent, not
+            // the (possibly much later) first successful network read.
+            self.commit_window(
+                chat,
+                (&[], &[]),
+                history,
+                true,
+                &mut json!({"baseline":true,"requestCount":0,"endTimeSec":history}),
+                now,
+            )?;
+        }
+        let c = self.chat(chat)?.ok_or_else(|| safe_error("storage"))?;
+        let checkpoint = c["checkpointSec"].as_i64().unwrap_or(history);
+        let baseline = !yes(&c["baselineDone"]);
+        Ok((history, checkpoint, baseline))
+    }
+}
+
 impl Window<'_> {
     fn grant_id(&self) -> &str {
         s(&self.grant["grantId"])
@@ -243,38 +283,10 @@ impl Window<'_> {
             .into_iter()
             .find(|item| item["chatId"] == chat)
             .ok_or_else(|| safe_error("permission"))?;
-        let approved = n(&self.grant["earliestReadSec"]);
-        let store = service.current_store()?;
-        let original = match store.chat(chat)? {
-            Some(chat) => chat,
-            None => store.select_chat(chat, s(&view["chatType"]), approved)?,
-        };
-        if original["chatType"] != view["chatType"] {
-            return Err(safe_error("permission"));
-        }
-        let history = n(&original["historyStartSec"]);
-        if self.grant["scope"].is_null() && approved < history {
-            return fail(
-                "permission",
-                "已有基线不能自动扩展到更早历史，请另行规划明确的数据范围。",
-            );
-        }
-        let history = history.max(approved);
-        if automatic && !yes(&original["baselineDone"]) {
-            // An automatic grant's baseline is the instant of consent, not
-            // the (possibly much later) first successful network read.
-            store.commit_window(
-                chat,
-                (&[], &[]),
-                history,
-                true,
-                &mut json!({"baseline":true,"requestCount":0,"endTimeSec":history}),
-                service.now(),
-            )?;
-        }
-        let c = store.chat(chat)?.ok_or_else(|| safe_error("storage"))?;
-        let checkpoint = c["checkpointSec"].as_i64().unwrap_or(history);
-        let baseline = !yes(&c["baselineDone"]);
+        let (history, checkpoint, baseline) =
+            service
+                .current_store()?
+                .open_window(&view, &self.grant, service.now())?;
         let start = if baseline {
             history
         } else {
@@ -343,7 +355,7 @@ impl Window<'_> {
                 )?;
                 if !fresh.is_empty() {
                     if !baseline {
-                        self.new_activity(service, &view, &fresh)?;
+                        service.new_activity(&self.grant, &view, &fresh)?;
                     }
                     if service.agent_ingest(chat)? && automatic {
                         service.agent_kick();
@@ -368,14 +380,18 @@ impl Window<'_> {
         }
         Err(safe_error("protocol"))
     }
+}
 
-    fn new_activity(&self, service: &mut Service, view: &V, fresh: &HashSet<String>) -> Result<()> {
-        let messages = service.list_messages(self.chat, None)?;
+impl Service {
+    fn new_activity(&mut self, grant: &V, view: &V, fresh: &HashSet<String>) -> Result<()> {
+        let chat = s(&view["chatId"]);
+        let account = self.active_key()?;
+        let messages = self.list_messages(chat, None)?;
         if messages
             .iter()
             .any(|m| fresh.contains(s(&m["messageId"])) && m["source"] == "self_unattributed")
         {
-            service.learning_collect(self.chat, self.grant_id(), &messages, fresh)?;
+            self.learning_collect(chat, s(&grant["grantId"]), &messages, fresh)?;
         }
         let mut latest = None;
         let mut peer = 0;
@@ -401,33 +417,33 @@ impl Window<'_> {
                 if previous["kind"] == "message" {
                     peer = peer.max(n(&previous["atMs"]));
                 }
-                json!({"kind":"message","id":service.id(),"atMs":peer,
+                json!({"kind":"message","id":self.id(),"atMs":peer,
                     "unreadCount":n(&previous["unreadCount"]).saturating_add(incoming.len() as i64)})
             } else {
                 previous.clone()
             };
-            service.atomic(|| {
-                service.track_unread(&self.account, self.chat, &incoming)?;
-                service.db.execute(
+            self.atomic(|| {
+                self.track_unread(&account, chat, &incoming)?;
+                self.db.execute(
                     "UPDATE discovered SET chat_json=json_set(chat_json,'$.lastMessageAtMs',?,'$.activity',json(?))
                      WHERE account_key=? AND chat_id=?",
-                    params![latest, activity.to_string(), self.account, self.chat],
+                    params![latest, activity.to_string(), account, chat],
                 )?;
                 Ok(())
             })?;
             // Persist reminders before waiting on the network. Reconcile
             // before publishing the window, without filtering agent inputs.
-            if continuous_inbox(&self.grant) && !yes(&view["muted"]) {
+            if continuous_inbox(grant) && !yes(&view["muted"]) {
                 // A multi-window catch-up must not fan out into an unbounded
                 // burst of status lookups. Directory refresh rotates the rest.
-                let limit = n(&self.grant["maxMessagesPerWindow"]) as usize;
+                let limit = n(&grant["maxMessagesPerWindow"]) as usize;
                 if incoming.len() > limit {
                     incoming.sort_by_key(|(_, at)| *at);
                 }
                 let recent = &incoming[incoming.len().saturating_sub(limit)..];
                 for page in recent.chunks(unread::BATCH) {
                     let batch: Vec<_> = page.iter().map(|(id, _)| (view, id.as_str())).collect();
-                    service.reconcile_unread(&self.grant, &self.account, &batch)?;
+                    self.reconcile_unread(grant, &account, &batch)?;
                 }
             }
         }

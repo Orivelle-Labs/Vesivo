@@ -42,6 +42,7 @@ const CHAT_READ: &str = "im:chat:read";
 const MESSAGE_READ: &str = "im:message";
 const DIRECT_READ: &str = "im:message.p2p_msg:get_as_user";
 const GROUP_READ: &str = "im:message.group_msg:get_as_user";
+pub(crate) const MESSAGE_SEARCH: &str = "search:message";
 pub(crate) const REACTION_READ: &str = "im:message.reactions:read";
 pub(crate) const REACTION_WRITE: &str = "im:message.reactions:write_only";
 // Sign-in always asks for reaction access. Existing message collection can
@@ -56,6 +57,7 @@ pub(crate) const READ_SCOPES: &[&str] = &[
 ];
 const TOOL_SCOPES: &[(&str, &[&str])] = &[
     ("reactions", &[REACTION_READ]),
+    ("message_search", &[MESSAGE_SEARCH]),
     ("documents", &["docx:document:readonly"]),
     (
         "document_media",
@@ -222,6 +224,19 @@ fn retained_scopes(granted: &V) -> Vec<String> {
     out
 }
 #[test]
+fn message_search_is_separate_from_sign_in_and_other_tool_permissions() {
+    assert!(!READ_SCOPES.contains(&MESSAGE_SEARCH));
+    let ask = json!(["message_search"]);
+    assert_eq!(
+        tool_scopes(&json!([]), &ask).unwrap(),
+        [READ_SCOPES, &[MESSAGE_SEARCH]].concat()
+    );
+    let extended = tool_scopes(&json!([MESSAGE_SEARCH]), &json!(["documents"])).unwrap();
+    assert_eq!(extended.iter().filter(|s| *s == MESSAGE_SEARCH).count(), 1);
+    assert!(!extended.iter().any(|s| s == "im:message.send_as_user"));
+    assert!(tool_scopes(&json!([]), &json!(["search:message"])).is_err());
+}
+#[test]
 fn reaction_write_permission_is_only_preserved_when_already_granted() {
     let ask = json!(["reactions"]);
     let first = tool_scopes(&json!([]), &ask).unwrap();
@@ -347,18 +362,32 @@ impl Service {
         let result = match name {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
-            "listChats" | "listMessages" | "groupMuteStatus" | "groupMessageType"
-            | "messageReadStatus" | "messageReactions" | "cloudLegacy" | "cloudSheets"
-            | "cloudValues" | "cloudTables" | "cloudFields" | "cloudRecords" | "cloudView"
-            | "cloudSlides" | "cloudSlidePicture" | "cloudFile" | "cloudBlocks" | "cloudMedia"
-            | "cloudWiki" | "documentMeta" | "documentBody" | "getMessage" | "messageImage"
-            | "sendText" | "replyText" | "addMessageReaction" | "authStatus" => self.cli(name, p),
+            "searchMentions" if !contains(&self.connection["scopeGranted"], MESSAGE_SEARCH) => {
+                Ok(denied("permission"))
+            }
+            "searchMentions" | "listChats" | "listMessages" | "groupMuteStatus"
+            | "groupMessageType" | "messageReadStatus" | "messageReactions" | "cloudLegacy"
+            | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields" | "cloudRecords"
+            | "cloudView" | "cloudSlides" | "cloudSlidePicture" | "cloudFile" | "cloudBlocks"
+            | "cloudMedia" | "cloudWiki" | "documentMeta" | "documentBody" | "getMessage"
+            | "messageImage" | "sendText" | "replyText" | "addMessageReaction" | "authStatus" => {
+                self.cli(name, p)
+            }
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {
             // Keep the original operation receipt, especially unknown writes.
             // A failed proof must also stop later background reads.
             self.login_failure(&result)?;
+        } else if name == "searchMentions"
+            && result["ok"] != true
+            && (contains(&result["missingScopes"], MESSAGE_SEARCH)
+                || matches!(
+                    s(&result["subtype"]),
+                    "missing_scope" | "token_scope_insufficient" | "app_scope_not_applied"
+                ))
+        {
+            self.search_scope_denied()?;
         }
         Ok(result)
     }

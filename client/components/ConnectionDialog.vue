@@ -33,6 +33,7 @@ async function updateGrant(extend: boolean) {
   if (result) client.notify(extend ? '已改为持续收信。' : '已撤销收信。');
 }
 const toolsConsent = ref(false);
+const searchPermissionOnly = ref(false);
 const archiveConsent = ref(false);
 const toolCapabilities = ref<MethodMap['connection.authorizeTools']['capabilities']>([]);
 const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; effect:string; document?: boolean }[] = [
@@ -45,12 +46,14 @@ const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; ef
   { key: 'cloud_files', document: true, label: '读取云盘文件', effect: '临时下载并解析来信中的文件。' },
   { key: 'presentations', document: true, label: '读取演示文稿', effect: '逐页读取幻灯片文字。' },
   { key: 'presentation_images', document: true, label: '查看幻灯片截图', effect: '识别幻灯片上的图片和图表。' },
+  { key: 'message_search', label: '搜索消息', effect: '用于在已授权的群聊中补收新发的 @我。搜索本机话题无需此权限。' },
   { key: 'reply', label: '以本人身份发送与回复', effect: '仅在原会话发送，对方可能收到通知。' },
   { key: 'calendar_read', label: '读取日历空闲', effect: '仅查看指定日历的空闲时段。' },
   { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' },
   { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' },
 ];
 const documentChoices = toolChoices.filter(item => item.document).map(item => item.key);
+const visibleTools = computed(()=>searchPermissionOnly.value ? toolChoices.filter(c=>c.key==='message_search') : toolChoices);
 const allDocuments = computed(() => documentChoices.every(key => toolCapabilities.value.includes(key)));
 function toggleDocuments() {
   const rest = toolCapabilities.value.filter(key => !documentChoices.includes(key));
@@ -171,10 +174,16 @@ const primary = computed(()=>dpopFailure.value?'重新授权飞书':mismatch.val
 const startMode = computed(() => dpopFailure.value ? 'reauthorize' : stage.value==='restore' ? 'restore' : 'create');
 const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
 watch([() => client.connectionOpen, connectionContext], ([open]) => {
-  panel.value = open && client.showDocumentPermissions && identityDone.value ? 'tools' : 'main';
+  panel.value = open && (client.showDocumentPermissions || client.showSearchPermission) && identityDone.value ? 'tools' : 'main';
+  searchPermissionOnly.value=panel.value==='tools' && !!client.showSearchPermission;
+  if (client.showSearchPermission) {
+    if (panel.value==='tools') toolCapabilities.value=['message_search'];
+    toolsConsent.value=false;
+    client.showSearchPermission=false;
+  }
   if (client.showDocumentPermissions) client.showDocumentPermissions = false;
 });
-function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];}
+function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];searchPermissionOnly.value=false;}
 function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
 async function close(open: boolean) {
   if (!open && (cancellableFlow.value || replacing.value)) {
@@ -207,8 +216,9 @@ async function authorizeReactions() {
 }
 async function authorizeTools() {
   if (!identityDone.value || !toolsConsent.value || !toolCapabilities.value.length || activeFlow.value) return;
+  const search=toolCapabilities.value.length===1 && toolCapabilities.value[0]==='message_search';
   const result = await client.call('connection.authorizeTools', { capabilities: [...toolCapabilities.value], confirm: true });
-  if (result) { toolsConsent.value = false; client.notify('请在飞书确认所选权限。授权后仍需设置会话策略。'); }
+  if (result) { toolsConsent.value = false; client.notify(search?'请在飞书确认「搜索消息」权限。':'请在飞书确认所选权限。授权后仍需设置会话策略。'); }
 }
 async function archivePreparation() {
   const attemptId = connection.value?.attemptId;
@@ -349,11 +359,12 @@ function formatCredentialTime(value: string | null | undefined) {
       </template>
       <template v-else-if="panel==='tools'">
         <div class="pad rights">
-          <div class="permission-group"><strong>云文档</strong>
+          <div v-if="searchPermissionOnly" class="permission-group"><strong>@我专项收信</strong></div>
+          <div v-else class="permission-group"><strong>云文档</strong>
             <button class="text" type="button" :disabled="client.busy" @click="toggleDocuments">{{ allDocuments ? '取消全选' : '全选文档权限' }}</button>
           </div>
           <div class="permission-list">
-          <label v-for="choice in toolChoices" :key="choice.key" class="vs-consent" :class="{ 'other-permissions': choice.key === 'reply' }">
+          <label v-for="choice in visibleTools" :key="choice.key" class="vs-consent" :class="{ 'other-permissions': !searchPermissionOnly && choice.key === 'message_search' }">
             <input v-model="toolCapabilities" type="checkbox" :value="choice.key" :disabled="client.busy"/>
             <span>{{choice.label}}<small v-if="toolCapabilities.includes(choice.key)">{{choice.effect}}</small></span>
           </label>

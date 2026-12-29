@@ -12,7 +12,7 @@ pub fn internal_method(method: &str) -> bool {
 pub fn protective_control(method: &str, params: &V) -> bool {
     match method {
         "runtime.pause" | "reading.pause" => params["paused"] == true,
-        "agent.configure" => params["enabled"] == false,
+        "agent.configure" | "reading.mentions" => params["enabled"] == false,
         "agent.takeover" => params["takenOver"] == true,
         "tasks.control" => matches!(s(&params["action"]), "pause" | "cancel"),
         "reading.revoke" | "agent.policy.revoke" => true,
@@ -49,6 +49,7 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         "agent.focusManage" if action == "remove" => Collector,
         "runtime.pause"
         | "reading.pause"
+        | "reading.mentions"
         | "agent.configure"
         | "agent.takeover"
         | "tasks.control"
@@ -60,6 +61,7 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         }
         "runtime.pause"
         | "reading.pause"
+        | "reading.mentions"
         | "agent.configure"
         | "agent.takeover"
         | "tasks.control"

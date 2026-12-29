@@ -101,6 +101,11 @@ fn effective_scopes(c: &V, account: &str, scopes: &V) -> V {
     {
         list.retain(|s| s != REACTION_READ);
     }
+    if c["searchDeniedFor"] == account
+        && let Some(list) = granted.as_array_mut()
+    {
+        list.retain(|s| s != MESSAGE_SEARCH);
+    }
     granted
 }
 pub(super) fn refresh_metadata(data: &V) -> V {
@@ -851,6 +856,7 @@ impl Service {
         });
         c["displayName"] = r["displayName"].clone();
         remove(c, "reactionDeniedFor");
+        remove(c, "searchDeniedFor");
         c["scopeGranted"] = r["granted"].clone();
         c["scopeMissing"] = r["missing"].clone();
         // The device code is single-use. Keep a private, short-lived
@@ -961,10 +967,16 @@ impl Service {
         }
         Ok(())
     }
+    pub(super) fn search_scope_denied(&mut self) -> Result<()> {
+        self.inbox_scope_denied("searchDeniedFor", MESSAGE_SEARCH)
+    }
     pub(crate) fn reaction_scope_denied(&mut self) -> Result<()> {
-        self.connection["reactionDeniedFor"] = json!(self.active_key()?);
+        self.inbox_scope_denied("reactionDeniedFor", REACTION_READ)
+    }
+    fn inbox_scope_denied(&mut self, marker: &str, denied: &str) -> Result<()> {
+        self.connection[marker] = json!(self.active_key()?);
         if let Some(scopes) = self.connection["scopeGranted"].as_array_mut() {
-            scopes.retain(|scope| scope != REACTION_READ);
+            scopes.retain(|scope| scope != denied);
         }
         sync_read_permissions(&mut self.connection);
         self.changed()

@@ -36,6 +36,81 @@ fn history() -> V {
     json!({"chatId":"oc_fixture","startTimeSec":1700000000,"endTimeSec":1700000010,"pageSize":1})
 }
 
+#[test]
+fn mention_search_is_a_bounded_user_read_and_returns_only_platform_ids() {
+    let name = "searchMentions";
+    let p = json!({"chatIds":["oc_one","oc_two"],"pageSize":20,"pageToken":"older",
+        "startTimeSec":1700000000,"endTimeSec":1700000010});
+    let read = cli(name, &p);
+    assert!(!read.write && !read.dry);
+    assert_eq!(
+        &read.args[..7],
+        [
+            "api",
+            "POST",
+            "/open-apis/im/v1/messages/search",
+            "--as",
+            "user",
+            "--format",
+            "json"
+        ]
+    );
+    assert_eq!(query(&read), json!({"page_size":20,"page_token":"older"}));
+    assert_eq!(
+        body(&read),
+        json!({"query":"","filter":{
+            "chat_ids":["oc_one","oc_two"],"is_at_me":true,
+            "time_range":{"start_time":"2023-11-14T22:13:20+00:00","end_time":"2023-11-14T22:13:30+00:00"}
+        }})
+    );
+    assert!(build::plan("beginLogin", &json!({"scopes":["search:message"]})).is_some());
+    for (field, value) in [
+        ("chatIds", json!([])),
+        ("chatIds", json!(["oc_one", "oc_one"])),
+        ("chatIds", json!(["ou_user"])),
+        (
+            "chatIds",
+            json!((0..11).map(|i| format!("oc_{i}")).collect::<Vec<_>>()),
+        ),
+        ("startTimeSec", json!(0)),
+        ("endTimeSec", json!(1699999999)),
+        ("endTimeSec", json!(1700800000)),
+        ("query", json!("private")),
+        ("isAtMe", json!(false)),
+        ("pageSize", json!(51)),
+        ("pageToken", json!(1)),
+    ] {
+        let mut invalid = p.clone();
+        invalid[field] = value;
+        assert!(build::plan(name, &invalid).is_none(), "{field}");
+    }
+    let hits = json!([{"meta_data":{"message_id":"om_hit","sender_id":"ou_hidden"},"highlight":"discard"}]);
+    for page_key in ["page_token", "next_page_token"] {
+        let result = envelope(
+            name,
+            &p,
+            json!({"items":hits,"has_more":true,(page_key):"next"}),
+        );
+        assert_eq!(
+            result["data"],
+            json!({"items":["om_hit"],"hasMore":true,"nextPageToken":"next"})
+        );
+    }
+    assert_eq!(
+        envelope(name, &p, json!({"items":[],"has_more":false}))["data"]["items"],
+        json!([])
+    );
+    for invalid in [
+        json!({"items":[],"has_more":true}),
+        json!({"items":hits,"has_more":true,"page_token":"older"}),
+        json!({"items":[{"message_id":"om_unverified"}],"has_more":false}),
+        json!({"items":[{"meta_data":{"message_id":"oc_chat"}}],"has_more":false}),
+        json!({"items":hits,"has_more":"false"}),
+    ] {
+        assert_eq!(envelope(name, &p, invalid)["kind"], "protocol");
+    }
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn slide_picture_requires_one_matching_page_and_real_image_bytes() {
