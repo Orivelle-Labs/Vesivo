@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ChoiceMenu from '../components/ChoiceMenu.vue';
-import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
 import { availableMemoryChats, memorySections, memoryOptions, chatScope, copyScope, scopeParams, scopeLabel } from '../memory';
@@ -28,6 +28,8 @@ const sourceChats = computed(() => availableMemoryChats(client.selectedChats, cl
 const { items, loaded, loading, latestItems } = useLocalPage<AgentMemory>('memory.list','memories','memoryCount',100);
 const { items: proposals, loaded: reviewsLoaded, loading: reviewsLoading, latestItems: latestProposals } = useLocalPage<AgentMemory>('memory.list','memories','proposalCount',100,'proposals');
 const expanded = ref<MemoryCategory>(), reviewing = ref<MemoryCategory>();
+const grid = ref<HTMLElement>();
+const scrollTops = new WeakMap<HTMLElement, number>();
 const MemoryReview = defineAsyncComponent({
   loader: () => import('../components/MemoryReview.vue'),
   onError(_error, _retry, fail) {
@@ -44,6 +46,41 @@ watch([sections,reviewsLoaded],()=>{
   if(reviewsLoaded.value&&!sections.value.some(g=>g.value===reviewing.value&&g.pending.length)) reviewing.value=undefined;
 });
 watch(query,()=>{expanded.value=reviewing.value=undefined;});
+function waitForMotion(element:Element | null) {
+  return Promise.allSettled(element?.getAnimations().map(animation => animation.finished) ?? []);
+}
+watch(expanded, async (category, previous, cleanup) => {
+  const area = grid.value;
+  if (!area) return;
+  const lists = area.querySelectorAll<HTMLElement>('.saved-notes');
+  const card = area.querySelector<HTMLElement>(`[data-memory-type="${category ?? previous}"]`);
+  if (!card) return;
+  let cancelled = false;
+  cleanup(() => { cancelled = true; card.style.removeProperty('--note-width'); });
+  if (category) {
+    lists.forEach(list => scrollTops.set(list, list.scrollTop));
+    // Lay out the text at its final width so it doesn't rewrap on each frame.
+    const text = card.querySelector('.memrow>div');
+    if (text) {
+      const width = text.getBoundingClientRect().width + area.getBoundingClientRect().width - card.getBoundingClientRect().width;
+      card.style.setProperty('--note-width', width + 'px');
+    }
+  }
+  await nextTick();
+  if (cancelled) return;
+  // Growing the viewport can clamp either list's scroll offset near its end.
+  const restore = () => lists.forEach(list => { list.scrollTop = scrollTops.get(list) ?? 0; });
+  if (!category) restore();
+  await waitForMotion(card);
+  if (cancelled) return;
+  card.style.removeProperty('--note-width');
+  if (!category) {
+    // A container breakpoint can start one last row-height transition late
+    // in the collapse. All rows in a column share the same minimum height.
+    await Promise.all(Array.from(lists, list => waitForMotion(list.firstElementChild)));
+    if (!cancelled) restore();
+  }
+});
 function expand(id:MemoryCategory) {
   expanded.value=expanded.value===id?undefined:id;
   reviewing.value=undefined;
@@ -136,12 +173,12 @@ async function remove() {
 </script>
 <template>
   <div class="vx memory">
-    <LearningPanel :memories="items" :ready="ready">
+    <LearningPanel :memories="items" :ready="ready" :collapsed="!!expanded">
       <button class="btn primary" :disabled="!sourceChats.length" @click="edit()"><Icon name="plus"/>添加记忆</button>
     </LearningPanel>
     <div class="sbar"><label><Icon name="search"/><input v-model="query" type="search" aria-label="搜索记忆" placeholder="搜索记忆"/></label></div>
     <p v-if="!loaded || !reviewsLoaded" class="vs-field-help" role="status">{{ loading||reviewsLoading ? '正在加载…' : !client.nativeAvailable ? '请在客户端查看记忆。' : !client.snapshot?.connection.accountAlias ? '请先连接飞书。' : '加载失败，请刷新本机状态。' }}</p>
-    <div class="grid" :class="{single:expanded}">
+    <div ref="grid" class="grid" :class="{single:expanded}" @keydown.esc="expanded && !reviewing && expand(expanded)">
       <section v-for="group in sections" :key="group.value" :inert="!!expanded && expanded!==group.value"
         class="card group" :class="{expanded:expanded===group.value}" :data-memory-type="group.value" :aria-label="group.label">
         <header>
@@ -153,7 +190,7 @@ async function remove() {
         </header>
         <MemoryReview v-if="reviewing===group.value&&group.pending.length" :items="group.pending"
           :ready="reviewsLoaded && !reviewsLoading" :latest-proposals="latestProposals" @close="reviewing=undefined"/>
-        <div v-show="reviewing!==group.value" :key="query" class="saved-notes" tabindex="0" :aria-label="group.label+'记忆'">
+        <div v-show="reviewing!==group.value" :key="query" class="saved-notes" :id="'saved-'+group.value" tabindex="0" :aria-label="group.label+'记忆'">
           <article v-for="m in group.saved" :key="m.memoryId" class="memrow" @click="detailId=m.memoryId">
             <div>
               <p class="vs-preserve-text">{{m.text}}</p>
@@ -164,9 +201,9 @@ async function remove() {
           <div v-if="loaded&&!group.saved.length" class="quiet"><Icon :name="group.icon"/>{{query.trim()?'无匹配记忆':'暂无记忆'}}</div>
         </div>
         <button v-if="group.saved.length>2||expanded===group.value" v-show="reviewing!==group.value"
-          class="text expand" :aria-expanded="expanded===group.value" @click="expand(group.value)">
+          class="text expand" :aria-expanded="expanded===group.value" :aria-controls="'saved-'+group.value" @click="expand(group.value)">
           <template v-if="expanded===group.value"><Icon name="back"/>收起</template>
-          <template v-else>查看全部 {{group.saved.length}} 条<Icon name="right"/></template>
+          <template v-else>展开<Icon name="right"/></template>
         </button>
       </section>
     </div>
