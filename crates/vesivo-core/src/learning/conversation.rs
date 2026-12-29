@@ -569,6 +569,7 @@ impl Service {
             summary_notes(s(&reply["content"]), items(&data["messages"])).ok_or_else(invalid)?;
         self.atomic(|| {
             let mut proposals = Vec::new();
+            let mut returned = HashSet::new();
             let mut unsupported = false;
             for note in &notes {
                 if note.category == "preference" && note.indices.iter()
@@ -586,7 +587,11 @@ impl Service {
                     "category":note.category,
                     "source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":evidence}
                 }));
-                if let Some(id) = self.learning_proposal(&proposal)? {
+                // Different wording may resolve to the same pending note.
+                // learning_proposal already requires the exact same citations.
+                if let Some(id) = self.learning_proposal(&proposal)?
+                    && returned.insert(id.clone())
+                {
                     proposals.push(json!({"memoryId":id, "category":note.category, "indices":note.indices}));
                 }
             }

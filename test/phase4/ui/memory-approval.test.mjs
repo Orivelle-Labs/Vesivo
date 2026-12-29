@@ -66,6 +66,26 @@ function organizationSnapshot(){
   };
 }
 
+test('over-budget picture records stay visible without blocking a separate learning batch',async t=>{
+  const snapshot=organizationSnapshot(),calls=[];
+  Object.assign(snapshot.agent.learning,{enabled:true,includeImages:true,modelFingerprint:'stored-model',
+    ready:2,messages:2,manualCount:1,deferredImageSamples:1});
+  const client=Vue.reactive({snapshot,busy:false,canRunAgent:true,isPending:()=>false,
+    async call(method,params){calls.push([method,params]);}});
+  const ui=setup(t,'LearningPanel',{memories:[],ready:true},client);
+  assert.match(ui.imageNotice.value,/1 条记录.*图片读取额度.*已保留/);
+  assert.equal(ui.unavailable.value,'');
+  await ui.learnNow();
+  assert.deepEqual(calls,[['agent.learnNow',{modelFingerprint:'stored-model'}]]);
+  Object.assign(client.snapshot.agent.learning,{ready:1,messages:1,manualCount:0});
+  assert.equal(ui.unavailable.value,ui.imageNotice.value);
+  await ui.learnNow();
+  assert.equal(calls.length,1);
+  delete client.snapshot.agent.learning.deferredImageSamples;
+  assert.equal(ui.imageNotice.value,'');
+  assert.equal(ui.unavailable.value,'暂无可学习的记录');
+});
+
 test('image learning starts off, binds consent to the reviewed model, and clears it when learning stops',async t=>{
   const snapshot=organizationSnapshot();
   const saves=[];

@@ -112,6 +112,10 @@ const summary=computed(()=>{
  return [c.messages&&c.messages+' 条消息记录',c.outcomes&&c.outcomes+' 个任务结果'].filter(Boolean).join('、')+'待总结';
 });
 const mismatch=computed(()=>current.value?.enabled&&current.value.modelFingerprint!==model.value?.fingerprint);
+const imageNotice=computed(()=>{
+ const count=current.value?.deferredImageSamples;
+ return count?count+' 条记录超出单轮图片读取额度，已保留。':'';
+});
 watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,
  ()=>client.snapshot?.connection.identityState,()=>model.value?.fingerprint,()=>current.value?.includeImages],()=>{
  open.value=viewing.value=false;
@@ -124,7 +128,7 @@ const unavailable=computed(()=>{
  if(c.running)return '学习中…';
  if(organizing.value)return '正在整理记忆';
  if(!c.ready)return '暂无待总结内容';
- if(c.manualCount===0)return '暂无可学习的记录';
+ if(c.manualCount===0)return imageNotice.value||'暂无可学习的记录';
  return '';
 });
 async function learnNow(confirmation?:string){
@@ -189,6 +193,7 @@ async function save(){
             {{scheduleLabel}}
           </p>
           <p v-else>可在配置中开启</p>
+          <p v-if="imageNotice"><span :title="imageNotice">{{imageNotice}}</span></p>
         </div>
         <div class="push"/>
         <button :key="current.confirmation" class="btn primary" :disabled="busy||!!unavailable"

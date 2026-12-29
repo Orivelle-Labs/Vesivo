@@ -3,6 +3,14 @@ use super::*;
 pub const LEARNING_BATCH_LIMIT: usize = 50;
 
 pub(super) fn batches(rows: &[V], read_limit: usize) -> Vec<&[V]> {
+    // A single reply and its evidence must stay together. If even a fresh
+    // read window cannot cover it, leave it queued without blocking its peers.
+    rows.split(|row| n(&row["sample"]["imageCount"]) as usize > read_limit)
+        .flat_map(|run| contiguous_batches(run, read_limit))
+        .collect()
+}
+
+fn contiguous_batches(rows: &[V], read_limit: usize) -> Vec<&[V]> {
     // Keep one model call per receipt. Reserve room for the largest
     // possible encoded pictures and do not count repeated citations twice.
     let max_picture = vision::MAX_ENCODED + vision::image_cost("", "") + 160; // longest stable ID

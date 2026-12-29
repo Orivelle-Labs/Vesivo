@@ -240,6 +240,70 @@ fn immediate_and_scheduled_learning_use_only_the_linked_opted_in_screenshot() {
 }
 
 #[test]
+fn oversized_picture_sample_stays_ready_without_blocking_later_text_in_the_same_chat() {
+    for scheduled in [false, true] {
+        let (_dir, h, mut v) = setup();
+        call(&mut v, "agent.learning", config_images(scheduled));
+        assert_eq!(v.grants().unwrap()[0]["maxRequestsPerWindow"], 4);
+        let mut rows = answer_turn();
+        rows[0]["msgType"] = json!("post");
+        rows[0]["richText"] = json!("现场截图[图片][图片][图片][图片][图片]");
+        rows[0]["imageKeys"] = json!(["img_a", "img_b", "img_c", "img_d", "img_e"]);
+        let reply = "提交报销前先核对发票号码。";
+        rows.push(incoming(GROUP, "om_invoice", "报销前要核对什么？"));
+        rows.push(merged(
+            mine("om_answer", reply),
+            &json!({"chatId":GROUP,"parentId":"om_invoice"}),
+        ));
+        feed(&mut v, &h, rows);
+        if scheduled {
+            // Finish task extraction for both owner turns before the daily slot.
+            for _ in 0..2 {
+                h.expect_extraction();
+                extraction_tests::flush(&mut v, &h);
+            }
+            assert_eq!(h.count(), 2);
+            h.advance(DAY + HOUR);
+        }
+        let before = h.count();
+        let view = v.learning_view().unwrap();
+        assert_eq!(view["ready"], 2);
+        assert_eq!(view["manualCount"], 1);
+        assert_eq!(view["deferredImageSamples"], 1);
+        if scheduled {
+            h.push(answer(r#"{"notes":[]}"#));
+            v.agent_tick().unwrap();
+        } else {
+            next(&mut v, &h, r#"{"notes":[]}"#);
+        }
+        assert_eq!(h.count(), before + 1, "scheduled={scheduled}");
+        let request = h.requests.lock().unwrap()[before].clone();
+        let samples = parse(s(&request["messages"][1]["content"])).unwrap();
+        assert_eq!(items(&samples).len(), 1);
+        assert_eq!(samples[0]["actual"], reply);
+        assert_eq!(samples[0]["incoming"], "报销前要核对什么？");
+        assert!(request.get("images").is_none());
+        assert!(h.image_reads.lock().unwrap().is_empty());
+        let view = v.learning_view().unwrap();
+        assert_eq!(view["ready"], 1);
+        assert_eq!(view["manualCount"], 0);
+        assert_eq!(view["deferredImageSamples"], 1);
+        assert!(v.learning_plan(false).unwrap().is_empty());
+        for (id, status) in [("om_help", "ready"), ("om_answer", "processed")] {
+            assert!(
+                v.db.exists(
+                    "SELECT 1 FROM agent_samples WHERE chat_id=? AND ref=? AND status=?",
+                    params![GROUP, id, status],
+                )
+                .unwrap(),
+                "scheduled={scheduled} {id} should be {status}"
+            );
+        }
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
 fn turning_image_learning_on_never_grants_access_to_older_pictures() {
     for enable_later in [false, true] {
         let (_dir, h, mut v) = setup();
