@@ -1271,7 +1271,7 @@ test('collector refresh cannot block a learning save or silently override a chan
       {kind:'conflict',code:'stale_revision',message:'已更新'};
     return {...answer,ok:false,error};
   });
-  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','weeklyConsent','unclassified','claimed']){
+  for(const mode of ['same','edited','model','account','setting','session','weekly','weeklyHour','weeklyConsent','imageConsent','unclassified','claimed']){
     variant=mode;
     attempts=[];client.snapshot=initial;next=structuredClone(initial);next.revision=2;
     if(mode==='model')next.model.fingerprint='b'.repeat(64);
@@ -1280,6 +1280,7 @@ test('collector refresh cannot block a learning save or silently override a chan
     if(mode==='weekly')next.agent.learning.weekly=true;
     if(mode==='weeklyHour')next.agent.learning.weeklyHour=14;
     if(mode==='weeklyConsent')next.agent.learning.weeklyNeedsConfirmation=true;
+    if(mode==='imageConsent')next.agent.learning.includeImages=true;
     if(mode==='session')next.connection.sessionId='another';
     const loading=client.call('memory.list',{offset:0,limit:25});
     assert.equal(client.busy,false);

@@ -5,7 +5,6 @@ import App from './App.vue';
 import OverviewPage from './pages/OverviewPage.vue';
 import ConversationsPage from './pages/ConversationsPage.vue';
 import TasksPage from './pages/TasksPage.vue';
-import MemoryPage from './pages/MemoryPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
 import './style.css';
 import './conversations.css';
@@ -26,7 +25,7 @@ const router = createRouter({
     { path: '/overview', name: 'overview', component: OverviewPage, meta: { title: '概览' } },
     { path: '/conversations', name: 'conversations', component: ConversationsPage, meta: { title: '会话' } },
     { path: '/tasks', name: 'tasks', component: TasksPage, meta: { title: '任务' } },
-    { path: '/memory', name: 'memory', component: MemoryPage, meta: { title: '记忆' } },
+    { path: '/memory', name: 'memory', component: () => import('./pages/MemoryPage.vue'), meta: { title: '记忆' } },
     { path: '/settings', name: 'settings', component: SettingsPage, meta: { title: '设置' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

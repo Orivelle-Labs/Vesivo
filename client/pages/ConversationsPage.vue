@@ -316,8 +316,8 @@ async function saveDecision() {
 }
 const capture = ref<MessageView>(), title = ref('');
 const summary = ref<{chatId:string;anchorId?:string;at?:number}>();
-const summaryAnchor = computed(() => summaryText(source.value) ? source.value
-  : thread.value ? [...history.value].reverse().find(m=>summaryText(m)) : undefined);
+const summaryAnchor = computed(() => summaryCandidate(source.value) ? source.value
+  : thread.value ? [...history.value].reverse().find(m=>summaryCandidate(m)) : undefined);
 const summaryBlock = computed(() => {
   const c = chat.value, state = client.snapshot;
   if (!state || !client.feishuReady) return '请先核对飞书连接';
@@ -330,16 +330,18 @@ const summaryBlock = computed(() => {
   const rule = state.agent.policies.find(p => p.chatId === c.chatId);
   if (rule && !rule.inherited && (rule.revoked || !rule.enabled || !rule.modelConsent || rule.readBlocked))
     return '此会话已单独停用处理，请先在会话设置中核对';
-  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的文字消息';
+  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的消息';
   return '';
 });
 const canSummarize = computed(() => !summaryBlock.value);
-function summaryText(m?:MessageView) {
-  return m && !m.deleted && !m.bodyDeleted && !m.baseline &&
-    (m.msgType==='text' && m.text?.trim() || m.msgType==='post' && m.richText?.trim());
+function summaryCandidate(m?:MessageView) {
+  if(!m || m.deleted || m.bodyDeleted || m.baseline) return false;
+  if(m.msgType==='image' || m.msgType==='post' && !m.richText?.trim() && m.text?.includes('[图片]'))
+    return m.source==='peer' || m.source==='self_unattributed';
+  return m.msgType==='text' && m.text?.trim() || m.msgType==='post' && m.richText?.trim();
 }
 function summarize(m?:MessageView,event?:MouseEvent) {
-  if(!canSummarize.value || !chat.value || (m && !summaryText(m)) || event && window.getSelection()?.toString())return;
+  if(!canSummarize.value || !chat.value || (m && !summaryCandidate(m)) || event && window.getSelection()?.toString())return;
   event?.preventDefault();
   const anchor=m ?? summaryAnchor.value;
   summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs};
@@ -503,7 +505,7 @@ async function saveTask() {
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
                   <span v-if="m.mentionBackfill" class="caught" title="通过 @我专项收信补入，已按消息去重"><Icon name="inbox"/>专项补收</span>
                   <span v-if="m.baseline" class="tag">历史消息</span>
-                  <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
+                  <button v-if="canSummarize && summaryCandidate(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="activeBusy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <button v-if="group && !thread && m.threadId" type="button" class="topic-link" :disabled="activeBusy"

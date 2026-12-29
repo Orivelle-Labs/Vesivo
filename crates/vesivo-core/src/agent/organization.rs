@@ -63,6 +63,10 @@ struct Group {
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     suggested_text: Option<String>,
+    // Preserve a pending update across unrelated weekly scans. The owner
+    // still decides exactly as for any other merge or conflict.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    learning_update: bool,
 }
 
 type Index<'a> = HashMap<&'a str, &'a V>;
@@ -75,6 +79,7 @@ fn eligible(m: &V, account: &str, now: i64) -> bool {
         && stable_id(&m["memoryId"])
         && chat_id(&m["chatId"])
         && crate::learning::valid_category(s(&m["category"]))
+        && crate::learning::usable_knowledge(m)
         && m["kind"] == crate::learning::memory_kind(s(&m["category"]))
         && text(&m["text"], 2000)
         && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > now)
@@ -96,8 +101,18 @@ impl Group {
         [first, second]: [&V; 2],
         title: String,
         suggested_text: Option<String>,
+        learning_update: bool,
     ) -> Self {
-        let group_id = if title.is_empty() {
+        let group_id = if learning_update {
+            digest(&json!([
+                "learning",
+                kind,
+                first,
+                second,
+                title,
+                suggested_text
+            ]))
+        } else if title.is_empty() {
             digest(&json!([kind, first, second]))
         } else {
             // A refreshed draft for the same pair invalidates a stale click.
@@ -108,6 +123,7 @@ impl Group {
             kind,
             title,
             suggested_text,
+            learning_update,
             memory_ids: [first, second].map(|row| s(&row["memoryId"]).to_owned()),
         }
     }
@@ -127,6 +143,7 @@ impl Group {
                     pair,
                     self.title.clone(),
                     self.suggested_text.clone(),
+                    self.learning_update,
                 ))
         .then_some(pair)
     }
@@ -193,6 +210,22 @@ fn combined([a, b]: [&V; 2], body: &str, now: i64) -> V {
     note["source"] = json!({"type":"merged","messageIds":ids,"origins":all});
     note["text"] = json!(body);
     note["updatedAtMs"] = json!(now);
+    if note["category"] == "knowledge" {
+        // Agreement to combine wording is not evidence of a successful
+        // validation. Use only a state both sources support. An old note
+        // with no state cannot upgrade a more recent recommendation.
+        if a.get("verification").is_some() || b.get("verification").is_some() {
+            let status = match (s(&a["verification"]), s(&b["verification"])) {
+                ("verified", "verified") => "verified",
+                ("verified" | "executed", "verified" | "executed") => "executed",
+                _ => "pending",
+            };
+            note["verification"] = json!(status);
+        }
+        if a["knowledgeType"] != b["knowledgeType"] {
+            remove(&mut note, &["knowledgeType"]);
+        }
+    }
     note["observations"] = json!(
         n(&a["observations"])
             .max(1)
@@ -212,6 +245,63 @@ fn combined([a, b]: [&V; 2], body: &str, now: i64) -> V {
 }
 
 impl Service {
+    // The new row has just been confirmed. An index in a learning response
+    // can suggest a relationship, never update or retire the older row.
+    pub(crate) fn offer_memory_update(
+        &self,
+        old: &V,
+        saved: &V,
+        relation: &str,
+        draft: Option<&str>,
+    ) -> Result<bool> {
+        let account = self.active_key()?;
+        let now = self.now();
+        if account.is_empty()
+            || old["category"] != "knowledge"
+            || old["memoryId"] == saved["memoryId"]
+            || !eligible(old, &account, now)
+            || !eligible(saved, &account, now)
+            || !has(&old["allowedChatIds"], &saved["chatId"])
+            || model::partition(old) != model::partition(saved)
+        {
+            return Ok(false);
+        }
+        let (kind, title, body) = match (relation, draft.map(str::trim)) {
+            ("complement", Some(body)) if text(&json!(body), 2000) => {
+                if s(&old["text"]).trim() == s(&saved["text"]).trim()
+                    && old["verification"] != saved["verification"]
+                {
+                    // Equal claims with different proof require an explicit
+                    // status choice. Merging the text would lose that choice.
+                    (Kind::Conflict, "核对验证状态", None)
+                } else {
+                    (Kind::Complement, "补充已有知识", Some(body.to_owned()))
+                }
+            }
+            ("conflict", None) => (Kind::Conflict, "核对知识变更", None),
+            _ => return Ok(false),
+        };
+        let memories = self.memories(&account)?;
+        let rows = index(&memories, &account, now);
+        let group = Group::proposed(kind, [old, saved], title.to_owned(), body, true);
+        let mut queue = Queue::load(self, &account)?;
+        if group.current(&rows).is_none()
+            || queue.groups.iter().any(|g| {
+                g.current(&rows).is_some()
+                    && g.memory_ids.iter().any(|id| group.memory_ids.contains(id))
+            })
+            || queue
+                .kept
+                .iter()
+                .any(|g| g.includes(old, saved) && g.current(&rows).is_some())
+        {
+            return Ok(false);
+        }
+        queue.groups.push(group);
+        queue.save(self, &account)?;
+        Ok(true)
+    }
+
     // Group IDs bind both complete rows. Recompute a binding only when it
     // matched the pre-upgrade rows, never refresh a stale or edited draft.
     pub(super) fn rebind_memory_groups(&self, account: &str, originals: &[V]) -> Result<()> {
@@ -238,6 +328,7 @@ impl Service {
                     [first, second],
                     g.title.clone(),
                     g.suggested_text.clone(),
+                    g.learning_update,
                 );
                 changed |= *g != rebound;
                 *g = rebound;
@@ -281,6 +372,7 @@ impl Service {
             .filter_map(|g| {
                 g.current(&rows)?;
                 let mut view = json!(g);
+                remove(&mut view, &["learningUpdate"]);
                 if g.title.is_empty() {
                     view["title"] = json!("旧版整理建议");
                 }
@@ -338,11 +430,22 @@ impl Service {
         let id = self.id();
         let after = self.agent_tx(|| {
             match s(&p["action"]) {
-                "keep" => queue
-                    .kept
-                    .push(Group::proposed(group.kind, pair, String::new(), None)),
+                "keep" => queue.kept.push(Group::proposed(
+                    group.kind,
+                    pair,
+                    String::new(),
+                    None,
+                    false,
+                )),
                 "merge" if group.kind != Kind::Conflict && group.suggested_text.is_some() => {
-                    let merged = combined(pair, s(&p["text"]).trim(), now);
+                    let body = s(&p["text"]).trim();
+                    let mut merged = combined(pair, body, now);
+                    if merged["category"] == "knowledge"
+                        && merged.get("verification").is_some()
+                        && group.suggested_text.as_deref() != Some(body)
+                    {
+                        merged["verification"] = json!("pending");
+                    }
                     self.save_memory(&merged)?;
                     let changed = self.db.execute(
                         "UPDATE agent_memories SET memory_json='{}',deleted=1

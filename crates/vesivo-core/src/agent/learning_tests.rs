@@ -3,6 +3,10 @@
 use super::*;
 #[path = "learning_experience_tests.rs"]
 mod experience_tests;
+#[path = "learning_knowledge_tests.rs"]
+mod knowledge_tests;
+#[path = "learning_image_tests.rs"]
+mod learning_image_tests;
 #[path = "learning_migration_tests.rs"]
 mod migration_tests;
 #[path = "learning_organization_tests.rs"]
@@ -435,7 +439,16 @@ fn immediate_and_scheduled_learning_review_both_categories_from_one_reply_indepe
         assert!(v.proposals(&account, None).unwrap().is_empty());
         let saved = v.memories(&account).unwrap();
         assert_eq!(saved.len(), 1);
-        for field in ["memoryId", "category", "source", "scope", "allowedChatIds"] {
+        let mut expected_source = confirmed["source"].clone();
+        let citations = expected_source
+            .as_object_mut()
+            .unwrap()
+            .remove("citations")
+            .unwrap();
+        assert_eq!(citations[0]["ref"], "om_owner");
+        assert!(citations[0]["hash"].is_string());
+        assert_eq!(saved[0]["source"], expected_source);
+        for field in ["memoryId", "category", "scope", "allowedChatIds"] {
             assert_eq!(saved[0][field], confirmed[field]);
         }
         assert_eq!((h.count(), h.writes()), (before + 1, 0));
@@ -1638,13 +1651,17 @@ fn confirmed_task_outcome_must_still_be_live_complete_and_within_scope() {
     task["result"] = json!({"summary":"已确认"});
     v.save_task(&task).unwrap();
     v.learning_add(&p, "outcome", &id, NOW, None).unwrap();
+    assert_eq!(v.learning_view().unwrap()["outcomes"], 0);
+    assert!(sample_texts(&mut v).is_empty());
+    task["result"] = json!({"summary":"已用两张对账单核对导出金额"});
+    v.save_task(&task).unwrap();
     assert_eq!(v.learning_view().unwrap()["outcomes"], 1);
-    assert_eq!(sample_texts(&mut v), [json!("已确认")]);
+    assert_eq!(sample_texts(&mut v), [json!("已用两张对账单核对导出金额")]);
     let mut job = v.learning_next(true).unwrap();
     job["accountKey"] = json!(a);
     assert_eq!(
         v.learning_examples(&job, &p).unwrap()[0]["sample"],
-        json!({"task":"验收","progress":"核对中","outcome":"已确认"})
+        json!({"task":"验收","progress":"核对中","outcome":"已用两张对账单核对导出金额"})
     );
     task["bodyDeleted"] = json!(true);
     v.save_task(&task).unwrap();

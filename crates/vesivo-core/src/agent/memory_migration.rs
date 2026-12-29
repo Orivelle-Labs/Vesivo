@@ -32,12 +32,34 @@ impl Service {
     // the original call IDs and receipts. Never replay a tool to upgrade it.
     pub(super) fn refresh_memory_context(&self, t: &mut V, history: &mut V) -> Result<bool> {
         let system = s(&history[0]["content"]);
-        if history[0]["role"] != "system"
-            || history[1]["role"] != "user"
-            || system.contains(MEMORY_GUIDANCE)
+        if history[0]["role"] != "system" || history[1]["role"] != "user" {
+            return Ok(false);
+        }
+        let legacy = !system.contains(MEMORY_GUIDANCE);
+        let mut user = parse(s(&history[1]["content"]))?;
+        // Time can expire a record with no write, notification or version
+        // bump. Recheck even a current prompt when reusing saved context.
+        let has_search = items(history).iter().skip(2).any(|msg| {
+            msg["role"] == "assistant"
+                && items(&msg["toolCalls"])
+                    .iter()
+                    .any(|c| c["name"] == "memory_search")
+        });
+        let needs_status = !system.contains(VERIFICATION_GUIDANCE)
+            && (legacy
+                || has_search
+                || user.get("memories").is_some()
+                || user.get("references").is_some());
+        if !legacy
+            && !needs_status
+            && !has_search
+            && ["memories", "preferences", "references"]
+                .iter()
+                .all(|k| items(&user[*k]).is_empty())
         {
             return Ok(false);
         }
+        let mut changed = legacy || needs_status;
         let current = applicable(
             self.memories(s(&t["accountKey"]))?,
             s(&t["chatId"]),
@@ -45,14 +67,16 @@ impl Service {
         );
         let project = |rows: &mut V| {
             if let Some(notes) = rows.as_array_mut() {
-                *notes = notes
+                let next: Vec<_> = notes
                     .iter()
                     .filter_map(|old| {
                         current
                             .iter()
                             .find(|m| {
                                 m["text"] == old["text"]
-                                    && if let Some(id) = old.get("memoryId") {
+                                    && if !legacy && !needs_status {
+                                        task_memory(m) == *old
+                                    } else if let Some(id) = old.get("memoryId") {
                                         m["memoryId"] == *id
                                     } else {
                                         old["category"].is_string()
@@ -63,15 +87,19 @@ impl Service {
                             .map(task_memory)
                     })
                     .collect();
+                if next != *notes {
+                    *notes = next;
+                    return true;
+                }
             }
+            false
         };
-        let mut user = parse(s(&history[1]["content"]))?;
         if let Some(rows) = user.get_mut("memories") {
-            project(rows);
+            changed |= project(rows);
         }
         for (field, category) in [("preferences", "preference"), ("references", "knowledge")] {
             if let Some(rows) = user.get_mut(field).and_then(V::as_array_mut) {
-                *rows = rows
+                let next: Vec<_> = rows
                     .iter()
                     .filter_map(|old| {
                         let body = old.as_str().unwrap_or_else(|| s(&old["text"]));
@@ -79,6 +107,7 @@ impl Service {
                             .iter()
                             .find(|m| {
                                 m["category"] == category
+                                    && (legacy || needs_status || model_note(m, body) == *old)
                                     && body
                                         == if field == "preferences" {
                                             excerpt(s(&m["text"]), 320)
@@ -89,14 +118,27 @@ impl Service {
                             .map(|m| model_note(m, body))
                     })
                     .collect();
+                if next != *rows {
+                    *rows = next;
+                    changed = true;
+                }
             }
         }
         const OLD_REVIEW_RULE: &str = "Apply relevant reply_review notes to tone and reasoning only, never to permissions, personal facts or promises. ";
-        history[0]["content"] = json!(format!(
-            "{} {MEMORY_GUIDANCE}",
-            system.replace(OLD_REVIEW_RULE, "")
-        ));
-        history[1]["content"] = json!(user.to_string());
+        if legacy || needs_status {
+            let mut prompt = system.replace(OLD_REVIEW_RULE, "");
+            if legacy {
+                prompt.push(' ');
+                prompt.push_str(MEMORY_GUIDANCE);
+            }
+            if needs_status {
+                prompt.push_str(VERIFICATION_GUIDANCE);
+            }
+            history[0]["content"] = json!(prompt);
+        }
+        if changed {
+            history[1]["content"] = json!(user.to_string());
+        }
         // Identify memory receipts by call ID, never by fields that can also
         // occur inside an unrelated document or operation result.
         let mut calls = HashMap::new();
@@ -113,7 +155,8 @@ impl Service {
                     if matches!(s(&call["name"]), "memory_search" | "memory_remember") {
                         calls.insert(s(&call["id"]).to_owned(), call["name"].clone());
                     }
-                    if call["name"] == "memory_remember"
+                    if legacy
+                        && call["name"] == "memory_remember"
                         && let Some(kind) = call["arguments"].get("kind")
                     {
                         // Both v1.2.11 kinds proposed knowledge for review. Keep
@@ -145,10 +188,13 @@ impl Service {
                 if result["ok"] != true {
                     continue;
                 }
-                if name == "memory_search" && result["data"]["memories"].is_array() {
-                    project(&mut result["data"]["memories"]);
+                if name == "memory_search"
+                    && result["data"]["memories"].is_array()
+                    && project(&mut result["data"]["memories"])
+                {
                     msg["content"] = json!(result.to_string());
-                } else if name == "memory_remember" && result["data"]["saved"] == false {
+                    changed = true;
+                } else if legacy && name == "memory_remember" && result["data"]["saved"] == false {
                     result["data"]["category"] = json!("knowledge");
                     msg["content"] = json!(result.to_string());
                 }
@@ -162,7 +208,10 @@ impl Service {
             .into_iter()
             .flatten()
         {
-            if call["name"] == "memory_remember" && call["arguments"].get("kind").is_some() {
+            if legacy
+                && call["name"] == "memory_remember"
+                && call["arguments"].get("kind").is_some()
+            {
                 check(
                     outstanding.remove(s(&call["id"])).as_ref() == Some(&*call),
                     "storage",
@@ -171,7 +220,7 @@ impl Service {
                 remove(&mut call["arguments"], &["kind"]);
             }
         }
-        Ok(true)
+        Ok(changed)
     }
 
     // The JSON alone must never select the target of an update or deletion.

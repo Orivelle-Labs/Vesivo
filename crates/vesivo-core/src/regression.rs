@@ -74,6 +74,10 @@ fn fresh_snapshot_and_hashes_match_javascript_except_engine() {
     // The archived client shared the daily switch and hour with weekly maintenance.
     expected["agent"]["learning"]["weekly"] = json!(true);
     expected["agent"]["learning"]["weeklyHour"] = json!(22);
+    // Picture learning is independent of text consent. No historical
+    // picture is eligible on a fresh installation or an unconfigured account.
+    expected["agent"]["learning"]["includeImages"] = json!(false);
+    expected["agent"]["learning"]["imagesSince"] = V::Null;
     assert_eq!(service.snapshot().unwrap(), expected);
     for _ in 0..3 {
         service.tick().unwrap();

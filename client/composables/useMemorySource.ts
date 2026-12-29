@@ -7,6 +7,9 @@ export interface QuotedMessage {
   text: string;
   truncated: boolean;
   createTimeMs: number | null;
+  kind?: 'message'|'image'|'task';
+  imageCount?: number;
+  role?: string;
 }
 interface Source {
   memoryId: string;
@@ -14,6 +17,7 @@ interface Source {
   updatedAtMs: number;
   expiresAtMs?: number;
   messages: QuotedMessage[];
+  unavailableCount?: number;
   reason: 'cleared' | 'outcome' | 'unavailable' | null;
 }
 
@@ -36,7 +40,7 @@ export function useMemorySource(current: Ref<AgentMemory | undefined>) {
     const s = client.snapshot, m = current.value, c = chat.value;
     if (!s?.connection.accountAlias || !m || !c) return;
     return JSON.stringify([s.connection.accountAlias, s.connection.sessionId, s.connection.identityState,
-      s.connection.readReady, s.agent.modelFingerprint, s.agent.learning?.generation, m.memoryId,
+      s.connection.readReady, s.agent.modelFingerprint, s.agent.learning?.generation, s.agent.learning?.includeImages, m.memoryId,
       m.updatedAtMs, m.source, c.chatId, c.permissionRevision, c.decision, c.readMode, c.paused, c.selected,
       s.readGrants.filter(g => g.chatIds.includes(c.chatId)).map(g => [g.grantId,g.revision,g.decision])]);
   });
@@ -60,6 +64,16 @@ export function useMemorySource(current: Ref<AgentMemory | undefined>) {
   }, { immediate:true });
 
   const messages = computed(() => source.value?.messages ?? []);
+  // Show a complete reply and its feedback before earlier background. Keep
+  // every cited line in chronological order in the evidence dialog.
+  const preview = computed(() => {
+    const rows = messages.value;
+    let pair = rows.findIndex((m, i) => m.role === '本人回复' && rows[i+1]?.role === '反馈');
+    if (pair < 0) pair = rows.findIndex((m,i) => m.role === '关联上下文' && m.sender === '我'
+      && rows[i+1]?.role === '关联上下文' && rows[i+1].sender !== m.sender);
+    return pair >= 0 ? rows.slice(pair,pair+2) : rows.slice(0,2);
+  });
+  const unavailableCount = computed(() => source.value?.unavailableCount ?? 0);
   const time = computed(() => messages.value.find(m => m.createTimeMs)?.createTimeMs);
   watch(() => source.value?.expiresAtMs != null && source.value.expiresAtMs <= client.now, expired => {
     if (expired) source.value = undefined;
@@ -71,5 +85,5 @@ export function useMemorySource(current: Ref<AgentMemory | undefined>) {
     if (source.value?.reason === 'outcome') return '来自任务结果，没有对应的对话片段。';
     return '原对话暂不可用，无法核对对话时间。';
   });
-  return { chat, title, messages, time, missing, sourceOpen };
+  return { chat, title, messages, preview, time, missing, unavailableCount, sourceOpen };
 }

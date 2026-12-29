@@ -7,19 +7,27 @@ use std::collections::{HashMap, HashSet};
 mod batches;
 pub(crate) mod conversation;
 mod dedup;
+mod events;
 mod experience;
+mod images;
+mod knowledge;
 pub use batches::LEARNING_BATCH_LIMIT;
 pub use batches::plan_binding;
+pub(crate) use dedup::learning_hint_origins;
 pub use dedup::learning_hints;
+pub(crate) use images::attach_image;
+pub(crate) use knowledge::edit_metadata;
 mod review;
+pub(crate) use review::review_link;
 
 pub const LEARNING_PROMPT: &str = concat!(
     include_str!("learning/principles.txt"),
+    include_str!("learning/knowledge.txt"),
     include_str!("learning.txt")
 );
 pub(crate) const MEMORY_CATEGORIES: [&str; 2] = ["preference", "knowledge"];
 // Both portions share one inference frame with the prompt and tool schema.
-pub(crate) const SAMPLE_BYTES: usize = 18_500;
+pub(crate) const SAMPLE_BYTES: usize = 16_000;
 pub(crate) const HINT_BYTES: usize = 2_400;
 
 pub(crate) fn memory_kind(category: &str) -> &'static str {
@@ -32,17 +40,49 @@ pub(crate) fn memory_kind(category: &str) -> &'static str {
 pub fn valid_category(category: &str) -> bool {
     MEMORY_CATEGORIES.contains(&category)
 }
+pub fn valid_verification(value: &str) -> bool {
+    matches!(value, "pending" | "executed" | "verified" | "invalidated")
+}
+pub fn valid_knowledge_type(value: &str) -> bool {
+    matches!(
+        value,
+        "troubleshooting" | "rule" | "procedure" | "fact" | "decision" | "investigation"
+    )
+}
+
+// Legacy notes have no verification field. They are still searchable, but
+// an unrecognized state must never silently re-enable an invalidated note.
+pub(crate) fn usable_knowledge(note: &V) -> bool {
+    note.get("verification").is_none_or(|status| {
+        note["category"] == "knowledge" && valid_verification(s(status)) && status != "invalidated"
+    }) && note
+        .get("knowledgeType")
+        .is_none_or(|kind| note["category"] == "knowledge" && valid_knowledge_type(s(kind)))
+}
+
+pub(crate) fn project_knowledge(note: &V, out: &mut V) {
+    if note["category"] == "knowledge" && usable_knowledge(note) {
+        for key in ["knowledgeType", "verification"] {
+            if let Some(value) = note.get(key) {
+                out[key] = value.clone();
+            }
+        }
+    }
+}
 /// Project an already scoped memory for the model. A shortened excerpt
 /// keeps the category of the original row, without copying its provenance.
 pub(crate) fn model_note(note: &V, text: &str) -> V {
-    json!({"category":note["category"],"text":text})
+    let mut out = json!({"category":note["category"],"text":text});
+    project_knowledge(note, &mut out);
+    out
 }
 fn can_use_global(m: &V) -> bool {
     m["category"] == "preference" && m["kind"] == "owner_preference"
 }
-pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
+fn applicable_rows(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
     memories.retain(|m| {
         valid_category(s(&m["category"]))
+            && usable_knowledge(m)
             && m["trust"] == "owner"
             && !yes(&m["disabled"])
             && !yes(&m["pending"])
@@ -53,13 +93,6 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
                 items(&m["allowedChatIds"]).iter().any(|v| v == chat)
             }
     });
-    // Merged provenance may refer to other source chats. It is for the
-    // owner's local review and deletion only, never model or tool context.
-    for m in &mut memories {
-        if let Some(source) = m["source"].as_object_mut() {
-            source.remove("origins");
-        }
-    }
     memories.sort_by_key(|m| {
         (
             if m["scope"] == "global" {
@@ -72,16 +105,30 @@ pub(crate) fn applicable(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
     });
     memories
 }
+pub(crate) fn applicable(memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
+    let mut memories = applicable_rows(memories, chat, at);
+    // Merged provenance may refer to other source chats. It is for the
+    // owner's local review and deletion only, never model or tool context.
+    for m in &mut memories {
+        if let Some(source) = m["source"].as_object_mut() {
+            source.remove("origins");
+        }
+    }
+    memories
+}
 fn body(v: &V) -> &str {
     let t = s(v).trim();
     t.strip_suffix("（由 Vesivo 代回复）").unwrap_or(t).trim()
 }
 const CONTEXT_MS: i64 = 30 * 60_000;
-fn context(m: &V, peer: &V) -> bool {
+fn context(m: &V, peer: &V, cfg: &V) -> bool {
     let dt = n(&m["createTimeMs"]) - n(&peer["createTimeMs"]);
     peer["source"] == "peer"
+        && peer["sender"]["type"] == "user"
+        && stable_id(&peer["sender"]["id"])
+        && peer["sender"]["id"] != m["sender"]["id"]
         && topic::same(m, peer)
-        && experience::message_text(peer).is_some()
+        && events::text(cfg, peer).is_some()
         && dt >= 0
         && if !s(&m["parentId"]).is_empty() {
             m["parentId"] == peer["messageId"]
@@ -96,10 +143,10 @@ fn context(m: &V, peer: &V) -> bool {
 }
 // Without an explicit reply, separate requests in the same group can
 // interleave. Never guess a recipient when multiple senders still fit.
-fn manual_peer<'a>(m: &V, messages: &'a [V], since: i64) -> Option<&'a V> {
+fn manual_peer<'a>(m: &V, messages: &'a [V], since: i64, cfg: &V) -> Option<&'a V> {
     let mut candidates = messages
         .iter()
-        .filter(|x| x["chatId"] == m["chatId"] && usable(x, since) && context(m, x));
+        .filter(|x| x["chatId"] == m["chatId"] && usable(x, since) && context(m, x, cfg));
     let mut latest = candidates.next()?;
     for x in candidates {
         if x["sender"]["id"] != latest["sender"]["id"] {
@@ -211,7 +258,7 @@ impl Service {
     }
     pub(crate) fn learning_config(&self, a: &str) -> Result<V> {
         let mut cfg = merged(
-            json!({"enabled":false,"scheduled":true,"hour":22,"weekDay":0,"since":0,"modelFingerprint":null}),
+            json!({"enabled":false,"scheduled":true,"hour":22,"weekDay":0,"since":0,"includeImages":false,"imagesSince":null,"modelFingerprint":null}),
             &self.aget(&format!("learning:{a}"), V::Null)?,
         );
         // Old clients scheduled both activities at the same hour. Preserve
@@ -234,6 +281,11 @@ impl Service {
         Ok(cfg)
     }
     pub(crate) fn learning_configure(&self, p: &V) -> Result<()> {
+        if p.get("includeImages").is_some_and(|x| !x.is_boolean())
+            || yes(&p["includeImages"]) && !yes(&p["enabled"])
+        {
+            return fail("validation", "请核对学习时读取图片的授权。");
+        }
         if p.get("scheduled").is_some_and(|x| !x.is_boolean()) {
             return fail("validation", "请核对定期总结设置。");
         }
@@ -266,6 +318,15 @@ impl Service {
         let same = yes(&prev["enabled"])
             && yes(&p["enabled"])
             && prev["modelFingerprint"] == p["modelFingerprint"];
+        // Text consent is independent. Switching pictures on cannot authorize
+        // uploads of historical images or discard queued text observations.
+        let images_since = yes(&p["includeImages"]).then(|| {
+            if same && yes(&prev["includeImages"]) {
+                prev["imagesSince"].as_i64().unwrap_or_else(|| self.now())
+            } else {
+                self.now()
+            }
+        });
         self.atomic(|| {
             if !same {
                 self.db.execute(
@@ -278,6 +339,7 @@ impl Service {
                 &merged(
                     p.clone(),
                     &json!({"since":if same{n(&prev["since"])}else{self.now()},"generation":self.id(),
+                        "imagesSince":images_since,
                         "organizationModel":(yes(&p["enabled"]) && yes(&p["weekly"])).then_some(&p["modelFingerprint"])}),
                 ),
             )
@@ -390,7 +452,8 @@ impl Service {
     }
     fn manual_sample(&self, p: &V, m: &V, messages: &[V], owner: &str) -> Result<()> {
         let a = s(&p["accountKey"]);
-        let since = n(&self.learning_config(a)?["since"]);
+        let cfg = self.learning_config(a)?;
+        let since = n(&cfg["since"]);
         if !stable_id(&m["messageId"])
             || m["chatId"] != p["chatId"]
             || !usable(m, since)
@@ -398,7 +461,7 @@ impl Service {
         {
             return Ok(());
         }
-        let peer = manual_peer(m, messages, since).unwrap_or(&V::Null);
+        let peer = manual_peer(m, messages, since, &cfg).unwrap_or(&V::Null);
         let actual = body(&m["text"]);
         if actual.is_empty()
             || self.approvals(a)?.iter().any(|x| {
@@ -456,7 +519,14 @@ impl Service {
         }
         let mut note = self.proposals(a,Some(c))?.into_iter()
             .find(|m| dedup::pending_duplicate(m,arg))
-            .unwrap_or_else(||json!({"memoryId":self.id(),"accountKey":a,"chatId":c,"category":category,"kind":memory_kind(category),"trust":"third_party","scope":"chat","pending":true,"text":value,"source":arg["source"],"allowedChatIds":[c],"createdAtMs":self.now(),"expiresAtMs":arg["expiresAtMs"]}));
+            .unwrap_or_else(||{
+                let mut new = json!({"memoryId":self.id(),"accountKey":a,"chatId":c,"category":category,"kind":memory_kind(category),"trust":"third_party","scope":"chat","pending":true,"text":value,"source":arg["source"],"allowedChatIds":[c],"createdAtMs":self.now(),"expiresAtMs":arg["expiresAtMs"]});
+                project_knowledge(arg, &mut new);
+                if let Some(link) = arg.get("relatedMemory") {
+                    new["relatedMemory"] = link.clone();
+                }
+                new
+            });
         // A selection is an exact citation. Never silently union it with
         // another chat excerpt or reinterpret its sources as learning samples.
         if (note["source"]["type"] == "conversation_summary"
@@ -474,6 +544,7 @@ impl Service {
         note["observations"] = json!(ids.len().max(1));
         note["source"]["messageIds"] = json!(ids);
         experience::merge_feedback(&mut note["source"], &arg["source"]);
+        events::merge_citations(&mut note["source"], &arg["source"]);
         note["updatedAtMs"] = json!(self.now());
         self.save_proposal(&note)?;
         Ok(Some(s(&note["memoryId"]).to_owned()))
@@ -481,6 +552,11 @@ impl Service {
     pub(crate) fn learning_manage(&self, a: &str, p: &V) -> Result<()> {
         let action = s(&p["action"]);
         let id = s(&p["memoryId"]);
+        if action != "confirm"
+            && (p.get("verification").is_some() || p.get("knowledgeType").is_some())
+        {
+            return fail("validation", "请在确认知识时指定类型和验证状态。");
+        }
         let edit = p.get("text").is_some() || p.get("category").is_some();
         let scoped = p.get("scope").is_some() || p.get("allowedChatIds").is_some();
         if scoped
@@ -525,11 +601,13 @@ impl Service {
                 if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= self.now() {
                     return fail("permission", "这条建议已过期。");
                 }
+                let before = m.clone();
                 if edit {
                     m["text"] = json!(s(&p["text"]).trim());
                     m["category"] = p["category"].clone();
                     m["kind"] = json!(memory_kind(s(&p["category"])))
                 }
+                edit_metadata(&mut m, &before, p)?;
                 if dedup::saved_duplicate(self.memories(a)?, &m, self.now()) {
                     return fail("conflict", "已有相同记忆。");
                 }
@@ -551,8 +629,32 @@ impl Service {
                 let patch = json!({"trust":"owner","pending":false,"conflict":false,"updatedAtMs":self.now()});
                 if let Some(source) = m["source"].as_object_mut() {
                     source.remove("feedback");
+                    source.remove("citations");
                 }
-                self.save_memory(&merged(merged(m, &patch), &scope))?;
+                let link = m.as_object_mut().unwrap().remove("relatedMemory");
+                let evidence_only = link.as_ref().is_some_and(|link| yes(&link["evidenceOnly"]));
+                let saved = merged(merged(m, &patch), &scope);
+                self.save_memory(&saved)?;
+                let mut offered = false;
+                if let Some(link) = link
+                    && saved["category"] == "knowledge"
+                    && saved["text"] == before["text"]
+                    && saved["knowledgeType"] == before["knowledgeType"]
+                    && saved["verification"] == before["verification"]
+                    && let Some(old) = self.memories(a)?.iter().find(|row| {
+                        row["memoryId"] == link["memoryId"] && digest(row) == link["hash"]
+                    })
+                {
+                    offered = self.offer_memory_update(
+                        old,
+                        &saved,
+                        s(&link["relation"]),
+                        link["draft"].as_str(),
+                    )?;
+                }
+                if evidence_only && !offered {
+                    return fail("conflict", "请核对原知识、应用范围和未处理的整理建议。");
+                }
             }
             return self.remove_proposal(a, id);
         }
@@ -711,12 +813,21 @@ impl Service {
         groups: &[V],
     ) -> Result<Vec<V>> {
         let mut plan = vec![];
+        let grants = self.grants()?;
         for g in groups {
             let c = s(&g["chatId"]);
-            for part in batches::batches(items(&g["items"])) {
+            let cap = grants
+                .iter()
+                .find(|grant| grant["grantId"] == g["grantId"])
+                .and_then(|grant| grant["maxRequestsPerWindow"].as_u64())
+                .unwrap_or(1) as usize;
+            for part in batches::batches(items(&g["items"]), cap) {
                 let samples: Vec<_> = part.iter().map(|i| &i["id"]).collect();
-                let info = json!({"manual":manual,"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":g["grantId"],"slot":slot,"samples":samples,
+                let mut info = json!({"manual":manual,"generation":cfg["generation"],"modelFingerprint":cfg["modelFingerprint"],"grantId":g["grantId"],"slot":slot,"samples":samples,
                     "evidenceHash":digest(&json!(part))});
+                if let Some(hash) = images::plan_hash(part) {
+                    info["imagePlanHash"] = json!(hash);
+                }
                 if manual {
                     let scope = self.learning_manual_scope(c, &info)?;
                     if !scope.is_null() {
@@ -811,6 +922,9 @@ impl Service {
                 }
                 descriptors.push(json!({"chatId":batch["chatId"],"grantId":info["grantId"],"count":count,
                     "samplesSha256":digest(&info["samples"]),"binding":batch["binding"],"confirmation":batch.get("confirmation").is_some()}));
+                if let Some(hash) = info.get("imagePlanHash") {
+                    descriptors.last_mut().unwrap()["imagePlanHash"] = hash.clone();
+                }
             }
             cfg["manualPlan"] = json!(descriptors);
             cfg["manualCount"] = json!(total);
@@ -978,6 +1092,20 @@ impl Service {
             .filter(|r| !r.is_null())
             .cloned()
             .collect();
+        let mut results = HashMap::new();
+        for r in rows.iter().filter(|r| r["source"] == "outcome") {
+            let id = s(&r["ref"]);
+            let task = self.agent_task(id)?;
+            if task["accountKey"] == a
+                && task["chatId"] == c
+                && task["status"] == "completed"
+                && !yes(&task["bodyDeleted"])
+                && n(&task["createdAtMs"]) >= n(&cfg["since"])
+            {
+                refs.extend(events::task_refs(&task).cloned());
+                results.insert(id, task);
+            }
+        }
         let mut edits = HashMap::new();
         for r in rows.iter().filter(|r| r["source"] == "edit") {
             let reference = s(&r["ref"]);
@@ -999,13 +1127,18 @@ impl Service {
             );
             self.include_cached_quotes(c, &mut local, &owner_ids)?;
             for m in local {
-                if m["chatId"] == c && usable(&m, since) && n(&m["createTimeMs"]) <= through {
+                if m["chatId"] == c
+                    && usable(&m, since)
+                    && n(&m["createTimeMs"]) <= through
+                    && n(&m["firstSeenMs"]) <= through
+                {
                     known.insert(s(&m["messageId"]).to_owned(), m);
                 } else if !usable(&m, since) {
                     unavailable.insert(s(&m["messageId"]).to_owned());
                 }
             }
         }
+        self.learning_parents(c, &mut known, since, through)?;
         let echoes = self.possible_reply_echoes(&a, c, known.values())?;
         let approvals: Vec<_> = self
             .approvals(&a)?
@@ -1026,6 +1159,7 @@ impl Service {
             }
             let reference = s(&r["ref"]);
             let thread;
+            let mut request_id = V::Null;
             let sample = match s(&r["source"]) {
                 "manual" => {
                     let Some(m) = known
@@ -1040,7 +1174,7 @@ impl Service {
                         continue;
                     }
                     let mut sample = json!({"actual":experience::sample_text(actual,400)});
-                    let mut peer = known.get(s(&r["related"])).filter(|x| context(m, x));
+                    let mut peer = known.get(s(&r["related"])).filter(|x| context(m, x, cfg));
                     // Older queues chose the last speaker. Delayed messages
                     // can also change attribution. Recheck the same window
                     // once per group batch and never substitute a new source.
@@ -1054,6 +1188,7 @@ impl Service {
                                     p["source"] == "peer"
                                         && usable(p, since)
                                         && n(&p["createTimeMs"]) <= through
+                                        && n(&p["firstSeenMs"]) <= through
                                 });
                                 peers.sort_by_key(|p| n(&p["createTimeMs"]));
                                 group_peers.insert(peers)
@@ -1063,12 +1198,12 @@ impl Service {
                         let first =
                             peers.partition_point(|p| n(&p["createTimeMs"]) < at - CONTEXT_MS);
                         let end = peers.partition_point(|p| n(&p["createTimeMs"]) <= at);
-                        peer = manual_peer(m, &peers[first..end], since)
+                        peer = manual_peer(m, &peers[first..end], since, cfg)
                             .filter(|p| p["messageId"] == r["related"]);
                     }
                     if let Some(peer) = peer {
                         sample["incoming"] = json!(experience::sample_text(
-                            experience::message_text(peer).unwrap(),
+                            events::text(cfg, peer).unwrap(),
                             300
                         ));
                         turns.push(experience::Turn::new(
@@ -1114,13 +1249,15 @@ impl Service {
                     }
                     let mut sample = json!({"actual":experience::sample_text(&sent.text,400),"draft":experience::sample_text(body(&x["draft"]),300)});
                     if x["incoming"].is_string() {
-                        let Some(peer) = self
-                            .learning_reply_target(op, x)?
-                            .filter(|m| usable(m, since) && n(&m["createTimeMs"]) <= sent.at)
-                        else {
+                        let Some(peer) = self.learning_reply_target(op, x)?.filter(|m| {
+                            usable(m, since)
+                                && n(&m["createTimeMs"]) <= sent.at
+                                && n(&m["firstSeenMs"]) <= through
+                        }) else {
                             continue;
                         };
-                        if let Some(text) = experience::message_text(&peer) {
+                        if let Some(text) = events::text(cfg, &peer) {
+                            request_id = peer["messageId"].clone();
                             sample["incoming"] = json!(experience::sample_text(text, 300));
                             turns.push(experience::Turn::new(
                                 result.len(),
@@ -1137,22 +1274,39 @@ impl Service {
                     sample
                 }
                 "outcome" => {
-                    let t = self.agent_task(reference)?;
-                    thread = t["threadId"].clone();
-                    if t["accountKey"] != a
-                        || t["chatId"] != c
-                        || yes(&t["bodyDeleted"])
-                        || t["status"] != "completed"
-                        || n(&t["createdAtMs"]) < start
-                    {
+                    let Some(t) = results.get(reference) else {
                         continue;
+                    };
+                    thread = t["threadId"].clone();
+                    let mut sample = json!({"task":experience::sample_text(s(&t["title"]),240)});
+                    // A stored excerpt cannot substitute for a removed or
+                    // out-of-scope message. Re-read linked conversations below.
+                    if events::task_refs(t).next().is_none()
+                        && let Some(progress) = t["lastProgress"].as_str()
+                    {
+                        sample["progress"] = json!(experience::sample_text(progress, 320))
                     }
-                    let mut sample = json!({"task":t["title"]});
-                    if let Some(progress) = t.get("lastProgress") {
-                        sample["progress"] = progress.clone()
-                    }
-                    if let Some(summary) = t["result"]["summary"].as_str() {
-                        sample["outcome"] = json!(clip(summary, 300))
+                    if let Some(summary) = t["result"]["summary"].as_str()
+                        && t["result"]["evidence"]["confirmedBy"] != "owner_gui"
+                        && !knowledge::empty_action(summary)
+                        && items(&t["result"]["evidence"]["messageIds"])
+                            .iter()
+                            .all(|id| {
+                                events::task_refs(t).any(|source| source == id)
+                                    && known.get(s(id)).is_some_and(|m| {
+                                        topic::same(m, t)
+                                            && events::Context {
+                                                cfg,
+                                                known: &known,
+                                                echoes: &echoes,
+                                                owner: s(&binding["userOpenId"]),
+                                            }
+                                            .usable(m)
+                                            && n(&m["createTimeMs"]) <= n(&r["at"])
+                                    })
+                            })
+                    {
+                        sample["outcome"] = json!(experience::sample_text(summary, 300))
                     }
                     sample
                 }
@@ -1162,13 +1316,48 @@ impl Service {
             if !thread.is_null() {
                 row["threadId"] = thread;
             }
+            if !request_id.is_null() {
+                row["requestId"] = request_id;
+            }
+            let context = events::Context {
+                cfg,
+                known: &known,
+                echoes: &echoes,
+                owner: s(&binding["userOpenId"]),
+            };
+            context.gather(
+                &mut row,
+                &r["related"],
+                results.get(reference).unwrap_or(&V::Null),
+            );
+            if !knowledge::supports_learning(&row["sample"]) {
+                continue;
+            }
+            if row["paired"].is_string() {
+                turns.push(experience::Turn::new(
+                    result.len(),
+                    &r["ref"],
+                    &row["paired"],
+                    n(&r["at"]),
+                ));
+            }
             result.push(row);
         }
-        self.attach_feedback(c, &mut result, &turns, &known, since, through)?;
+        let context = events::Context {
+            cfg,
+            known: &known,
+            echoes: &echoes,
+            owner: s(&binding["userOpenId"]),
+        };
+        self.attach_feedback(c, &mut result, &turns, &context, since, through)?;
         Ok(result)
     }
+    #[cfg(test)]
     pub(crate) fn learning_prompt(&self, job: &V, v: &V) -> Result<V> {
-        let samples: Vec<_> = items(v)
+        self.learning_request(job, v).map(|(messages, _)| messages)
+    }
+    pub(crate) fn learning_request(&self, job: &V, v: &V) -> Result<(V, Vec<(V, V)>)> {
+        let mut samples: Vec<_> = items(v)
             .iter()
             .enumerate()
             .map(|(index, x)| {
@@ -1177,19 +1366,30 @@ impl Service {
                 sample
             })
             .collect();
-        let existing = learning_hints(
+        images::link_rows(&mut samples, items(v))?;
+        let hints = learning_hint_origins(
             &self.memories(s(&job["accountKey"]))?,
             s(&job["chatId"]),
             self.now(),
         );
+        let existing: Vec<_> = hints.iter().map(|(hint, _)| hint).collect();
         let data = if existing.is_empty() {
             serde_json::to_string(&samples)?
         } else {
             json!({"samples":samples,"existing":existing}).to_string()
         };
-        Ok(json!([{"role":"system","content":LEARNING_PROMPT},{"role":"user","content":data}]))
+        Ok((
+            json!([{"role":"system","content":LEARNING_PROMPT},{"role":"user","content":data}]),
+            hints,
+        ))
     }
-    pub(crate) fn learning_finish(&self, job: &V, examples: &V, message: &V) -> Result<()> {
+    pub(crate) fn learning_finish(
+        &self,
+        job: &V,
+        examples: &V,
+        message: &V,
+        hints: &[(V, V)],
+    ) -> Result<()> {
         let count = items(examples).len();
         let invalid = |why: &str| {
             Error::new(
@@ -1208,7 +1408,7 @@ impl Service {
         if content.is_empty() {
             return Err(invalid("模型返回的总结为空。"));
         }
-        if !nonempty_text(&message["content"], 5000) {
+        if !nonempty_text(&message["content"], 16_000) {
             return Err(invalid("总结过长或含有无效字符。"));
         }
         // Accept a single JSON code block, never an object extracted from
@@ -1242,9 +1442,15 @@ impl Service {
                 }
                 let mut refs = vec![];
                 let mut feedback = V::Null;
+                let mut citations = Vec::new();
+                let mut sources = Vec::new();
+                let mut used_indices = HashSet::new();
                 let mut outcome = false;
                 let mut skip = false;
                 for index in indices {
+                    if !used_indices.insert(index.as_u64()) {
+                        return Err(invalid("记忆建议不能重复引用同一编号。"));
+                    }
                     let item = index
                         .as_u64()
                         .and_then(|x| items(examples).get(x as usize))
@@ -1252,12 +1458,14 @@ impl Service {
                     // A task outcome can support knowledge but has no owner
                     // reply. A context-free reply can support only preferences.
                     let sample = &item["sample"];
+                    sources.push(sample);
+                    citations.push(events::citation(item,n(&job["learning"]["slot"])));
                     skip |= if category == "preference" {
                         s(&sample["actual"]).trim().is_empty()
                     } else {
                         yes(&sample["preferenceOnly"])
                     };
-                    outcome |= item["source"]=="outcome" && !s(&item["sample"]["outcome"]).trim().is_empty();
+                    outcome |= item["source"]=="outcome" && !knowledge::empty_action(s(&sample["outcome"]));
                     if !items(&item["feedbackSources"]).is_empty() && n(&item["at"])>=n(&feedback["at"]) {
                         feedback=json!({"ref":item["ref"], "rows":item["feedbackSources"],"at":item["at"],"through":job["learning"]["slot"]});
                     }
@@ -1265,13 +1473,28 @@ impl Service {
                         refs.push(item["ref"].clone())
                     }
                 }
-                let text = experience::note_text(note, outcome || feedback.is_object())
-                    .filter(|text|nonempty_text(text,500))
-                    .ok_or_else(||invalid("记忆建议的内容为空、过长或含有无效字符。"))?;
-                if !skip {
-                    let mut source = json!({"type":"scheduled","messageIds":refs});
+                let body = if note.get("knowledgeType").is_some() {
+                    knowledge::draft(note,&sources,true)
+                } else {
+                    // Old response formats never assert verification metadata.
+                    let allowed = note.as_object().is_some_and(|fields| fields.keys().all(|k|
+                        matches!(k.as_str(),"category"|"case"|"text"|"indices"|"conflict")));
+                    if !allowed {return Err(invalid("记忆建议包含未知字段。"));}
+                    experience::note_text(note,outcome || feedback.is_object())
+                        .filter(|text| nonempty_text(text,500))
+                        .map(|text|json!({"text":text}))
+                }.ok_or_else(||invalid("记忆建议的内容为空、过长或格式无效。"))?;
+                if !skip && knowledge::useful(note,&body) && sources.iter().any(|sample|knowledge::supports_learning(sample)) {
+                    let mut source = json!({"type":"scheduled","messageIds":refs,"citations":citations});
                     if category=="knowledge" && feedback.is_object() {source["feedback"]=feedback;}
-                    self.learning_propose(&json!({"accountKey":a,"chatId":job["chatId"],"category":category,"text":text,"conflict":note["conflict"],"source":source}))?;
+                    let mut proposal=merged(json!({"accountKey":a,"chatId":job["chatId"],"category":category,"conflict":note["conflict"],"source":source}), &body);
+                    if let Some(mut link)=knowledge::related(note,hints,s(&job["chatId"])) {
+                        if hints.iter().any(|(_,old)|old["memoryId"]==link["memoryId"] && s(&old["text"]).trim()==s(&proposal["text"]).trim()) {
+                            link["evidenceOnly"]=json!(true);
+                        }
+                        proposal["relatedMemory"]=link;
+                    }
+                    self.learning_propose(&proposal)?;
                 }
             }
             for x in items(examples) {

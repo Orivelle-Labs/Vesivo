@@ -72,6 +72,15 @@ impl Service {
                 for row in items(&src["feedback"]["rows"]) {
                     add(&mut keep.messages, &row["id"]);
                 }
+                for link in items(&src["citations"]) {
+                    add(&mut keep.messages, &link["requestId"]);
+                    add(&mut keep.messages, &link["paired"]);
+                    for field in ["feedbackSources", "contextSources", "imageRefs"] {
+                        for row in items(&link[field]) {
+                            add(&mut keep.messages, &row["id"]);
+                        }
+                    }
+                }
             } else if src["type"] == "conversation_summary"
                 && yes(&note["pending"])
                 && !yes(&note["disabled"])

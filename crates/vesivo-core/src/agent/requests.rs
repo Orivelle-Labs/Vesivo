@@ -469,7 +469,8 @@ impl Service {
                 valid(stable_id(&p["memoryId"]), "记忆建议标识无效。")?;
                 self.local_owner()?;
                 let raw:Option<String>=self.db.query_row("SELECT memory_json FROM agent_memory_proposals WHERE account_key=? AND memory_id=?",params![account,s(&p["memoryId"])],|r| r.get(0)).optional()?;
-                let note = raw.as_deref().map(parse).transpose()?.unwrap_or_default();
+                let mut note = raw.as_deref().map(parse).transpose()?.unwrap_or_default();
+                present_proposal(&mut note);
                 return Ok(
                     if yes(&note["pending"])
                         && !yes(&note["disabled"])
@@ -624,13 +625,16 @@ impl Service {
                     .query_row(&format!("SELECT count(*) FROM {filter}"), [account], |r| {
                         r.get(0)
                     })?;
-            let memories = self.a_rows(
+            let mut memories = self.a_rows(
                 &format!(
                     "SELECT memory_json FROM {filter} ORDER BY rowid {order} LIMIT ? OFFSET ?"
                 ),
                 params![account, limit, offset],
             )?;
             let version = if p["section"] == "proposals" {
+                for row in &mut memories {
+                    present_proposal(row);
+                }
                 &self.proposal_version
             } else {
                 &self.memory_version
@@ -896,7 +900,7 @@ impl Service {
                 "expiresAtMs",
                 "allowedChatIds",
             ],
-            &["memoryId", "scope"],
+            &["memoryId", "scope", "knowledgeType", "verification"],
         )?;
         let account = self.local_owner()?;
         let category = s(&p["category"]);
@@ -923,6 +927,7 @@ impl Service {
             self.agent_chat(s(&p["chatId"]))?;
         }
         let mut mem = merged(p.clone(), &self.memory_scope(p, category, &old)?);
+        learning::edit_metadata(&mut mem, &old, p)?;
         extend(
             &mut mem,
             json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
@@ -954,5 +959,16 @@ impl Service {
             }
         }
         Ok(())
+    }
+}
+
+// Omit local hashes, raw sample links and the unreviewed merge draft. The UI
+// fetches live evidence only for the proposal currently being reviewed.
+fn present_proposal(note: &mut V) {
+    if let Some(source) = note.get_mut("source").and_then(V::as_object_mut) {
+        source.remove("citations");
+    }
+    if let Some(link) = note.get_mut("relatedMemory") {
+        *link = selected(link, &["memoryId", "relation", "evidenceOnly"]);
     }
 }

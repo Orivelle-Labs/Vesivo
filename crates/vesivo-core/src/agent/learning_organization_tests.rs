@@ -16,6 +16,275 @@ fn run_reply(v: &mut Service, h: &Mock, response: V) -> V {
     completed(v)
 }
 
+fn known(v: &Service, id: &str, text: &str, status: &str) -> V {
+    merged(
+        confirmed_row(v, id, text),
+        &json!({"category":"knowledge","kind":"fact","knowledgeType":"investigation","verification":status}),
+    )
+}
+
+#[test]
+fn knowledge_update_requires_two_current_records_and_explicit_review_then_allows_undo() {
+    let (root, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let old = known(&v, "old", "排查　响应异常\n切换模型对照。", "pending");
+    let new = known(&v, "new", "排查　响应异常\n反馈称已完成对照。", "executed");
+    let draft = "排查　响应异常\n本次已切换模型对照，未反馈复测结果。";
+    v.save_memory(&old).unwrap();
+    assert!(
+        !v.offer_memory_update(&old, &new, "complement", Some(draft))
+            .unwrap()
+    );
+    v.save_memory(&new).unwrap();
+    for change in [
+        json!({"text":"先前的原文"}),
+        json!({"verification":"invalidated"}),
+        json!({"verification":"verified"}),
+        json!({"accountKey":"other"}),
+        json!({"pending":true}),
+        json!({"allowedChatIds":[PERSON,GROUP]}),
+        json!({"expiresAtMs":NOW+DAY}),
+        json!({"source":{"type":"owner_gui","messageIds":[]}}),
+    ] {
+        let stale = merged(old.clone(), &change);
+        assert!(
+            !v.offer_memory_update(&stale, &new, "complement", Some(draft))
+                .unwrap()
+        );
+    }
+    for (kind, body) in [
+        ("unknown", None),
+        ("conflict", Some(draft)),
+        ("complement", None),
+        ("complement", Some("  ")),
+    ] {
+        assert!(!v.offer_memory_update(&old, &new, kind, body).unwrap());
+    }
+    assert!(
+        v.offer_memory_update(&old, &new, "complement", Some(draft))
+            .unwrap()
+    );
+    assert!(
+        !v.offer_memory_update(&old, &new, "complement", Some(draft))
+            .unwrap()
+    );
+    let before = v.memories(&a).unwrap();
+    assert_eq!(before, vec![new, old]);
+    let group = v.agent_snapshot().unwrap()["memorySuggestions"][0].clone();
+    assert_eq!(group["suggestedText"], draft);
+    assert_eq!(group["memoryIds"], json!(["old", "new"]));
+    // A scan does not discard an unreviewed update, nor charge for it again.
+    assert_eq!(
+        scan_with(&mut v, &h, &[])["agent"]["memorySuggestions"],
+        json!([group])
+    );
+    drop(v);
+    let mut v = restore(&root, &h);
+    let result = call(
+        &mut v,
+        "memory.resolve",
+        json!({
+            "groupId":group["groupId"], "action":"merge", "text":draft
+        }),
+    );
+    let rows = v.memories(&a).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["memoryId"], "old");
+    assert_eq!(rows[0]["verification"], "pending");
+    assert_eq!(rows[0]["knowledgeType"], "investigation");
+    assert_eq!(items(&rows[0]["source"]["origins"]).len(), 2);
+    assert_eq!(rows[0]["text"], draft);
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({
+            "action":"undo","changeId":result["memoryResolution"]["changeId"]
+        }),
+    );
+    assert_eq!(v.memories(&a).unwrap(), before);
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({"groupId":group["groupId"],"action":"keep"}),
+    );
+    assert!(scan_with(&mut v, &h, &[])["agent"]["memorySuggestions"].is_null());
+    assert_eq!(v.memories(&a).unwrap(), before);
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn knowledge_corrections_never_retire_the_older_record_until_owner_choice() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let old = known(
+        &v,
+        "before",
+        "排查　终端确认\n旧版以推送完成为准。",
+        "verified",
+    );
+    let new = known(
+        &v,
+        "after",
+        "排查　终端确认\n推送完成后仍需检查在线状态。",
+        "executed",
+    );
+    v.save_memory(&old).unwrap();
+    v.save_memory(&new).unwrap();
+    assert!(v.offer_memory_update(&old, &new, "conflict", None).unwrap());
+    let current = || crate::learning::applicable(v.memories(&a).unwrap(), PERSON, NOW);
+    assert_eq!(current().len(), 2);
+    let group = v.agent_snapshot().unwrap()["memorySuggestions"][0].clone();
+    assert_eq!(group["kind"], "conflict");
+    assert!(group.get("suggestedText").is_none());
+    let result = call(
+        &mut v,
+        "memory.resolve",
+        json!({
+            "groupId":group["groupId"],"action":"choose","memoryId":"after"
+        }),
+    );
+    assert_eq!(
+        crate::learning::applicable(v.memories(&a).unwrap(), PERSON, NOW),
+        std::slice::from_ref(&new)
+    );
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({
+            "action":"undo","changeId":result["memoryResolution"]["changeId"]
+        }),
+    );
+    assert_eq!(v.memories(&a).unwrap(), [new, old]);
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn identical_text_with_new_evidence_keeps_the_status_choice_explicit() {
+    let (_dir, _h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let body = "排查　服务异常\n切换模型做同条件对照。";
+    let old = known(&v, "old", body, "pending");
+    v.save_memory(&old).unwrap();
+    let candidate = json!({"accountKey":a,"chatId":PERSON,"category":"knowledge","text":body,
+        "verification":"verified","knowledgeType":"investigation","source":{"type":"scheduled","messageIds":["om_next"]},
+        "relatedMemory":{"memoryId":"old","hash":digest(&old),"relation":"complement","evidenceOnly":true,"draft":body}
+    });
+    assert!(v.learning_propose(&candidate).unwrap());
+    assert!(v.learning_propose(&candidate).unwrap());
+    let pending = v.proposals(&a, None).unwrap();
+    assert_eq!(pending.len(), 1);
+    let id = &pending[0]["memoryId"];
+    assert_eq!(v.memories(&a).unwrap(), std::slice::from_ref(&old));
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"action":"confirm","memoryId":id}),
+    );
+    assert!(!v.learning_propose(&candidate).unwrap());
+    let group = v.agent_snapshot().unwrap()["memorySuggestions"][0].clone();
+    assert_eq!(group["title"], "核对验证状态");
+    assert_eq!(group["kind"], "conflict");
+    assert!(group.get("suggestedText").is_none());
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({
+            "groupId":group["groupId"],"action":"choose","memoryId":id
+        }),
+    );
+    let approved = crate::learning::applicable(v.memories(&a).unwrap(), PERSON, NOW);
+    assert_eq!(approved.len(), 1);
+    assert_eq!(approved[0]["verification"], "verified");
+    assert_eq!(approved[0]["memoryId"], *id);
+    assert!(approved[0].get("relatedMemory").is_none());
+    assert!(!v.learning_propose(&candidate).unwrap());
+}
+
+#[test]
+fn editing_saved_knowledge_defaults_to_unverified_without_reviving_invalidated_content() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let old = known(&v, "case", "排查　服务异常\n已完成对照。", "verified");
+    v.save_memory(&old).unwrap();
+    let mut edit = selected(
+        &old,
+        &[
+            "memoryId",
+            "category",
+            "text",
+            "chatId",
+            "scope",
+            "allowedChatIds",
+            "expiresAtMs",
+        ],
+    );
+    call(&mut v, "memory.save", edit.clone());
+    assert_eq!(v.memories(&a).unwrap()[0]["verification"], "verified");
+    edit["text"] = json!("排查　服务异常\n另一个待核实方法。");
+    call(&mut v, "memory.save", edit.clone());
+    let edited = &v.memories(&a).unwrap()[0];
+    assert_eq!(edited["verification"], "pending");
+    assert_eq!(edited["knowledgeType"], "investigation");
+    for (status, allowed) in [("verified", true), ("invalidated", false)] {
+        call(
+            &mut v,
+            "memory.save",
+            merged(edit.clone(), &json!({"verification":status})),
+        );
+        assert_eq!(
+            crate::learning::applicable(v.memories(&a).unwrap(), PERSON, NOW).len(),
+            usize::from(allowed)
+        );
+    }
+    edit["text"] = json!("新的记录内容");
+    call(&mut v, "memory.save", edit);
+    assert_eq!(v.memories(&a).unwrap()[0]["verification"], "invalidated");
+    assert!(crate::learning_hints(&v.memories(&a).unwrap(), PERSON, NOW).is_empty());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn hints_bind_complete_originals_but_learning_and_organization_omit_sources_and_retired_rows() {
+    let (_root, _h, v) = setup();
+    let a = v.active_key().unwrap();
+    let mut row = known(&v, "a", "排查　服务异常\n先看报错。", "verified");
+    row["source"] = json!({"type":"merged","messageIds":["om_private"],"origins":[{"chatId":GROUP,"messageIds":["om_private"]}]});
+    let other = known(&v, "b", "排查　服务异常\n保留复测反馈。", "pending");
+    let notes = vec![
+        row.clone(),
+        known(&v, "gone", "不可引用", "invalidated"),
+        known(&v, "bad", "未知状态", "unknown"),
+        other.clone(),
+    ];
+    let hints = crate::learning::learning_hint_origins(&notes, PERSON, NOW);
+    assert_eq!(hints.len(), 2);
+    assert_eq!(hints[0].1, row);
+    assert_eq!(hints[1].1, other);
+    let payload = crate::learning_hints(&notes, PERSON, NOW);
+    assert_eq!(payload, [hints[0].0.clone(), hints[1].0.clone()]);
+    let body = memory_organization_input(&a, &notes, &[json!("a"), json!("b")], NOW).unwrap();
+    let value = parse(&body).unwrap();
+    assert_eq!(value["memories"][0]["verification"], "verified");
+    assert_eq!(value["memories"][1]["verification"], "pending");
+    for wire in [json!(payload).to_string(), body] {
+        assert!(wire.contains("investigation"));
+        for private in [
+            "om_private",
+            GROUP,
+            "不可引用",
+            "未知状态",
+            "source",
+            "memoryId",
+            "accountKey",
+        ] {
+            assert!(!wire.contains(private), "{wire}");
+        }
+    }
+    for hidden in ["gone", "bad"] {
+        assert!(memory_organization_input(&a, &notes, &[json!("a"), json!(hidden)], NOW).is_none());
+    }
+}
+
 #[test]
 fn dissimilar_phrasing_reaches_only_the_learning_model_with_automation_stopped() {
     let (_dir, h, mut v) = setup();

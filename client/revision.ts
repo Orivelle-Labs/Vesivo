@@ -54,7 +54,7 @@ function replyContext(s: ClientSnapshot, chatId: string, takenOver: boolean, thr
 const same = (left:unknown,right:unknown)=>JSON.stringify(left)===JSON.stringify(right);
 function learningSettings(s:ClientSnapshot) {
   const cfg=s.agent.learning;
-  return cfg && [s.model?.fingerprint,s.model?.ready,cfg.generation,cfg.enabled,cfg.scheduled,cfg.modelFingerprint,
+  return cfg && [s.model?.fingerprint,s.model?.ready,cfg.generation,cfg.enabled,cfg.includeImages,cfg.scheduled,cfg.modelFingerprint,
     cfg.hour,cfg.weekly,cfg.weeklyNeedsConfirmation,cfg.weekDay,cfg.weeklyHour,s.agent.enabled,s.runtime.paused,s.runtime.sleeping];
 }
 
@@ -66,7 +66,7 @@ function access(s:ClientSnapshot) {
     c.profile,c.independentStorageAccepted,c.assetState,c.configState,c.oauthState,c.readReady,c.sendAvailable,
     c.scopeGranted,c.scopeMissing,c.dpopMode,c.dpopPinned,c.refresh?.tokenType,c.refresh?.dpopKeyStatus,
     s.runtime.paused,s.runtime.sleeping,s.runtime.externalProfile,s.model?.fingerprint,s.model?.ready,
-    s.agent.enabled,s.agent.learning?.generation,s.agent.replySettings,
+    s.agent.enabled,s.agent.learning?.generation,s.agent.learning?.includeImages,s.agent.replySettings,
     s.chats.map(({activity,lastMessageAtMs,...chat})=>chat),
     s.readGrants?.map(({usage,chatIds,...grant})=>[grant,chatIds?.slice().sort()]),
     s.agent.policies.map(p=>[p.policyId,p.chatId,p.version,p.enabled,p.takenOver,p.readBlocked,p.revoked,p.expiresAtMs,p.readGrantId]),
