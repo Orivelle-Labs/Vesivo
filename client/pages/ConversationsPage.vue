@@ -186,6 +186,8 @@ const subtitle = computed(() => {
   if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
   if (taken.value) return '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
+  if (!client.modelReady) return '模型未就绪';
+  if (!policy.value.modelConsent || policy.value.modelFingerprint!==client.snapshot.model?.fingerprint) return '待确认模型授权';
   const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
   if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
   if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
@@ -202,6 +204,7 @@ const pendingHint = computed(() => {
   if (!state.agent.enabled) return '自主代理已关闭。要生成回复草稿，请在「概览」开启自主代理。';
   if (!client.modelReady) return '模型尚未就绪，请在「设置」检查模型连接。';
   if (client.globalRead?.collectionPaused) return '自动收集已暂停，请在「概览」检查收信状态。';
+  if (active.value?.review?.recovery) return '';
   if (!state.autonomousEnabled) return '暂无可处理的会话，请检查收信授权和会话设置。';
   if (client.replies.delivery === 'auto') return '已开启自动发送，仍需你决定的事项会留在这里。';
   return '';

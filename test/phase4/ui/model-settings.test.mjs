@@ -112,7 +112,7 @@ test('validation feedback expires in the editor and banner, with a fresh timeout
   f.port.respond = async request => request.method === 'model.list'
     ? { ok:true, data:{manual:false,models:[{id:'fixture-model',name:'fixture-model'}]} }
     : { ok:false, error:{kind:'validation',message:'synthetic details'} };
-  await f.click('编辑连接'); await f.click('测试连接'); await f.settle();
+  await f.click('编辑连接'); await f.edit('model-key',secret); await f.click('测试连接'); await f.settle();
   const save = async () => {
     await f.ui.saveApi(); await Vue.nextTick();
     assert.equal(f.client.error, '请检查输入和配置。');
@@ -149,17 +149,35 @@ test('a page change clears visible hints and ignores delayed validation from the
   assert.equal(f.client.error, null);
 });
 
+test('testing and keeping an unchanged API connection never interrupts work or renews consent', async t => {
+  const f = fixture(t,{...api(),models:{reply:'fixture-model'}});
+  f.port.respond = async request => {
+    assert.equal(request.method,'model.list');
+    return {ok:true,data:{manual:false,models:[{id:'fixture-model',name:'Fixture'}]}};
+  };
+  await f.click('编辑连接'); await f.click('测试连接'); await f.settle();
+  assert.equal(f.ui.allowSave.value,true);
+  assert.ok(!f.button('完成').props.disabled);
+  await f.ui.saveApi(); await f.settle();
+  assert.equal(f.ui.editing.value,false);
+  assert.deepEqual(f.calls.map(item=>item.method),['model.list']);
+  assert.equal(f.client.snapshot.model.fingerprint,fingerprint);
+  assert.doesNotMatch(f.client.notice ?? '',/授权|审阅|策略/);
+});
+
 test('saving and opening delete confirmation make only the intended IPC requests', async t => {
   const f = fixture(t);
   f.port.respond = async request => request.method === 'model.list'
     ? { ok:true, data:{manual:false,models:[{id:'fixture-model',name:'fixture-model'}]} }
     : { ok:true, data:structuredClone(f.client.snapshot) };
   await f.click('编辑连接'); await f.click('测试连接'); await f.settle();
+  f.ui.setModel('reply','fixture-model'); await Vue.nextTick();
   const form = descendants(f.button('保存连接').parent.parent).find(item => item.kind === 'form'); assert.ok(form);
   form.props.onSubmit({ preventDefault() {} }); await f.settle();
   await f.click('删除模型配置');
   assert.equal(f.ui.dialog.value, 'delete');
   assert.deepEqual(f.calls.map(item => item.method), ['model.list', 'model.save', 'snapshot']);
+  assert.deepEqual(f.calls[1].params.models,{reply:'fixture-model'});
 });
 
 test('ordinary snapshot acceptance preserves client-generated request IDs', async t => {

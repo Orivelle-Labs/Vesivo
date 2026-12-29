@@ -35,8 +35,10 @@ const policyStatus = computed(() => {
   const p = selectedPolicy.value;
   if (!p) return '未设置策略';
   if (p.expiresAtMs !== null && p.expiresAtMs <= now.value) return '策略已到期';
-  if (p.modelFingerprint !== client.snapshot?.model?.fingerprint) return '模型已更换，请重新审阅';
-  if (!p.enabled || !p.modelConsent) return '策略未启用';
+  if (!p.enabled) return '策略未启用';
+  if (!client.modelReady) return '模型未就绪，请在设置中检查模型连接';
+  if (!p.modelConsent || p.modelFingerprint !== client.snapshot?.model?.fingerprint)
+    return p.inherited && p.draftOnly ? '请在概览审阅全局模型授权' : '请在单独设置策略中确认模型授权';
   if (selectedChat.value?.paused || client.snapshot?.runtime.paused) return '活动已暂停';
   if (p.readBlocked || !activeGrants.value.some(g => g.grantId === p.readGrantId)) return '等待读取权限';
   if (!client.snapshot?.agent.enabled) return '代理未启用';

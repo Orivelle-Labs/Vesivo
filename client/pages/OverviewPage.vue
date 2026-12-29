@@ -4,13 +4,14 @@ import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
-import { type ConversationItem, issueThread, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
+import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
 import { memoryTypes } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
+import ModelReviewAction from '../components/ModelReviewAction.vue';
 import IncomingTrend from '../components/IncomingTrend.vue';
 import LakeBirds from '../components/LakeBirds.vue';
 import OverviewControls from '../components/OverviewControls.vue';
@@ -43,12 +44,17 @@ const digest = computed(() => {
 const selected = ref(''), reviewKey = ref(''), completeId = ref(''), noteId = ref('');
 const rows = computed(() => conversations.value.slice(0,4));
 const expanded = computed(() => rows.value.find(r=>reviewIdentity(r)===selected.value) ?? rows.value[0]);
+const reviewGlobal = computed(() => client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping
+  && expanded.value?.review?.recovery?.target!=='review-model' && needsGlobalModelReview(client.snapshot,client.now));
 const noReply = computed(() => client.quickNoReply(expanded.value));
 const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
 const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
 // Never transfer an open editor or a completion action to a replacement row.
 watch(review, r => { if (!r) reviewKey.value=''; });
+watch([() => client.conversationPanel, () => client.connectionOpen], ([panel,connection]) => {
+  if (panel || connection) reviewKey.value='';
+});
 watch(task, t => { if (!t) completeId.value=''; });
 watch(note, n => { if (!n) noteId.value=''; });
 watch([() => client.feishuReady, () => client.snapshot?.connection.accountAlias], () => {
@@ -121,8 +127,12 @@ async function complete() {
           <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
           <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
         </div>
-        <p class="digest">{{digest}}<button v-if="client.missingFeishuPermissions.reactions" class="reaction-access" aria-haspopup="dialog"
-          @click="client.connectionOpen=true">补充表情回应权限 <Icon name="chevron"/></button></p>
+        <p class="digest">{{digest}}
+          <button v-if="reviewGlobal" class="reaction-access" aria-haspopup="dialog"
+            @click="client.conversationPanel={kind:'review-model'}">审阅全局模型授权 <Icon name="chevron"/></button>
+          <button v-if="client.missingFeishuPermissions.reactions" class="reaction-access" aria-haspopup="dialog"
+            @click="client.connectionOpen=true">补充表情回应权限 <Icon name="chevron"/></button>
+        </p>
         <OverviewControls/>
       </div>
     </header>
@@ -164,6 +174,7 @@ async function complete() {
                         <Icon name="check"/>确认无需回复
                       </button>
                     </div>
+                    <ModelReviewAction v-else-if="r.review?.recovery && r.review.recovery.target!=='overview'" class="btn" :item="r"/>
                     <button v-else class="btn primary" @click="showReview(r)">{{reviewAction(r)}}</button>
                   </div>
                 </div>
@@ -212,7 +223,7 @@ async function complete() {
     wide @update:open="reviewKey=''">
     <div class="vc vo-review" @click.capture="guardTurnClick($event,review.key)">
       <p v-if="!reactionFor(review)" class="vs-preserve-text"><template v-if="sender(review)">{{sender(review)}}：</template><MessageText :text="incoming(review)" preview/></p>
-      <ConversationReview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
+      <ConversationReview overview :key="client.reviewKey(review.key)" :item="review" :recipient="sender(review) || chatName(review.chatId)"/>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
     </div>
   </Modal>

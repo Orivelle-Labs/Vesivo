@@ -1,12 +1,16 @@
 import type { AgentApproval, AgentPolicy, ConversationTask } from '../shared/agent';
-import type { Chat } from '../shared/ipc';
+import type { Chat, ClientSnapshot } from '../shared/ipc';
+import { feishuReady, configuredModelReady } from './external-state.ts';
 
 export type ConversationTab = '待处理' | '关注' | '已处理';
-export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts'; chatId?: string };
+export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts' | 'review-model'; chatId?: string }
+  | {kind:'policy';chatId:string};
+type Recovery = {target:'review-model'|'policy'|'settings'|'directory'|'overview'|'connection'; label:string};
 type Review = {
-  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'broadcast' | 'question' | 'recheck' | 'redraft' | 'retry' | 'pending';
+  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'broadcast' | 'question' | 'recheck' | 'redraft' | 'retry' | 'pending' | 'model';
   label: string;
   prompt: string;
+  recovery?: Recovery;
 };
 export type ConversationItem = {
   key: string; chatId: string; time: number; summary: string;
@@ -212,7 +216,43 @@ export function noReplyDecision(item?: ConversationItem, note?:string) {
   return { action:'dismiss', taskId:task.taskId, version:task.informationVersion, note:'' } as const;
 }
 
-function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false): Review {
+export function needsGlobalModelReview(s:ClientSnapshot | null, now:number) {
+  const p=s?.agent.defaultPolicy;
+  if (!s || !p?.draftOnly || !p.enabled || p.revoked || p.expiresAtMs!=null && p.expiresAtMs<=now
+      || !configuredModelReady(s) || !s.model?.fingerprint || !feishuReady(s)
+      || p.modelConsent && p.modelFingerprint===s.model.fingerprint) return false;
+  return !!s.readGrants?.some(g=>g.grantId===p.readGrantId && g.scope==='global' && g.automatic
+    && g.decision==='allowed' && !g.collectionPaused && (g.expiresAtMs==null || g.expiresAtMs>now));
+}
+
+// This reason is persisted on older tasks. It may outlive the failure.
+// Use the current snapshot to choose a screen, never to grant permission.
+function modelReview(s:ClientSnapshot, now:number, chat?:Chat, p?:AgentPolicy):Review {
+  const blocked=(label:string,prompt:string,target:Recovery['target'],action:string):Review=>
+    ({kind:'model',label,prompt,recovery:{target,label:action}});
+  if (!feishuReady(s)) return blocked('待连接','请先核对飞书账号。','connection','查看飞书账号');
+  if (!configuredModelReady(s) || !s.model?.fingerprint)
+    return blocked('模型未就绪','请先检查模型连接，来信已保留。','settings','检查模型');
+  const grant=s.readGrants?.find(g=>g.grantId===p?.readGrantId);
+  if (s.runtime.paused || s.runtime.sleeping || grant?.collectionPaused || !s.agent.enabled)
+    return blocked('已暂停','请先在概览恢复收集和自主代理。','overview','查看概览');
+  const settings=blocked('待核对授权','请检查此会话的收信许可和代理策略。','directory','会话设置');
+  if (!chat?.selected || !chat.selectable || chat.paused || chat.decision!=='allowed'
+      || chat.expiresAtMs!=null && chat.expiresAtMs<=now || !p?.enabled || p.revoked || p.readBlocked
+      || !p.actions.includes('reply') || p.expiresAtMs!=null && p.expiresAtMs<=now
+      || grant?.decision!=='allowed' || grant.expiresAtMs!=null && grant.expiresAtMs<=now
+      || !grant.chatIds.includes(chat.chatId)) return settings;
+  if (p.modelConsent && p.modelFingerprint===s.model.fingerprint)
+    return {kind:'retry',label:'待起草',prompt:'当前模型已获授权，可以重试起草。'};
+  const reason=p.modelConsent?'模型配置已变化':'当前模型尚未获得授权';
+  if (!p.inherited) return blocked('待授权',reason+'，请确认此会话的模型授权。','policy','审阅会话策略');
+  const global=s.agent.defaultPolicy;
+  if (!needsGlobalModelReview(s,now) || !global || p.templateId!==global.policyId
+      || p.templateVersion!==global.version || p.readGrantId!==global.readGrantId) return settings;
+  return blocked('待授权',reason+'，请重新确认全局模型授权。','review-model','审阅授权');
+}
+
+function reviewFor(t: ConversationTask, policy:AgentPolicy|undefined, chat:Chat|undefined, now:number, snapshot?:ClientSnapshot): Review {
   if (t.status === 'unknown') return {kind:'unknown',label:'待核对',prompt:'上次操作的结果还不确定。'};
   const progress = progressLabel(t);
   if (progress) {
@@ -228,7 +268,7 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
     const count = turnSize(t);
     return {kind:'check-reply',label:'待确认',prompt:count>1?'这 '+count+' 条消息还需要回复吗？':'这条消息还需要回复吗？'};
   }
-  if (ownerHandles(policy,t.threadId,takenOver)) {
+  if (ownerHandles(policy,t.threadId,chat?.takenOver)) {
     return policy?.autoUntil
       ? {kind:'owner',label:'待起草',prompt:'这条消息还没有草稿。'}
       : {kind:'owner',label:'由你回复',prompt:'此会话由你回复，青雀不会起草或发送消息。'};
@@ -250,6 +290,9 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
     return {kind:'redraft',label:'待处理',prompt:'暂无可用草稿，来信仍待处理。'};
   }
   if (t.ownerReview === 'skip') return {kind:'pending',label:'待确认',prompt:'青雀建议无需回复。'};
+  if (snapshot && t.status==='waiting_owner' && !t.ownerReview
+      && t.reason==='模型传输许可或模型配置已变化，请重新审阅策略。')
+    return modelReview(snapshot,now,chat,policy);
   const prompt = t.ownerReview === 'aged' ? '这条消息已超过 6 小时，请先查看原文。'
     : t.ownerReview === 'owner_speaking' ? '这条消息还没有草稿。' : t.reason;
   return {kind:'pending',label:'待处理',prompt:prompt || '这条消息还没有草稿。'};
@@ -308,7 +351,7 @@ function approvalKey(a:AgentApproval) {
   return [a.approvalId, a.digest, a.policyVersion].join('/');
 }
 
-export function conversationQueue(tasks: ConversationTask[], approvals: AgentApproval[], chats: Chat[] = [], policies: AgentPolicy[] = [], now = Date.now()) {
+export function conversationQueue(tasks: ConversationTask[], approvals: AgentApproval[], chats: Chat[] = [], policies: AgentPolicy[] = [], now = Date.now(), snapshot?:ClientSnapshot) {
   const replies: ConversationItem[] = [], decisions: ConversationItem[] = [], finished: ConversationTask[] = [];
   const byId = new Map(tasks.map(t => [t.taskId, t]));
   const byChatPolicy = new Map(policies.filter(p => !p.revoked).map(p => [p.chatId,p]));
@@ -361,7 +404,7 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
       });
       continue;
     }
-    const review = reviewFor(task, byChatPolicy.get(task.chatId), byChatId.get(task.chatId)?.takenOver);
+    const review = reviewFor(task, byChatPolicy.get(task.chatId), byChatId.get(task.chatId), now, snapshot);
     decisions.push({
       key: task.taskId + '/' + (task.informationVersion ?? 0), chatId: task.chatId, task, time: task.updatedAtMs,
       summary: review.prompt, review,

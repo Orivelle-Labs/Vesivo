@@ -831,7 +831,7 @@ impl ModelStore {
             return Err(changed());
         }
         let mut old = self.saved()?;
-        if key.is_none() {
+        let same_binding = if key.is_none() {
             let previous: Option<String> = self
                 .db
                 .lock()
@@ -863,7 +863,15 @@ impl ModelStore {
             if !plan {
                 self.ensure_local_api(s)?;
             }
-        }
+            // The saved credential and normalized endpoint were checked above.
+            // An explicit key or a fresh login always starts a new binding.
+            previous.as_deref() == Some(p.protocol.as_str())
+                && self.active_protocol()? == p.protocol
+                && s.model == p.model
+                && self.routes()? == p.models
+        } else {
+            false
+        };
         let prefix = if plan { "chatgpt-" } else { api_vault::PREFIX };
         let new_account = key
             .as_ref()
@@ -886,25 +894,27 @@ impl ModelStore {
         let result = (|| -> NativeResult<()> {
             let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
             let tx = db.transaction().map_err(|_| storage())?;
-            tx.execute(
-                "INSERT OR REPLACE INTO key_protocol VALUES(1,?)",
-                [&p.protocol],
-            )
-            .map_err(|_| storage())?;
-            tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
-            Self::save_routes(&tx, &p.models)?;
+            if !same_binding {
+                tx.execute(
+                    "INSERT OR REPLACE INTO key_protocol VALUES(1,?)",
+                    [&p.protocol],
+                )
+                .map_err(|_| storage())?;
+                tx.execute("INSERT INTO model_config(id,endpoint,model,key_account) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET endpoint=excluded.endpoint,model=excluded.model,key_account=excluded.key_account",params![endpoint.as_str().trim_end_matches('/'),p.model.trim(),account]).map_err(|_|storage())?;
+                Self::save_routes(&tx, &p.models)?;
+                tx.execute(
+                    "UPDATE active_model SET protocol=? WHERE id=1",
+                    [&p.protocol],
+                )
+                .map_err(|_| storage())?;
+                tx.execute("UPDATE model_credentials SET state=CASE WHEN account=? THEN 'current' ELSE 'orphan' END",[&account]).map_err(|_|storage())?;
+                tx.execute(
+                    "UPDATE model_generation SET generation=? WHERE id=1",
+                    [uuid::Uuid::new_v4().to_string()],
+                )
+                .map_err(|_| storage())?;
+            }
             Self::write_names(&tx, &names)?;
-            tx.execute(
-                "UPDATE active_model SET protocol=? WHERE id=1",
-                [&p.protocol],
-            )
-            .map_err(|_| storage())?;
-            tx.execute("UPDATE model_credentials SET state=CASE WHEN account=? THEN 'current' ELSE 'orphan' END",[&account]).map_err(|_|storage())?;
-            tx.execute(
-                "UPDATE model_generation SET generation=? WHERE id=1",
-                [uuid::Uuid::new_v4().to_string()],
-            )
-            .map_err(|_| storage())?;
             tx.commit().map_err(|_| storage())?;
             Ok(())
         })();
@@ -1467,6 +1477,59 @@ pub(crate) mod tests {
         assert!(s.routes().unwrap().iter().next().is_none());
         drop(s);
         std::fs::remove_dir_all(p).unwrap();
+    }
+    #[test]
+    fn repeated_api_save_preserves_only_an_identical_binding() {
+        let (dir, store, _) = store();
+        let routes = json!({"reply":"draft","task":"work","review":"check","learning":"notes"});
+        let binding = |key| ModelSave {
+            models: serde_json::from_value(routes.clone()).unwrap(),
+            ..config("https://fixture.invalid/v1/responses", key)
+        };
+        let fingerprint = || store.fingerprint().unwrap().unwrap();
+        store.save(binding(Some("fixture-key"))).unwrap();
+        let original = fingerprint();
+        let mut same = binding(None);
+        same.endpoint = "https://fixture.invalid/v1/".into();
+        store.save(same).unwrap();
+        let repeated = fingerprint();
+
+        // Returning to an old routing choice must never revive its consent.
+        for purpose in ["reply", "task", "review", "learning"] {
+            let before = fingerprint();
+            let mut changed = routes.clone();
+            changed[purpose] = json!("other");
+            store
+                .save(ModelSave {
+                    models: serde_json::from_value(changed).unwrap(),
+                    ..binding(None)
+                })
+                .unwrap();
+            assert_ne!(fingerprint(), before);
+            store.save(binding(None)).unwrap();
+            assert_ne!(fingerprint(), before);
+        }
+        let before = fingerprint();
+        store.save(binding(Some("fixture-key"))).unwrap();
+        assert_ne!(fingerprint(), before);
+
+        // Re-enabling an inactive connection must not reuse the prior grant.
+        let before = fingerprint();
+        store
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE active_model SET protocol='openai-chat-completions' WHERE id=1",
+                [],
+            )
+            .unwrap();
+        store.save(binding(None)).unwrap();
+        assert_eq!(store.active_protocol().unwrap(), "openai-responses");
+        assert_ne!(fingerprint(), before);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(repeated, original);
     }
     #[test]
     fn metadata_and_sqlite_never_contain_key_and_receipts_prevent_repetition() {
