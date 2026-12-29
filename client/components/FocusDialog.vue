@@ -48,8 +48,8 @@ const extras = computed(() => [
 const blocked = computed(() => {
   const p=policy.value, c=group.value;
   if (!client.feishuReady || !client.modelReady || !model.value) return '请先连接飞书并配置模型。';
-  if (!groups.value.length) return '暂无可选群聊，请先在会话设置中添加普通群。';
-  if (!c) return '请选择一个已纳入收信范围的普通群。';
+  if (!groups.value.length) return '暂无可选群聊，请先在会话设置中添加群聊。';
+  if (!c) return '请选择一个已纳入收信范围的群聊。';
   if (!c.actions.read_context || c.paused || c.decision!=='allowed' || (c.expiresAtMs!==null && c.expiresAtMs<=client.now))
     return '请先在会话设置中恢复该群的收信权限。';
   if (!p?.enabled || p.revoked || p.readBlocked || !p.modelConsent || p.modelFingerprint!==model.value.fingerprint)

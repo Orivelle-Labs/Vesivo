@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { AgentTask, TaskMessage } from '../../shared/agent';
 import { dateLabel, isTerminal, needsAttention, stepLabels, taskActivity, tokenUsageLabels, toolLabels } from '../agent';
-import { replyDirections } from '../conversations';
+import { matchingTopic, replyDirections, threadName } from '../conversations';
 import { taskDate, taskSources, taskTitle } from '../tasks';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
@@ -14,16 +14,20 @@ import TaskMessages from './TaskMessages.vue';
 const props = defineProps<{selected:AgentTask; room:string; today:string; locked:boolean}>();
 const emit = defineEmits<{back:[];edit:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
 const client = useClientStore();
+const chat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId));
 const question = computed(()=>props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !props.selected.localOnly
   ? props.selected.question?.trim() : undefined);
 const approvals = computed(()=>client.pendingApprovals.filter(a=>a.taskId===props.selected.taskId
+  && matchingTopic(a,props.selected,chat.value)
   && a.chatId===props.selected.chatId && props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !question.value
   && (a.informationVersion==null || props.selected.informationVersion==null || a.informationVersion===props.selected.informationVersion)));
 const reply = computed(()=>approvals.value.length===1 && approvals.value[0].toolName==='messages_reply' ? approvals.value[0] : null);
 const replyKey = computed(()=>[reply.value?.approvalId,reply.value?.digest,reply.value?.policyVersion].join('/'));
 const card = ref<InstanceType<typeof ApprovalCard>>();
 const sourceOpen = ref(false), messages = shallowRef<TaskMessage[]>([]);
-const group = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId)?.chatType==='group');
+const topicName = computed(()=>props.selected.threadId
+  ? threadName(props.selected.threadId,messages.value.find(m=>m.threadId===props.selected.threadId && m.threadTitle)?.threadTitle) : '');
+const group = computed(()=>chat.value?.chatType==='group');
 const rows = computed(()=>taskSources(props.selected,messages.value,props.room,group.value));
 const preview = computed(()=>rows.value.length<=3 ? rows.value : [rows.value[0],...rows.value.slice(-2)]);
 const locked = computed(()=>props.locked || !!reply.value && client.busyFor('chat',reply.value));
@@ -87,14 +91,14 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
       </div>
       <div class="content">
         <p v-if="selected.bodyDeleted" class="vs-inline-notice">正文和关联内容已删除，保留状态和去重记录。</p>
-        <ApprovalCard v-if="reply" :key="replyKey" ref="card" task-view :approval="reply" v-model:edit="client.replyEdits[replyKey]"/>
+        <ApprovalCard v-if="reply" :key="replyKey" ref="card" task-view :approval="reply" :topic-name="topicName" v-model:edit="client.replyEdits[replyKey]"/>
         <div v-else-if="approvals.length" class="other-approvals">
           <ApprovalCard v-for="a in approvals" :key="a.approvalId" :approval="a"/>
         </div>
         <template v-if="rows.length">
           <div class="quote-head">
             <h3>{{selected.localOnly ? '来源会话' : '任务来源'}}</h3>
-            <button class="textbtn" type="button" :title="room" @click="sourceOpen=true"><Icon name="messages"/><span class="clip">{{room}}</span><Icon name="external"/></button>
+            <button class="textbtn" type="button" :title="room" @click="sourceOpen=true"><Icon name="messages"/><span class="clip">{{room}}<template v-if="topicName"> · {{topicName}}</template></span><Icon name="external"/></button>
           </div>
           <TaskMessages :rows="preview" :today="today"/>
           <button v-if="rows.length>preview.length" type="button" class="textbtn" @click="sourceOpen=true">查看全部 {{rows.length}} 条来源</button>

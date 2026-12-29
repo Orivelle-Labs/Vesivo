@@ -56,13 +56,14 @@ export function useHandledHistory(active: ComputedRef<boolean>) {
   return { rows, loading, failed, load };
 }
 
-export function useConversationHistory(chat: ComputedRef<Chat | undefined>, target: ComputedRef<string>, opened: ComputedRef<boolean>) {
+export function useConversationHistory(chat: ComputedRef<Chat | undefined>, target: ComputedRef<string>, opened: ComputedRef<boolean>, thread: ComputedRef<string>) {
   const client = useClientStore();
   const scroller = ref<HTMLElement>();
   const history = ref<MessageView[]>([]);
   const loading = ref(false), more = ref(false), failed = ref(false);
   const identity = computed(() => client.feishuReady && chat.value?.selected
-    ? [client.snapshot?.connection.accountAlias, chat.value.chatId].join('/') : '');
+    ? JSON.stringify([client.snapshot?.connection.accountAlias, chat.value.chatId, thread.value]) : '');
+  const scope = () => thread.value ? {threadId:thread.value} : {};
   let generation = 0;
   let renderedActivity = '', marking = '';
 
@@ -142,23 +143,23 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     if (index < 0 || m.canRestore && offset < 30 && m.msgType !== 'text') return;
     const token = generation;
     const current = () => generation === token && key === identity.value;
-    const page = await client.call('data.messages',{chatId,offset,limit:1},{isCurrent:current});
+    const page = await client.call('data.messages',{chatId,...scope(),offset,limit:1},{isCurrent:current});
     if (!current() || !page || typeof page !== 'object' || !('messages' in page) || !Array.isArray(page.messages)) return;
     const row = page.messages[0] as MessageView | undefined;
-    if (row?.messageId !== messageId || row.chatId !== chatId) return;
+    if (row?.messageId !== messageId || row.chatId !== chatId || row.threadId !== m.threadId) return;
     history.value[index] = row;
     if (row.parentId && row.quote && !row.quote.unavailable) {
       for (const item of history.value) {
-        if (item.parentId === row.parentId && item.quote?.unavailable) item.quote = row.quote;
+        if (item.threadId === row.threadId && item.parentId === row.parentId && item.quote?.unavailable) item.quote = row.quote;
       }
     }
   }
 
-  // The first row is an automatic preview. Only a deliberately opened,
-  // visible thread at its newest page can acknowledge a batch of arrivals.
+  // A filtered topic cannot acknowledge unread messages in the rest of the
+  // group. Only the latest page of the deliberately opened chat can do so.
   async function markRead() {
     const view = scroller.value, selected = chat.value, activity = selected?.activity;
-    if (!view || !selected || !opened.value || !identity.value || !activity || !hasNewActivity(selected) || activity.id !== renderedActivity
+    if (thread.value || !view || !selected || !opened.value || !identity.value || !activity || !hasNewActivity(selected) || activity.id !== renderedActivity
       || loading.value || failed.value || marking === activity.id || document.hidden || !document.hasFocus()
       || document.querySelector('[role="dialog"]') || view.scrollHeight - view.scrollTop - view.clientHeight > 24) return;
     const key = identity.value;
@@ -185,10 +186,11 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     const el = scroller.value;
     const nearEnd = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 64;
     loading.value = true;
-    const result = await client.call('data.messages', {chatId, offset, limit:30}, {isCurrent:current});
+    const result = await client.call('data.messages', {chatId, ...scope(), offset, limit:30}, {isCurrent:current});
     if (!current()) return;
     loading.value = false;
-    if (!result || typeof result !== 'object' || !('messages' in result) || !Array.isArray(result.messages)) {
+    if (!result || typeof result !== 'object' || !('messages' in result) || !Array.isArray(result.messages)
+      || thread.value && result.messages.some(m => m?.threadId !== thread.value || m.chatId !== chatId)) {
       failed.value = true;
       return;
     }

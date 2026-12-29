@@ -1,6 +1,7 @@
 import type { ClientSnapshot, MethodMap, ProductMethod, ProductReply } from '../shared/ipc';
 import { canRunAgent } from './external-state.ts';
 import { sameReviewContext } from './memory.ts';
+import { ownerHandles } from './conversations.ts';
 
 type Failed = Extract<ProductReply,{ok:false}>;
 export type Mutation = { [M in ProductMethod]: {method:M; params:MethodMap[M]} }[ProductMethod];
@@ -32,18 +33,18 @@ export function sameLogin(before: ClientSnapshot['connection'] | undefined, afte
 
 // Unread counters and poll usage can advance between rendering and clicking.
 // A new message, policy, grant, pending plan or delivery mode needs a fresh decision.
-function replyContext(s: ClientSnapshot, chatId: string, takenOver: boolean) {
+function replyContext(s: ClientSnapshot, chatId: string, takenOver: boolean, threadId?:string) {
   const chat = s.chats.find(c => c.chatId === chatId);
   const policy = s.agent.policies.find(p => p.chatId === chatId);
   const grant = s.readGrants?.find(g => g.grantId === policy?.readGrantId);
   if (!chat?.selected || !chat.selectable || chat.paused || chat.decision !== 'allowed'
-      || !policy || policy.takenOver !== takenOver || !policy.enabled || policy.revoked || policy.readBlocked
+      || !policy || ownerHandles(policy,threadId) !== takenOver || !policy.enabled || policy.revoked || policy.readBlocked
       || grant?.decision !== 'allowed' || !grant.chatIds.includes(chatId) || !canRunAgent(s)) return null;
   const { activity, ...target } = chat;
   const { usage: _usage, chatIds, ...scope } = grant;
   const { usage: _calls, ...settings } = policy;
   const tasks = [...s.agent.tasks, ...(s.agent.extraDecisions ?? [])].filter(t => t.chatId === chatId)
-    .map(t => [t.taskId, t.status, t.pauseSource, t.informationVersion, t.updatedAtMs, t.source?.messageIds, t.ownerReview]);
+    .map(t => [t.taskId, t.threadId, t.status, t.pauseSource, t.informationVersion, t.updatedAtMs, t.source?.messageIds, t.ownerReview]);
   return JSON.stringify([target, activity?.id, activity?.messageId, activity?.atMs, settings, scope, [...chatIds].sort(), tasks,
     s.agent.approvals.filter(a => a.chatId === chatId).map(a => [a.approvalId, a.status, a.digest]),
     s.connection.scopeGranted, s.connection.sendAvailable, s.model?.fingerprint, s.agent.enabled, s.agent.replySettings,
@@ -96,8 +97,8 @@ export async function recoverMutation(request:Mutation,before:ClientSnapshot,lat
   if (method==='tasks.inbox' && (params.action==='redraft' || params.action==='answer')) {
     const task = [...before.agent.tasks,...(before.agent.extraDecisions ?? [])]
       .find(t=>t.taskId===params.taskId && t.informationVersion===params.version);
-    const context=task && replyContext(before,task.chatId,false);
-    const unchanged=task && context && context===replyContext(latest,task.chatId,false);
+    const context=task && replyContext(before,task.chatId,false,task.threadId);
+    const unchanged=task && context && context===replyContext(latest,task.chatId,false,task.threadId);
     if (unchanged && !retried) return 'retry';
     return {message:unchanged?'会话仍在更新，请稍后再起草。':'来信或权限已变化，请核对后再起草。'};
   }

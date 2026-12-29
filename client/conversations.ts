@@ -20,6 +20,54 @@ export type ConversationGroup = { title: string; rows: ConversationItem[]; icon?
 type DraftText = { body: string; learn: boolean };
 export type ReplyEdit = DraftText & { redo?: DraftText; instruction?: string };
 
+export function chatKind(chat: Chat) {
+  if (chat.chatType === 'p2p') return '私聊';
+  if (chat.chatMode === 'topic') return '话题群';
+  return chat.groupMessageType === 'thread' ? '群聊 · 话题模式' : '群聊';
+}
+
+// These are display and history filters only. The renderer never supplies
+// a thread or a parent when approving a reply.
+export function issueThread(item: ConversationItem, task = item.task) {
+  const thread = (item.approval ?? item.heldDraft)?.arguments?.threadId;
+  return typeof thread === 'string' && thread ? thread : task?.threadId ?? '';
+}
+
+// A stale approval page must not offer a draft from a different topic or
+// present a pre-upgrade, unscoped reply as a reply to a topic.
+export function matchingTopic(approval: AgentApproval, task?: ConversationTask, chat?: Chat) {
+  if (approval.toolName !== 'messages_reply') return true;
+  const thread = approval.arguments?.threadId, parent = approval.arguments?.parentMessageId;
+  if (!thread && !task?.threadId) return chat?.chatMode!=='topic' && chat?.groupMessageType!=='thread';
+  return typeof thread === 'string' && !!thread && typeof parent === 'string' && !!parent
+    && (!task || task.threadId===thread && task.source?.messageIds.includes(parent));
+}
+
+// Manual handoff covers the group. An automatic pause after the owner
+// spoke outside a topic must not block reviews inside any topic.
+export function ownerHandles(policy: AgentPolicy | undefined, threadId?: string, chatTaken = false) {
+  return !!(policy?.takenOver || chatTaken) && (!threadId || policy?.autoUntil == null);
+}
+
+export function threadName(id: string, title?: string) {
+  return title?.trim() || '话题 #' + id.replace(/^omt_/, '').slice(-8);
+}
+
+export function threadOptions(messages: {threadId?:string;threadTitle?:string}[]) {
+  const topics = new Map<string, string>();
+  for (const m of messages) {
+    const id = m.threadId ?? '';
+    if (!topics.get(id)) topics.set(id, m.threadTitle?.trim() ?? '');
+  }
+  const counts = new Map<string,number>();
+  for (const label of topics.values()) counts.set(label,(counts.get(label) ?? 0)+1);
+  return [...topics].map(([value,title]) => {
+    const duplicate = title && (counts.get(title) ?? 0)>1;
+    const label = duplicate ? threadName(value)+' · '+title : threadName(value,title);
+    return {value, label:value ? label : '普通消息'};
+  });
+}
+
 export function reactionFor(item: ConversationItem) {
   const a = item.approval ?? item.heldDraft;
   return a?.toolName === 'messages_react' ? a : undefined;
@@ -69,8 +117,8 @@ function conversationTask(task: ConversationTask) {
 export function handledTurn(task: ConversationTask): ConversationTask | undefined {
   if (!conversationTask(task) || !(['completed', 'cancelled'].includes(task.status)
       || task.status === 'paused' && task.pauseSource === 'takeover')) return;
-  const {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
-  return {taskId,chatId,businessKey,source,updatedAtMs,informationVersion,status,incoming,
+  const {taskId,chatId,threadId,businessKey,source,updatedAtMs,informationVersion,status,incoming} = task;
+  return {taskId,chatId,threadId,businessKey,source,updatedAtMs,informationVersion,status,incoming,
     ...(task.handledClosed ? {handledClosed:task.handledClosed} : {}),reason:handledReason(task)};
 }
 
@@ -115,7 +163,7 @@ function attachmentProgress(t?: ConversationTask) {
 export function reviewIdentity(item: ConversationItem) {
   const t = item.task;
   if (!t || !conversationTask(t) || item.approval && !replyTool(item.approval.toolName)) return item.key;
-  return JSON.stringify([item.chatId, t.taskId, t.source?.messageIds?.at(-1)]);
+  return JSON.stringify([item.chatId, issueThread(item), t.taskId, t.source?.messageIds?.at(-1)]);
 }
 
 // Select by the exact approval or decision key. If the turn changes state,
@@ -180,7 +228,7 @@ function reviewFor(t: ConversationTask, policy?: AgentPolicy, takenOver = false)
     const count = turnSize(t);
     return {kind:'check-reply',label:'待确认',prompt:count>1?'这 '+count+' 条消息还需要回复吗？':'这条消息还需要回复吗？'};
   }
-  if (policy?.takenOver || takenOver) {
+  if (ownerHandles(policy,t.threadId,takenOver)) {
     return policy?.autoUntil
       ? {kind:'owner',label:'待起草',prompt:'这条消息还没有草稿。'}
       : {kind:'owner',label:'由你回复',prompt:'此会话由你回复，青雀不会起草或发送消息。'};
@@ -223,6 +271,7 @@ export function replyDirections(t?: ConversationTask) {
 export function sameReplyDraft(old:AgentApproval, fresh:AgentApproval) {
   return old.approvalId!==fresh.approvalId && old.toolName==='messages_reply' && fresh.toolName===old.toolName
     && !!old.callId && fresh.callId===old.callId && fresh.taskId===old.taskId && fresh.chatId===old.chatId
+    && fresh.arguments?.threadId===old.arguments?.threadId && fresh.arguments?.parentMessageId===old.arguments?.parentMessageId
     && fresh.digest===old.digest && fresh.informationVersion===old.informationVersion
     && fresh.policyId===old.policyId && fresh.policyVersion===old.policyVersion;
 }
@@ -236,9 +285,9 @@ function boundReply(a:AgentApproval, t:ConversationTask, chat:Chat | undefined, 
     || t.status!=='waiting_owner' || t.ownerReview || t.source?.type!=='message'
     || t.informationVersion==null || a.informationVersion!==t.informationVersion
     || a.chatId!==t.chatId || a.arguments?.chatId!==t.chatId
-    || !chat?.selected || !chat.selectable || chat.paused || chat.takenOver || chat.decision!=='allowed'
+    || !chat?.selected || !chat.selectable || chat.paused || chat.decision!=='allowed'
     || chat.expiresAtMs!=null && chat.expiresAtMs<=now
-    || !policy?.enabled || policy.takenOver || policy.readBlocked || policy.policyId!==a.policyId
+    || !policy?.enabled || ownerHandles(policy,t.threadId,chat.takenOver) || policy.readBlocked || policy.policyId!==a.policyId
     || policy.version!==a.policyVersion || policy.expiresAtMs!=null && policy.expiresAtMs<=now) return false;
   const target = a.arguments.parentMessageId ?? t.source.messageIds.at(-1);
   if (typeof target!=='string' || !t.source.messageIds.includes(target)) return false;
@@ -270,7 +319,8 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
     const task = byId.get(approval.taskId);
     // Approval and task pages can refresh in different frames. A retired
     // turn must not regain an editable draft from an older approval page.
-    if ((task?.question?.trim() && replyTool(approval.toolName)) || task?.bodyDeleted || task?.mergedInto || task?.handledClosed || task?.pauseSource==='takeover'
+    if (!matchingTopic(approval,task,byChatId.get(approval.chatId)) || (task?.question?.trim() && replyTool(approval.toolName))
+        || task?.bodyDeleted || task?.mergedInto || task?.handledClosed || task?.pauseSource==='takeover'
         || task && (['cancelled','completed','unknown'].includes(task.status)
           || task.chatId !== approval.chatId
           || approval.informationVersion != null && task.informationVersion != null

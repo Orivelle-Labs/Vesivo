@@ -334,7 +334,7 @@ function formatCredentialTime(value: string | null | undefined) {
       <template v-else-if="panel==='read'">
         <div class="pad">
           <div class="line"><Icon name="inbox"/>自动收集<em>{{client.collectionState}}</em></div>
-          <div class="line"><Icon name="messages"/>收信范围<em>{{client.globalRead?.automatic?'未排除的私聊和普通群':'按会话授权'}}</em></div>
+          <div class="line"><Icon name="messages"/>收信范围<em>{{client.globalRead?.automatic?'未排除的私聊、普通群和话题群':'按会话授权'}}</em></div>
           <div class="line"><Icon name="clock"/>有效期<em>{{readLabel}}</em></div>
           <p v-if="revokeRead">撤销后停止全局收信和起草，保留已收取的消息。</p>
         </div>

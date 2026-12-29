@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useTurnClickGuard } from '../../../client/composables/useTurnClickGuard.ts';
 import { activityGroups, canRequestDraft, conversationQueue, inboxSections, nextIssueKey, noReplyDecision, progressLabel, reactionFor, reactionLabel, replyDirections, reviewIdentity, reviewLabel, sameReplyDraft, turnSize } from '../../../client/conversations.ts';
+import { chatKind, issueThread, threadName, threadOptions } from '../../../client/conversations.ts';
+import { approvalFields } from '../../../client/agent.ts';
 
 const job = (taskId, status, options = {}) => ({
   taskId, businessKey:'inbox:' + taskId, chatId:'oc_shared', informationVersion:2,
@@ -10,6 +12,54 @@ const job = (taskId, status, options = {}) => ({
 const approval = (taskId, toolName='messages_reply') => ({
   approvalId:'approval-' + taskId, taskId, toolName, digest:'draft', policyVersion:1,
   chatId:'oc_shared', status:'pending', expiresAtMs:Number.MAX_SAFE_INTEGER,
+});
+
+test('topic group modes, simultaneous turns and temporary owner pauses keep each reply on its own target',()=>{
+  const chat={chatId:'oc_shared',chatType:'group',chatMode:'topic',selectable:true,selected:true,decision:'allowed',takenOver:true};
+  assert.equal(chatKind(chat),'话题群');
+  assert.equal(chatKind({...chat,chatMode:'group',groupMessageType:'thread'}),'群聊 · 话题模式');
+  assert.equal(chatKind({...chat,chatMode:'group'}),'群聊');
+  assert.equal(chatKind({chatType:'p2p'}),'私聊');
+  const policy={chatId:chat.chatId,policyId:'p',version:1,enabled:true,actions:['reply'],takenOver:true,autoUntil:500};
+  const tasks=['A','B','plain'].map(id=>job(id,'waiting_owner',{
+    ...(id!=='plain'?{threadId:'omt_'+id}:{}),source:{type:'message',messageIds:['om_'+id]},hasPendingCalls:true,
+  }));
+  const draft=id=>({...approval(id),callId:id,policyId:'p',informationVersion:2,
+    arguments:{text:'草稿 '+id,chatId:chat.chatId,parentMessageId:'om_'+id,threadId:'omt_'+id}});
+  const first=draft('A'), second={...draft('B'),expiresAtMs:100};
+  const queue=conversationQueue(tasks,[first,second],[chat],[policy],200);
+  assert.equal(queue.count,1);
+  assert.deepEqual(queue.conversations[0].issues.map(i=>[issueThread(i),reviewLabel(i)]),[
+    ['omt_A','待回复'],['omt_B','待回复'],['','待起草'],
+  ]);
+  assert.equal(queue.decisions[0].heldDraft,second);
+  const manual=conversationQueue(tasks,[second],[chat],[{...policy,autoUntil:null}],200);
+  assert.ok(manual.decisions.every(i=>!i.heldDraft && i.review.label==='由你回复'));
+  const fields=approvalFields(first,()=>chat.chatId);
+  assert.equal(fields.find(f=>f.label==='目标话题').value,'omt_A');
+  assert.equal(fields.find(f=>f.label==='回复关系').value,'在原话题内回复消息 om_A');
+  const renewed={...first,approvalId:'renewed'};
+  assert.equal(sameReplyDraft(first,renewed),true);
+  for(const change of [{threadId:'omt_B'},{parentMessageId:'om_B'}]){
+    assert.equal(sameReplyDraft(first,{...renewed,arguments:{...first.arguments,...change}}),false);
+  }
+  assert.equal(threadName('omt_0123456789','  '),'话题 #23456789');
+  assert.deepEqual(threadOptions([{threadId:'omt_A'}, {}, {threadId:'omt_A',threadTitle:'发布计划'}, {threadId:'omt_B'}]),[
+    {value:'omt_A',label:'发布计划'},{value:'',label:'普通消息'},{value:'omt_B',label:'话题 #B'}
+  ]);
+  assert.deepEqual(threadOptions(['A','B'].map(i=>({threadId:'omt_'+i,threadTitle:'发布计划'}))).map(o=>o.label),
+    ['话题 #A · 发布计划','话题 #B · 发布计划']);
+  for(const patch of [{threadId:'omt_B'},{threadId:undefined},{parentMessageId:null},{parentMessageId:'om_B'}]){
+    const stale={...first,arguments:{...first.arguments,...patch}};
+    const incoming=conversationQueue(tasks,[stale],[chat],[policy],200);
+    assert.equal(incoming.replies.length,0);
+    assert.equal(incoming.decisions.length,tasks.length);
+  }
+  const oldTask={...tasks[0],threadId:undefined};
+  const oldReply={...first,arguments:{...first.arguments,threadId:undefined}};
+  assert.equal(conversationQueue([oldTask],[first],[chat],[policy],200).replies.length,0);
+  assert.equal(conversationQueue([oldTask],[oldReply],[chat],[policy],200).replies.length,0);
+  assert.equal(conversationQueue([oldTask],[oldReply],[{...chat,chatMode:'group',groupMessageType:'thread'}],[policy],200).replies.length,0);
 });
 
 test('group pending drafts and owner decisions without counting work, removed bodies or the same approval twice', () => {
@@ -188,14 +238,15 @@ test('one handled row per chat retains all turns, even alongside a pending reply
   const tasks=[
     job('a1','completed',{updatedAtMs:5}),
     job('b1','completed',{chatId:'other',updatedAtMs:15,steps:[{name:'messages_reply',result:{status:'verified'}}]}),
-    job('a3','cancelled',{updatedAtMs:20,reason:'已忽略',incoming:'第三条'}),
-    job('a2','completed',{updatedAtMs:10,businessKey:'focus-reply:2'}),
+    job('a3','cancelled',{updatedAtMs:20,reason:'已忽略',incoming:'第三条',threadId:'omt_a'}),
+    job('a2','completed',{updatedAtMs:10,businessKey:'focus-reply:2',threadId:'omt_b'}),
     job('a4','waiting_owner',{updatedAtMs:25}),
     job('deleted','completed',{bodyDeleted:true,updatedAtMs:30}),
   ];
   const {done,replies,count}=conversationQueue(tasks,[approval('a4')]);
   assert.deepEqual(done.map(r=>[r.chatId,r.time]),[['oc_shared',20],['other',15]]);
   assert.deepEqual(done[0].records.map(t=>t.taskId),['a3','a2','a1']);
+  assert.deepEqual(done[0].records.map(t=>issueThread(done[0],t)),['omt_a','omt_b','']);
   assert.equal(done[0].task.taskId,'a3');
   assert.equal(done[0].summary,'已忽略 · 第三条');
   assert.equal(done[1].summary,'已回复 · 合成消息');

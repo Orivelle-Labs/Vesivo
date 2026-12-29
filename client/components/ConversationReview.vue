@@ -3,12 +3,12 @@ import { computed, nextTick, ref } from 'vue';
 import { useClientStore } from '../stores/client';
 import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
-import { canRequestDraft, reactionFor, reactionLabel, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
+import { canRequestDraft, issueThread, ownerHandles, reactionFor, reactionLabel, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
 import CloudSources from './CloudSources.vue';
 import ApprovalCard from './ApprovalCard.vue';
 import Icon from './Icon.vue';
 
-const props = defineProps<{item: ConversationItem; recipient: string; inCard?:boolean}>();
+const props = defineProps<{item: ConversationItem; recipient: string; inCard?:boolean; topicName?:string}>();
 const client = useClientStore();
 const busy = computed(() => client.reviewBusy(props.item));
 const approval = computed(() => props.item.approval);
@@ -71,7 +71,8 @@ const replyScope = computed(() => {
   return !!(p?.enabled && !p.readBlocked && p.actions.includes('reply')
     && c?.selected && !c.paused && client.inReplyScope(c.chatType));
 });
-const draftingAllowed = computed(() => replyScope.value && !policy.value?.takenOver && !chat.value?.takenOver);
+const takenOver = computed(() => ownerHandles(policy.value,issueThread(props.item),chat.value?.takenOver));
+const draftingAllowed = computed(() => replyScope.value && !takenOver.value);
 const draftable = computed(() => replyScope.value && canRequestDraft(task.value,policy.value));
 const canDraft = computed(() => draftingAllowed.value && draftable.value);
 const reactionBlocked = computed(() => busy.value || reactionSubmitted.value || !running.value || !canDraft.value || !reactionAccess.value);
@@ -87,7 +88,7 @@ async function confirmReaction(event: MouseEvent) {
   client.notify('已确认添加表情，正在核对结果。');
   await client.refresh();
 }
-const resumeDraft = computed(() => !!policy.value?.takenOver && draftable.value && task.value?.ownerReview==='owner_speaking'
+const resumeDraft = computed(() => takenOver.value && !!policy.value?.takenOver && draftable.value && task.value?.ownerReview==='owner_speaking'
   && task.value.status==='waiting_owner' && task.value.informationVersion!==undefined);
 const hasNote = computed(() => !!client.decisionNotes[props.item.key]?.trim());
 const quick = computed(() => props.inCard && client.quickNoReply(props.item));
@@ -197,7 +198,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       <button v-else type="button" class="primary" :disabled="reactionBlocked" @keydown.enter.ctrl.prevent @keydown.enter.meta.prevent @click="confirmReaction"><Icon name="check"/>确认添加</button>
     </div>
   </article>
-  <ApprovalCard v-else-if="approval" ref="draftCard" :key="item.key" :approval="approval" inline :in-card="inCard" :recipient="recipient" :message-count="count"
+  <ApprovalCard v-else-if="approval" ref="draftCard" :key="item.key" :approval="approval" inline :in-card="inCard" :recipient="recipient" :message-count="count" :topic-name="topicName"
     v-model:edit="client.replyEdits[item.key]" :redraft="canDraft" :can-close="canClose"
     @redraft="act('redraft')" @dismiss="act('dismiss')" @takeover="act('takeover')" @track="beginTracking"/>
   <article v-else-if="quick" class="skip-review">
