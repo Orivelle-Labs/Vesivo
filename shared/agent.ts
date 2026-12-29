@@ -47,7 +47,7 @@ export interface AgentApproval {callId?:string;canRecheck?:boolean;previousDraft
 /** Zero-based, strictly increasing indices into the submitted selection. */
 export interface SummaryProposal {memoryId:string; category:MemoryCategory; indices:number[]}
 export interface SummaryResult {id:string; chatId:string; status:TaskStatus; reason:string|null; proposals:SummaryProposal[]}
-export interface LearningConfig {conversation?:SummaryResult;generation?:string;includeImages?:boolean;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
+export interface LearningConfig {conversation?:SummaryResult;generation?:string;includeImages?:boolean;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;deferredImageSamples?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
 export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'>;
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
