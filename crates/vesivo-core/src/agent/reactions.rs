@@ -74,7 +74,7 @@ pub(super) fn annotate(t: &V, lines: &mut [V], prompt: &mut String) {
 
 // A merged turn may contain several independent questions. Only a single
 // addressed source can leave review on the strength of a reaction decision.
-fn can_resolve(t: &V) -> bool {
+pub(super) fn can_resolve(t: &V) -> bool {
     is_inbox(t)
         && t["trigger"] == "message"
         && t["ownerNote"].is_null()
