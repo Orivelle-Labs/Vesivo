@@ -2669,7 +2669,7 @@ try {
     assert.equal(await card.locator('.memrow').count(),count);
     assert.equal(await card.locator('.memory-filters,.memrow .memory-tag').count(),0);
     assert.equal(await card.getByRole('button',{name:/^(全部|业务知识|处理经验|做事习惯|交流风格)$/}).count(),0);
-    if(count>2)assert.equal(await card.locator('.expand').innerText(),'查看全部 '+count+' 条');
+    if(count>2)assert.equal(await card.locator('.expand').innerText(),'展开');
     else assert.equal(await card.locator('.expand').count(),0);
   };
   await assertSaved(library,107);
@@ -2742,31 +2742,44 @@ try {
   // Sample a real intermediate frame deterministically, even on a busy runner.
   const toggleGroup=async(card,open,shot)=>{
     const frame=await card.evaluate(async el=>{
-      const grid=el.parentElement;
+      const grid=el.parentElement,root=grid.parentElement;
+      const study=root.querySelector('.study-track'),search=root.querySelector('.sbar');
       const before=el.getBoundingClientRect().toJSON();
+      const start=study.getBoundingClientRect().height,searchStart=search.getBoundingClientRect().top;
       const toggle=el.querySelector('.expand');
       toggle.focus();toggle.click();await Promise.resolve();
-      const effects=[...grid.children].flatMap(c=>c.getAnimations());
+      const effects=root.getAnimations({subtree:true});
       for (const effect of effects) {effect.pause();effect.currentTime=effect.effect.getComputedTiming().endTime/2;}
       const mid=el.getBoundingClientRect().toJSON();
-      return {before,mid,inert:grid.querySelectorAll('[inert]').length,focused:document.activeElement===toggle};
+      return {before,mid,start,study:study.getBoundingClientRect().height,hidden:study.inert,searchStart,
+        search:search.getBoundingClientRect().top,button:toggle.innerText,expanded:toggle.getAttribute('aria-expanded'),
+        inert:grid.querySelectorAll('[inert]').length,focused:document.activeElement===toggle};
     });
     assert.equal(frame.inert,open?1:0);
+    assert.equal(frame.hidden,open);
+    assert.equal(frame.button,open?'收起':'展开');
+    assert.equal(frame.expanded,String(open));
     assert.ok(frame.focused);
     if (shot) await page.screenshot({path:join(work,shot+'.png')});
     const end=await card.evaluate(async el=>{
-      const grid=el.parentElement;
-      const effects=[...grid.children].flatMap(c=>c.getAnimations());
+      const grid=el.parentElement,root=grid.parentElement;
+      const effects=root.getAnimations({subtree:true});
       await Promise.all(effects.map(effect=>{effect.play();return effect.finished}));
       const box=el.getBoundingClientRect(), area=grid.getBoundingClientRect();
-      return {width:box.width,height:box.height,fills:['left','right','top','bottom'].every(k=>Math.abs(box[k]-area[k])<1)};
+      return {width:box.width,height:box.height,bottom:box.bottom,study:root.querySelector('.study-track').getBoundingClientRect().height,
+        search:root.querySelector('.sbar').getBoundingClientRect().top,fills:['left','right','top','bottom'].every(k=>Math.abs(box[k]-area[k])<1)};
     });
-    const a=frame.before.width,b=frame.mid.width,c=end.width;
-    assert.ok(open ? a<b&&b<c : a>b&&b>c,JSON.stringify({a,b,c}));
-    assert.equal(frame.mid.height,frame.before.height);
-    assert.equal(end.height,frame.before.height);
+    const grows=(a,b,c)=>assert.ok(open ? a<b&&b<c : a>b&&b>c,JSON.stringify({a,b,c}));
+    grows(frame.before.width,frame.mid.width,end.width);
+    grows(frame.before.height,frame.mid.height,end.height);
+    grows(end.study,frame.study,frame.start);
+    grows(end.search,frame.search,frame.searchStart);
+    assert.equal(open?end.study:frame.start,0);
+    assert.ok(Math.abs(frame.before.bottom-frame.mid.bottom)<1&&Math.abs(frame.before.bottom-end.bottom)<1);
     assert.equal(end.fills,open);
     assert.equal(await page.locator('.memory .group:visible').count(),open?1:2);
+    assert.equal(await page.locator('.memory .study').isVisible(),!open);
+    assert.ok(await memorySearch.isVisible()&&await button('配置').isVisible()&&await button('添加记忆').isVisible());
   };
   for(const card of [library,preferences]){
     await toggleGroup(card,true,card===preferences?'memory-opening':undefined);
@@ -2778,25 +2791,43 @@ try {
   await library.evaluate(async el=>{
     const toggle=el.querySelector('.expand');
     toggle.click();await Promise.resolve();
-    for(const a of el.getAnimations()) a.currentTime=80;
+    const root=el.closest('.memory');
+    for(const a of root.getAnimations({subtree:true})) a.currentTime=80;
     el.getBoundingClientRect();
     toggle.click();await Promise.resolve();
-    await Promise.allSettled(el.parentElement.getAnimations({subtree:true}).map(a=>a.finished));
+    await Promise.allSettled(root.getAnimations({subtree:true}).map(a=>a.finished));
   });
   assert.deepEqual(await dimensions(),geometry);
   assert.equal(await page.locator('.memory .group[inert]').count(),0);
   await page.emulateMedia({reducedMotion:'reduce'});
-  await library.getByRole('button',{name:'查看全部 107 条'}).click();
+  const scrollToEnd=()=>page.locator('.memory .saved-notes').evaluateAll(lists=>lists.map(el=>{
+    el.scrollTop=el.scrollHeight;
+    return el.scrollTop;
+  }));
+  const storedOffsets=await scrollToEnd();
+  assert.ok(storedOffsets[0]>0);
+  await library.getByRole('button',{name:'展开',exact:true}).click();
   assert.equal(await page.locator('.memory .group:visible').count(),1);
   assert.equal(await library.evaluate(el=>el.getAnimations().length),0);
+  assert.deepEqual(await page.locator('.memory .study-track').evaluate(el=>[el.offsetHeight,el.getAnimations().length]),[0,0]);
   await click('收起');assert.deepEqual(await dimensions(),geometry);
+  const listOffsets=()=>page.locator('.memory .saved-notes').evaluateAll(lists=>lists.map(el=>el.scrollTop));
+  assert.deepEqual(await listOffsets(),storedOffsets);
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.setViewportSize({width:960,height:700});await page.emulateMedia({colorScheme:'dark'});
   // Re-enabling motion restarts vs-arrive. Measure the card once its parent stops translating.
-  await page.locator('.vs-content > .memory').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  const settleMemory=()=>page.locator('.vs-content > .memory').evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)));
+  await settleMemory();
+  const compactOffsets=await scrollToEnd();
+  assert.ok(compactOffsets.every(top=>top>0));
   await toggleGroup(preferences,true);
   await toggleGroup(preferences,false);
+  await settleMemory();
+  assert.deepEqual(await listOffsets(),compactOffsets,'after a size breakpoint both columns return to the last visible row');
+  await preferences.locator('.expand').click();
   await page.getByRole('searchbox',{name:'搜索记忆'}).fill('知识记录 0');
+  await page.locator('.memory .study').waitFor();
+  assert.equal(await page.locator('.memory .group[inert]').count(),0);
   assert.equal(await library.locator('.memrow').count(),1);
   assert.equal(await library.locator('.expand').count(),0);
   assert.equal(await preferences.locator('.memrow').count(),0);
