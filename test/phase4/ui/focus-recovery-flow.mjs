@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-// The archived service has no diagnostic history. Exercise the built Vue
-// controls against the native projection without starting a second analysis.
+// The archived service has no diagnostic history or single-card deletion.
+// Exercise the built controls against the native projection.
 export function focusRecoveryFixture(page,work,initial) {
   const state=structuredClone(initial);
   const rule=state.agent.focus.rules.find(r=>r.chatId==='oc_group');
@@ -17,10 +17,18 @@ export function focusRecoveryFixture(page,work,initial) {
   const other={...retry,id:'other',module:'任务',task:'整理任务',number:'T01'};
   const logs={version:'v1',settings:{enabled:true,days:7},records:[other,retry,failure]};
   Object.assign(rule,{pending:1,failed:1,failure:{reason,diagnosticId:failure.id}});
-  const attempts=[];
+  const attempts=[],deletions=[];
+  let items=[];
   function reply({method,params}) {
     if (method==='snapshot') return state;
-    if (method==='agent.focusList') return {items:[],days:[],more:false};
+    if (method==='agent.focusList') return {items,days:[],more:false};
+    if (method==='agent.focusAction') {
+      deletions.push(params);
+      assert.deepEqual(params,{action:'delete',itemId:'focus_window',version:2});
+      items=items.filter(x=>x.itemId!==params.itemId);
+      state.agent.focus.version='deleted-window';
+      return state;
+    }
     if (method==='diagnostics.list') return logs;
     if (method==='diagnostics.clear') {
       assert.deepEqual(params,{version:logs.version,confirm:true});
@@ -40,6 +48,60 @@ export function focusRecoveryFixture(page,work,initial) {
   const summary=group.locator('.row-summary');
   const warning=group.getByText('分析中断',{exact:true});
   const push=()=>page.evaluate(s=>globalThis.pushState(s),state);
+  async function checkDelete() {
+    await button('全部关注').click();
+    const item={itemId:'focus_window',chatId:rule.chatId,version:1,at:Date.now(),title:'发布窗口待确认',
+      level:'important',summary:'验收时间调整，发布窗口待确认。',reason:'你负责发布审核。',suggestion:'核对新的时间。',
+      sources:['om_window'],status:'open',seen:true,tracking:false,feedback:null,ignored:false};
+    items=[item,{...item,itemId:'focus_other',title:'培训材料已更新',summary:'培训材料已上传。',sources:['om_docs']}];
+    state.agent.focus.version='window';
+    await push();
+    const dialog=page.getByRole('dialog',{name:'删除这条动态？'});
+    const menu=page.getByRole('menuitem',{name:'删除这条动态',exact:true});
+    const card=page.locator('.focus-item').filter({hasText:/发布窗口/});
+    const open=async()=>{
+      await card.getByRole('button',{name:'更多'}).click();
+      await menu.click();
+      await dialog.getByText(item.title,{exact:true}).waitFor();
+    };
+    await open();
+    await dialog.getByText(/不会作为反馈，后续分析和提醒照常/).waitFor();
+    await page.emulateMedia({colorScheme:'dark'});
+    await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='dark');
+    await page.screenshot({path:join(work,'focus-delete-dark.png'),animations:'disabled'});
+    await button('取消').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(deletions,[]);
+    await page.emulateMedia({colorScheme:'light'});
+    await page.waitForFunction(()=>document.documentElement.dataset.vsTheme==='light');
+    await open();
+    item.version++;
+    item.title='发布窗口已调整';
+    item.summary='验收时间已调整，新的发布窗口定在周五。';
+    state.agent.focus.version='new-window';
+    await push();
+    await dialog.getByRole('alert').waitFor();
+    assert.ok(await button('确认删除').isDisabled());
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(deletions,[]);
+    await card.getByRole('button',{name:'更多'}).click();
+    await menu.hover();
+    await page.screenshot({path:join(work,'focus-delete-menu.png'),animations:'disabled'});
+    await menu.click();
+    await dialog.getByText(item.title,{exact:true}).waitFor();
+    await dialog.getByText(/产品讨论群 ·/).waitFor();
+    await page.screenshot({path:join(work,'focus-delete-confirm.png'),animations:'disabled'});
+    await button('确认删除').click();
+    await dialog.waitFor({state:'hidden'});
+    await card.waitFor({state:'hidden'});
+    await page.getByText('已删除这条动态。',{exact:true}).waitFor();
+    assert.deepEqual(await page.locator('.focus-item h3').allTextContents(),['培训材料已更新']);
+    assert.equal(deletions.length,1);
+    items=[];
+    await group.click();
+    await page.getByText('暂无关注动态',{exact:true}).waitFor();
+  }
   async function checkTone(selected) {
     await page.mouse.move(0,0);
     assert.equal(await group.getAttribute('aria-pressed'),String(selected));
@@ -138,6 +200,7 @@ export function focusRecoveryFixture(page,work,initial) {
     assert.equal(await summary.innerText(),rule.instruction);
     await page.emulateMedia({colorScheme:'light'});
     await page.setViewportSize(viewport);
+    await checkDelete();
   }
   return {reply,check};
 }

@@ -51,6 +51,9 @@ function toggleDetails(itemId:string, event:MouseEvent) {
   nextTick(()=>card?.scrollIntoView({block:'nearest'}));
 }
 const source=ref<FocusSource>(), failed=ref(false);
+const deleting=ref<FocusItem>(), deleteError=ref('');
+const deleteCurrent=computed(()=>!loading.value && !failed.value && items.value.some(
+  x=>x.itemId===deleting.value?.itemId && x.version===deleting.value.version && !x.ignored));
 const labels={urgent:'紧急',important:'重要',info:'知悉'};
 let generation=0,sourceGeneration=0;
 async function load(extend=false){
@@ -72,7 +75,8 @@ async function load(extend=false){
 }
 function closeSource(){sourceGeneration++;source.value=undefined;}
 watch(()=>props.chatId,()=>{day.value='';});
-watch([()=>client.snapshot?.connection.accountAlias,()=>props.chatId,day],()=>{
+watch([()=>client.snapshot?.connection.accountAlias,()=>client.feishuReady,()=>props.chatId,day],()=>{
+  deleting.value=undefined;
   expanded.value.clear();
   revealFirst=true;
 });
@@ -89,9 +93,18 @@ async function original(itemId:string,at=day.value){
 }
 async function act(x:FocusItem,action:FocusAction){
   if(busy.value||day.value||action==='draft'&&(ownerReplies.value.has(x.chatId)||client.busyFor('chat',x)))return;
+  if(action==='delete'&&!deleteCurrent.value)return;
   const result=await client.call('agent.focusAction',{itemId:x.itemId,version:x.version,action},{focusChatId:x.chatId});
-  if(!result)return;
+  if(!result){
+    if(action==='delete')deleteError.value=client.error||'未能删除这条动态，请稍后重试。';
+    return;
+  }
   if(action==='draft'){client.notify('正在起草，发送前需逐条确认。');emit('pending',x.chatId,pendingReply(x));}
+  else if(action==='delete'){
+    deleting.value=undefined;
+    expanded.value.delete(x.itemId);
+    client.notify('已删除这条动态。');
+  }
   else if(action==='useful'||action==='irrelevant')client.notify('反馈将用于该群后续分析。');
 }
 async function capture(x:FocusItem){
@@ -171,6 +184,10 @@ async function capture(x:FocusItem){
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator/>
                   <DropdownMenuItem :disabled="busy" @select="act(x,'ignore')"><Icon name="eyeOff"/>忽略此类动态</DropdownMenuItem>
+                  <DropdownMenuSeparator/>
+                  <DropdownMenuItem class="delete-update" :disabled="busy" aria-haspopup="dialog" @select="deleting=x;deleteError=''">
+                    <Icon name="trash"/>删除这条动态
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenuPortal>
             </DropdownMenuRoot>
@@ -213,6 +230,26 @@ async function capture(x:FocusItem){
       </div>
       <button v-if="more" class="plain focus-more" :disabled="loading" @click="load(true)">显示更多</button>
     </div>
+    <Modal v-if="deleting" surface :open="true" title="删除这条动态？"
+      @update:open="open=>{if(!open&&!busy)deleting=undefined;}">
+      <header class="dlg-title">
+        <h2 aria-hidden="true">删除这条动态？</h2>
+        <button type="button" class="cross" aria-label="关闭" :disabled="busy" @click="deleting=undefined"><Icon name="x"/></button>
+      </header>
+      <div class="focus-delete">
+        <div class="focus-delete-title">
+          <small>{{names.get(deleting.chatId)}} · {{timeLabel(deleting.at,true)}}</small>
+          <strong>{{deleting.title}}</strong>
+        </div>
+        <DialogDescription>只从关注列表和当天简报中删除这条动态。不会作为反馈，后续分析和提醒照常。</DialogDescription>
+        <p v-if="!busy&&!loading&&!deleteCurrent" role="alert">动态已变化或无法核对，请关闭后重新查看。</p>
+        <p v-else-if="!busy&&deleteError" role="alert">{{deleteError}}</p>
+      </div>
+      <footer class="actions">
+        <button type="button" class="btn" :disabled="busy" @click="deleting=undefined">取消</button>
+        <button type="button" class="btn danger fill" :disabled="busy||!deleteCurrent" @click="act(deleting,'delete')">确认删除</button>
+      </footer>
+    </Modal>
     <Modal v-if="source" :open="true" wide :title="source.item.title" @update:open="closeSource">
       <template #beforeTitle>
         <DialogDescription as="div" class="focus-source-title">

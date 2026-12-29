@@ -152,7 +152,7 @@ export async function recoverMutation(request:Mutation,before:ClientSnapshot,lat
       const old=taskState(before,params.taskId);
       return retryIf(old && same(old,taskState(latest,params.taskId)) && same(access(before),access(latest)));
     }
-    case 'agent.focusAction': return retryIf(params.action!=='draft' && before.agent.focus?.version
+    case 'agent.focusAction': return retryIf(params.action!=='draft' && params.action!=='delete' && before.agent.focus?.version
       && before.agent.focus.version===latest.agent.focus?.version && same(access(before),access(latest)));
     default: return;
   }

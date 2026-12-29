@@ -63,7 +63,7 @@ export type FocusItem = {
   reason:string;summary:string;suggestion:string;sources:string[];tracking:boolean;ignored:boolean;seen:boolean;feedback:'useful'|'irrelevant'|null;
   related?:Pick<FocusItem,'chatId'|'itemId'|'title'|'status'>[];
 };
-export type FocusAction = 'seen'|'track'|'ignore'|'restore'|'useful'|'irrelevant'|'draft';
+export type FocusAction = 'seen'|'track'|'ignore'|'restore'|'useful'|'irrelevant'|'draft'|'delete';
 export type FocusPage = { items:FocusItem[];more:boolean;days:string[] };
 export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeMs:number;sender:string;text:string;truncated:boolean}[]};
 export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'threadId' | 'businessKey' | 'source' | 'updatedAtMs'

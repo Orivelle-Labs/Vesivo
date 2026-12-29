@@ -428,6 +428,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                                 | "useful"
                                 | "irrelevant"
                                 | "draft"
+                                | "delete"
                         )
                     ),
             )?;
@@ -1543,13 +1544,15 @@ mod tests {
             invalid[key] = value;
             assert!(validate_request(&request("agent.focusSave", invalid)).is_err());
         }
-        assert!(
-            validate_request(&request(
-                "agent.focusAction",
-                json!({"action":"draft","version":1,"itemId":"abc"})
-            ))
-            .is_ok()
-        );
+        for action in ["draft", "delete"] {
+            assert!(
+                validate_request(&request(
+                    "agent.focusAction",
+                    json!({"action":action,"version":1,"itemId":"abc"})
+                ))
+                .is_ok()
+            );
+        }
         assert!(
             validate_request(&request(
                 "agent.focusAction",
