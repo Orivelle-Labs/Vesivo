@@ -1128,6 +1128,50 @@ fn pending_group_source_is_scoped_bounded_and_never_takes_message_ids_from_the_u
 }
 
 #[test]
+fn a_group_edit_with_stale_topic_evidence_does_not_block_other_samples_or_snapshots() {
+    let (dir, h, mut v) = setup();
+    enable(&mut v);
+    h.incoming.lock().unwrap().push(merged(
+        incoming(GROUP, "om_other", "另一条有效回复。"),
+        &json!({"threadId":"omt_other","sender":{"type":"user","id":OWNER},
+            "createTimeMs":h.now()+1000}),
+    ));
+    h.push(answer("今天完成。"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_ask", "什么时候？"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let a = approval(&v);
+    call(
+        &mut v,
+        "approvals.decide",
+        json!({"approvalId":a["approvalId"],"decision":"approve","review":true,"replyText":"先核实范围。"}),
+    );
+    v.agent_tick().unwrap();
+    assert_eq!(
+        sample_texts(&mut v),
+        [json!("另一条有效回复。"), json!("先核实范围。")]
+    );
+    // A regular group message became a thread root after the original send.
+    let db = message_db(&dir, &v);
+    assert_eq!(
+        db.execute(
+            "UPDATE messages SET message_json=json_set(message_json,'$.threadId','omt_new')
+             WHERE message_id='om_ask'",
+            [],
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(v.snapshot().unwrap()["agent"]["learning"]["ready"], 1);
+    assert_eq!(sample_texts(&mut v), [json!("另一条有效回复。")]);
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}
+
+#[test]
 fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
     let (dir, h, mut v) = setup();
     enable(&mut v);

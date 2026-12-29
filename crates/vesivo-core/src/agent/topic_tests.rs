@@ -32,6 +32,158 @@ fn question(thread: &str, mid: &str, text: &str) -> V {
 }
 
 #[test]
+fn legacy_owner_question_is_retired_only_by_speech_in_its_original_thread() {
+    for reconnect in [false, true] {
+        let (root, h, mut v) = setup();
+        h.push(answer(
+            r#"{"decision":"安排在哪天？","suggestions":["周一","周二"]}"#,
+        ));
+        h.feed(&mut v, question("omt_A", "om_root", "何时可以安排？"));
+        let mut t = first(&v);
+        let id = s(&t["taskId"]).to_owned();
+        assert!(t["question"].is_string());
+        // v1.2.12 stored the incoming thread but not the task's thread.
+        remove(&mut t, &["threadId"]);
+        v.save_task(&t).unwrap();
+        if reconnect {
+            drop(v);
+            v = restore(&root, &h);
+        }
+        let mine = |mid, text| {
+            merged(
+                incoming(GROUP, mid, text),
+                &json!({"sender":{"type":"user","id":OWNER}}),
+            )
+        };
+        h.feed(&mut v, mine("om_plain", "另一个项目已经发出。"));
+        let still_open = v.agent_task(&id).unwrap();
+        assert_eq!(still_open["status"], "waiting_owner");
+        assert_eq!(still_open["question"], t["question"]);
+        assert_eq!(still_open["suggestions"], t["suggestions"]);
+        assert_eq!(still_open["threadId"], "omt_A");
+        v.recheck_inbox().unwrap();
+        assert_eq!(v.agent_task(&id).unwrap(), still_open);
+        h.expect_extraction();
+        h.feed(
+            &mut v,
+            merged(
+                mine("om_answer", "安排在周一。"),
+                &json!({"threadId":"omt_A","rootId":"om_root","parentId":"om_root"}),
+            ),
+        );
+        assert_eq!(v.agent_task(&id).unwrap()["status"], "cancelled");
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn promoting_a_pending_root_expires_the_unscoped_approval_and_allows_a_new_draft() {
+    let (_dir, h, mut v) = setup();
+    h.push(answer("我核对后答复。"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_origin", "排期定了吗？"),
+            &json!({"mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let old = approval(&v);
+    let id = s(&old["taskId"]);
+    assert!(old["arguments"]["threadId"].is_null());
+    // Only the root is repeated in the overlap, with no new message ID.
+    h.incoming.lock().unwrap()[0]["threadId"] = json!("omt_A");
+    h.advance(31_000);
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    v.read_window(s(&grant), GROUP).unwrap();
+    let held = v.agent_task(id).unwrap();
+    assert_eq!(held["threadId"], "omt_A");
+    assert_eq!(held["status"], "waiting_owner");
+    assert!(items(&held["pendingCalls"]).is_empty());
+    assert!(items(&v.a_context(id).unwrap()).is_empty());
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":old["approvalId"],"decision":"approve"})
+        )["ok"],
+        false
+    );
+    assert_eq!((h.count(), h.writes()), (1, 0));
+    h.push(answer("核对排期后再答复。"));
+    call(
+        &mut v,
+        "tasks.inbox",
+        json!({"action":"redraft","taskId":id,
+        "version":held["informationVersion"],"note":""}),
+    );
+    v.agent_tick().unwrap();
+    let fresh = approval(&v);
+    assert_ne!(fresh["approvalId"], old["approvalId"]);
+    assert_eq!(fresh["arguments"]["threadId"], "omt_A");
+    assert_eq!(fresh["arguments"]["parentMessageId"], "om_origin");
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn mention_backfill_needs_the_regular_window_before_an_automatic_send() {
+    for (threaded, owner_replied) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (dir, h, mut v) = if threaded { group("topic") } else { setup() };
+        call(
+            &mut v,
+            "agent.replies",
+            json!({"scope":"both","delivery":"auto"}),
+        );
+        *h.mention_hits.lock().unwrap() = Some(vec!["om_hit".to_owned()]);
+        v.assert_current_binding().unwrap();
+        call(&mut v, "reading.mentions", json!({"enabled":true}));
+        h.advance(31_000);
+        let mut hit = merged(
+            incoming(GROUP, "om_hit", "什么时候寄出？"),
+            &json!({"mentionOpenIds":[OWNER],"createTimeMs":h.now()-2_000}),
+        );
+        if threaded {
+            hit["threadId"] = json!("omt_A");
+        }
+        h.incoming.lock().unwrap().push(hit);
+        if owner_replied {
+            let mut reply = merged(
+                incoming(GROUP, "om_mine", "已经寄出了。"),
+                &json!({"sender":{"type":"user","id":OWNER},"createTimeMs":h.now()-1_000}),
+            );
+            if threaded {
+                extend(
+                    &mut reply,
+                    json!({"threadId":"omt_A","parentId":"om_hit","rootId":"om_hit"}),
+                );
+            }
+            h.incoming.lock().unwrap().push(reply);
+        }
+        h.push(answer("今天寄出。"));
+        v.mention_tick().unwrap();
+        if !threaded {
+            drop(v);
+            v = restore(&dir, &h);
+        }
+        v.agent_kick();
+        v.agent_tick().unwrap();
+        assert_eq!(h.count(), 0);
+        assert_eq!(
+            h.writes(),
+            0,
+            "a search hit cannot rule out later owner speech"
+        );
+        h.advance(31_000);
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        v.read_window(s(&grant), GROUP).unwrap();
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), usize::from(!owner_replied));
+        v.agent_kick();
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), usize::from(!owner_replied));
+    }
+}
+
+#[test]
 fn both_modes_separate_nested_replies_from_other_topics_through_review_and_readback() {
     for mode in ["topic", "thread"] {
         let (_dir, h, mut v) = group(mode);
