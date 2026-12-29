@@ -1,10 +1,12 @@
-import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
+import { onBeforeUnmount, ref, watch, type Ref } from 'vue';
 import { useClientStore } from '../stores/client';
 
 export function useBrandMotion(launching: Readonly<Ref<boolean>>) {
   const client = useClientStore();
   const mark = ref<HTMLElement>();
-  const renderer = shallowRef<typeof import('../brand-mark').animateMark>();
+  // A shallow ref in a multi-source watch would force cleanup on every
+  // snapshot, even when the sleeping flag did not change.
+  const renderer = ref<typeof import('../brand-mark').animateMark>();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const events = new AbortController();
   const { signal } = events;

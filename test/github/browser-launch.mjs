@@ -156,7 +156,7 @@ export async function checkLaunch(page, origin) {
 }
 
 async function checkBrandMotion(page, origin) {
-  await page.goto(origin + '/?web#/conversations', {waitUntil:'networkidle'});
+  await page.goto(origin + '/?late#/conversations', {waitUntil:'networkidle'});
   const mark = page.locator('.vs-brand-mark');
   const image = mark.locator('img'), svg = mark.locator('svg'), path = svg.locator('path');
   const word = page.locator('.vs-brand span');
@@ -182,10 +182,16 @@ async function checkBrandMotion(page, origin) {
     window.dispatchEvent(new Event('focus'));
     Math.random = () => .9999999;
   });
-  await advance(59_999);
+  await advance(30_000);
+  await page.evaluate(() => {
+    window.initialConversation = document.querySelector('.vc-workspace');
+    window.deliverSnapshot();
+  });
+  assert.equal(await page.evaluate(() => window.initialConversation.isConnected), false);
+  await advance(29_999);
   await still();
   await advance(1);
-  assert.equal(await cue(), 'wing');
+  assert.equal(await cue(), 'wing', 'a snapshot during the idle period must not reset the clock');
   const resting = await path.getAttribute('d');
   const original = readFileSync('client/assets/vesivo-mark.svg', 'utf8').match(/ d="([^"]+)"/)[1];
   assert.equal(resting.replace(/\s/g, ''), original.replace(/\s/g, ''), 'the animated path starts on the static logo');
