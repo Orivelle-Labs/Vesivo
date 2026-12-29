@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { useClientStore } from '../stores/client';
+import { useGrowingTextarea } from '../composables/useGrowingTextarea';
 import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
 import { canRequestDraft, issueThread, ownerHandles, reactionFor, reactionLabel, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
@@ -96,7 +97,7 @@ const details = ref(false);
 const checkReply = computed(() => review.value?.kind==='check-reply');
 const canClose = computed(()=>task.value?.businessKey.startsWith('inbox:') || task.value?.businessKey.startsWith('focus-reply:'));
 const tracking = ref(false), title = ref('');
-const noteEditor = ref<HTMLTextAreaElement>();
+const noteEditor = useGrowingTextarea(question, 4);
 const draftCard = ref<InstanceType<typeof ApprovalCard>>();
 const addingNote = ref(!!client.decisionNotes[props.item.key]);
 const editing = computed(() => canDraft.value && (addingNote.value || question.value && !choices.value.length));
@@ -242,8 +243,8 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
         <button type="button" class="choice" :aria-expanded="editing" :disabled="busy" @click="toggleNote">其他</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
-        :placeholder="notePlaceholder"
-        :required="question" rows="2" maxlength="320"/>
+        :placeholder="notePlaceholder" :class="{'question-note':question}"
+        :required="question" :rows="question ? 1 : 2" maxlength="320"/>
       <div class="draft-actions">
         <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="busy" @click="act('replied')"><Icon name="check"/>我已回复</button>
         <button v-else class="plain" :title="scope+'由你自行回复，不影响后续来信'" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>

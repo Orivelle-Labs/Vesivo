@@ -11,6 +11,7 @@ import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
+import { useGrowingTextarea } from '../../../client/composables/useGrowingTextarea.ts';
 import { observeCompletions } from '../../../client/completion-feedback.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
@@ -569,6 +570,7 @@ function reviewRenderer(client) {
   const stub={default:()=>null};
   const component=componentScript(descriptor,{
     vue:Vue,'../stores/client':{useClientStore:()=>client},'../message-text':messageText,'../revision':revision,
+    '../composables/useGrowingTextarea':{useGrowingTextarea},
     '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,
   });
   const render=Vue.compile(descriptor.template.content);
