@@ -4,22 +4,27 @@ import type { MessageView, MethodMap } from '../../shared/ipc';
 import FocusDialog from '../components/FocusDialog.vue';
 import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
-import ConversationSummary from '../components/ConversationSummary.vue';
-import ChoiceMenu from '../components/ChoiceMenu.vue';
+import TopicMark from '../components/TopicMark.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody, plainMessageText } from '../message-text';
-import { chatKind, inboxSections, issueThread, nextIssueKey, reviewLabel, threadName, threadOptions, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
+import { chatKind, inboxSections, issueThread, nextIssueKey, reviewLabel, threadName, turnSize, type ConversationGroup, type ConversationItem, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
+import { hasTopicDirectory, useTopicDirectory } from '../composables/useTopicDirectory';
 
 const client = useClientStore();
+const ConversationSummary = defineAsyncComponent(()=>import('../components/ConversationSummary.vue'));
+const TopicIndex = defineAsyncComponent(()=>import('../components/TopicIndex.vue'));
+const TopicToolbar = defineAsyncComponent(()=>import('../components/TopicToolbar.vue'));
+const directory = useTopicDirectory();
+const topicIndex = ref<InstanceType<typeof TopicIndex>>();
 const FocusFeed = defineAsyncComponent({
   loader: () => import('../components/FocusFeed.vue'),
   errorComponent: () => h('p', { class:'empty', role:'alert' }, '关注页未能加载，请重新打开会话页。'),
@@ -101,7 +106,15 @@ const visibleLimit = computed(() => inbox.value && chosen.value
   ? Math.max(limit.value, ...groups.value.map(section=>section.rows.findIndex(r=>r.key===chosen.value)+1))
   : limit.value);
 const rows = computed(() => groups.value.flatMap(group => group.collapsible && collapsed.value ? [] : group.rows.slice(0,visibleLimit.value)));
-const activeRow = computed(() => rows.value.find(r => r.key === chosen.value) ?? rows.value[0]);
+const listRow = computed(() => rows.value.find(r => r.key === chosen.value) ?? rows.value[0]);
+// The topic pane can navigate to a group outside the current list or to a
+// topic with no pending issues. Never borrow the first draft in that group.
+const activeRow = computed<ConversationItem|undefined>(() => {
+  if (!directory.chat) return listRow.value;
+  const chatId=directory.chat.chatId, id=directory.thread;
+  const issues=id ? client.queue.all.filter(i=>i.chatId===chatId && issueThread(i)===id) : [];
+  return {chatId, key:'topic/'+chatId+'/'+id, issues, time:0, summary:''};
+});
 const issues = computed(() => activeRow.value?.issues ?? []);
 watch(issues,(items,previous)=>{ issueKey.value=nextIssueKey(items,issueKey.value,previous); },{immediate:true});
 const active = computed(() => issues.value.find(item=>item.key===issueKey.value) ?? issues.value[0] ?? activeRow.value);
@@ -120,26 +133,47 @@ const boundThread = computed(() => active.value && group.value ? issueThread(act
 watch([()=>client.snapshot?.connection.accountAlias,()=>activeRow.value?.key,()=>active.value?.key,recordId],()=>{
   browse.value=undefined;
 },{flush:'sync'});
-const thread = computed(() => browse.value ?? boundThread.value);
+const thread = computed(() => directory.chat ? directory.thread : browse.value ?? boundThread.value);
 const onTarget = computed(() => thread.value === boundThread.value);
 const target = computed(() => onTarget.value
   ? String((approval.value ?? active.value?.heldDraft)?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? '') : '');
-const readingActivity = computed(() => !!opened.value && opened.value === activeRow.value?.key);
-const {scroller, history, more, loading, failed, load, markRead, restore, restoreOption} = useConversationHistory(chat, target, readingActivity, thread);
-const topics = computed(() => threadOptions(history.value).filter(option=>option.value));
-const threadTitle = computed(() => thread.value && history.value.find(m=>m.threadId===thread.value && m.threadTitle)?.threadTitle);
+const readingActivity = computed(() => !directory.chat && !!opened.value && opened.value === activeRow.value?.key);
+const historyChat = computed(()=>directory.chat && !directory.feed && !thread.value ? undefined : chat.value);
+const {scroller, history, more, newer, loading, failed, load, markRead, restore, restoreOption, hit, moveHit, loadNewer} =
+  useConversationHistory(historyChat, target, readingActivity, thread, computed(()=>directory.chat ? directory.term : undefined));
+const showTopics = computed(()=>chat.value && group.value && chat.value.selected && client.feishuReady &&
+  (hasTopicDirectory(chat.value) || thread.value || history.value.some(m=>m.threadId)));
+const threadTitle = computed(() => thread.value && (directory.current?.threadTitle || history.value.find(m=>m.threadId===thread.value && m.threadTitle)?.threadTitle));
 const topicName = computed(() => thread.value && threadName(thread.value,threadTitle.value));
-function browseThread(id:string) {
-  if (activeBusy.value) return;
-  const item = id && issues.value.find(i=>issueThread(i)===id);
-  if (item) {
-    issueKey.value=item.key;
-    browse.value=undefined;
-  } else browse.value=id;
+const created = computed(()=>{
+  const at=directory.current?.rootCreatedAtMs;
+  if (!directory.current || directory.feed) return '';
+  if (!at) return '原帖不在当前可读范围内';
+  const utcDay=(ms:number)=>{ const d=new Date(ms);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()); };
+  const days=(utcDay(client.now)-utcDay(at))/86400000;
+  return days>0 ? '话题创建于 '+days+' 天前' : '';
+});
+function openTopics(id=thread.value,detail=false) {
+  if (activeBusy.value || !showTopics.value || !chat.value) return;
+  opened.value='';
+  directory.open(chat.value.chatId,id,detail);
+}
+function openRecentGroup() {
+  if (activeBusy.value || !client.feishuReady) return;
+  if (showTopics.value) return openTopics();
+  const group=directory.groups[0];
+  if (group) {
+    opened.value='';
+    directory.open(group.chatId);
+  }
+}
+function readHistory() {
+  if (!directory.chat) opened.value=activeRow.value?.key || '';
+  void markRead();
 }
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
 const incoming = computed(() => onTarget.value && ((approval.value ?? active.value?.heldDraft)?.incoming || task.value?.incoming));
-const reviewing = computed(() => onTarget.value && (!!approval.value || !!task.value && tab.value==='待处理'));
+const reviewing = computed(() => onTarget.value && (!!approval.value || !!task.value && (!!directory.chat || tab.value==='待处理')));
 const groupedIds = computed(() => new Set(reviewing.value && turnSize(task.value)>1 ? task.value?.source.messageIds : []));
 const turnStart = computed(() => groupedIds.value.size
   ? history.value.find(m=>groupedIds.value.has(m.messageId))?.messageId ?? target.value : target.value);
@@ -175,6 +209,7 @@ const pendingHint = computed(() => {
 
 let manualTab = false;
 function changeTab(value: ConversationTab) {
+  directory.close();
   manualTab = true;
   opened.value = '';
   tab.value = value;
@@ -188,7 +223,8 @@ function openFocusReply(chatId:string, taskId?:string) {
 }
 watch(() => client.conversationTarget, target => {
   if (target) {
-    changeTab('待处理');
+    if (target==='列表') directory.close();
+    else changeTab('待处理');
     if(target==='未读'){
       collapsed.value=false;
       chosen.value=groups.value.flatMap(s=>s.rows).find(r=>r.unread)?.key ?? groups.value.find(s=>s.collapsible)?.rows[0]?.key ?? '';
@@ -225,7 +261,7 @@ watch([tab, keyword], () => {
   limit.value = 40;
   if (list.value) list.value.scrollTop = 0;
 });
-watch(() => activeRow.value?.key, key => {
+watch(() => listRow.value?.key, key => {
   recordId.value = '';
   showRecords.value = false;
   if (key !== opened.value) opened.value = '';
@@ -235,6 +271,18 @@ watch(() => activeRow.value?.key, key => {
 
 function shortcuts(event: KeyboardEvent) {
   if (event.isComposing || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+  if (directory.chat) {
+    if (activeBusy.value) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='f') {
+      event.preventDefault();
+      topicIndex.value?.focus();
+    } else if (event.key==='Escape' && !(event.target as HTMLElement).closest('textarea,input,[contenteditable]')) {
+      if (directory.query) topicIndex.value?.clear();
+      else if (directory.detail && topicIndex.value?.$el.offsetWidth===0) directory.detail=false;
+      else directory.close();
+    }
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     search.value?.select();
@@ -314,10 +362,14 @@ async function saveTask() {
 </script>
 
 <template>
-  <div class="vc vc-workspace">
-    <section class="vc-list">
+  <div class="vc vc-workspace" :class="{'vc-topic-workspace':directory.chat,'topic-detail-open':directory.detail}">
+    <TopicToolbar v-if="directory.chat" :directory="directory" :busy="activeBusy"/>
+    <TopicIndex v-if="directory.chat" ref="topicIndex" :directory="directory" :busy="activeBusy"/>
+    <section v-show="!directory.chat" class="vc-list">
       <div class="list-title" data-tauri-drag-region>
         <h1 data-tauri-drag-region>会话</h1>
+        <button v-if="client.feishuReady && directory.groups.length" class="plain manage group-topics" :disabled="activeBusy" @click="openRecentGroup"><Icon name="stack"/>群话题</button>
+        <TopicToolbar v-else-if="!directory.chat && client.feishuReady && client.snapshot?.runtime.mentionInbox?.enabled" :directory="directory" :busy="activeBusy"/>
       </div>
       <label class="searchbar">
         <Icon name="search"/>
@@ -390,53 +442,69 @@ async function saveTask() {
       </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
     </section>
-    <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply" />
+    <FocusFeed v-if="tab==='关注' && !directory.chat" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply" />
     <section v-else class="vc-thread">
       <template v-if="active && chat">
-        <header class="detail-title" data-tauri-drag-region>
-          <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
-          <div :key="chat.chatId" class="identity" data-tauri-drag-region>
+        <header class="detail-title" :class="{'topic-head':directory.chat}" data-tauri-drag-region>
+          <template v-if="directory.chat">
+            <Icon name="messages"/>
+            <div class="identity" data-tauri-drag-region>
+              <div class="name">
+                <h2 class="ellipsis" :title="thread?topicName+' · '+thread:undefined"><TopicMark :text="directory.feed?'全群消息':topicName || '本群话题'" :query="directory.term"/></h2>
+                <span v-if="reviewing" class="tag">待处理</span>
+              </div>
+              <small class="ellipsis">{{subtitle}}</small>
+            </div>
+            <button v-if="directory.feed" class="plain manage" :disabled="activeBusy" @click="directory.feed=false; directory.detail=false"><Icon name="stack"/>本群话题</button>
+            <button v-else class="plain manage" :disabled="activeBusy" @click="directory.allMessages"><Icon name="listFeed"/>全群消息</button>
+          </template>
+          <ConversationAvatar v-else :seed="chat.chatId" :group="group" :size="41"/>
+          <div v-if="!directory.chat" :key="chat.chatId" class="identity" data-tauri-drag-region>
             <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
             :title="summaryBlock || '从会话中提炼记忆'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
-          <button v-if="group && chat.selected" class="plain" @click="configure=chat.chatId">{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</button>
-          <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
-          <button v-else-if="onTarget && task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
+          <button v-if="group && chat.selected" class="plain group-action" :title="focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'" @click="configure=chat.chatId"><Icon v-if="directory.chat" name="follow"/><span>{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</span></button>
+          <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/><span>加入任务</span></button>
+          <button v-else-if="onTarget && task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/><span>加入任务</span></button>
           <i class="separator"></i>
           <button class="icon" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory',chatId:chat.chatId}"><Icon name="settings"/></button>
         </header>
-        <div v-if="group && (thread || topics.length)" class="topic-bar">
+        <div v-if="showTopics && !directory.chat" class="topic-bar">
+          <button class="plain" type="button" :disabled="activeBusy" @click="openTopics()"><Icon name="stack"/>本群话题</button>
           <template v-if="thread">
-            <button type="button" class="plain" :disabled="activeBusy" @click="browseThread('')"><Icon name="back"/>全群消息</button>
+            <button type="button" class="plain" :disabled="activeBusy" @click="browse=''"><Icon name="back"/>全群消息</button>
             <span class="ellipsis" :title="topicName+' · '+thread" aria-live="polite"><template v-if="threadTitle">话题 · </template>{{topicName}}</span>
           </template>
-          <template v-else>
-            <ChoiceMenu class="topic-switch" label="按话题查看" model-value="" :options="topics" :disabled="activeBusy"
-              :popup="{minWidth:280,rowHeight:35,align:'start'}" :search="topics.length>6?'搜索已加载的话题':undefined" @update:model-value="browseThread">
-              <template #trigger><Icon name="stack"/>按话题查看</template>
-            </ChoiceMenu>
-            <span>已加载 {{topics.length}} 个话题</span>
+          <span v-else>搜索话题、正文或发言人</span>
+        </div>
+        <div v-if="directory.term && !failed" class="topic-hitbar">
+          <span aria-live="polite">{{hit.count?'匹配消息　'+(hit.index+1)+' / '+hit.count:loading?'正在定位…':'匹配话题标题'}}</span>
+          <template v-if="hit.count>1">
+            <button class="icon" aria-label="上一条匹配消息" :disabled="loading" @click="moveHit(-1)"><Icon name="down" class="turn-up"/></button>
+            <button class="icon" aria-label="下一条匹配消息" :disabled="loading" @click="moveHit(1)"><Icon name="down"/></button>
           </template>
         </div>
-        <div class="history" :class="{'issue-history':withIssueBar}" ref="scroller" @scroll.passive="markRead" @pointerdown="opened=activeRow?.key || ''; markRead()">
+        <div v-if="directory.chat && !directory.feed && !thread" class="empty"><Icon name="messages"/>选择一个话题查看消息<span>搜索范围为本群已收录的话题标题、消息正文和发言人。</span></div>
+        <div v-else class="history" :class="{'issue-history':withIssueBar}" ref="scroller" @scroll.passive="markRead" @pointerdown="readHistory">
           <button v-if="more || failed" class="plain" :disabled="loading" @click="load(more)">{{ failed?'重新加载':'查看更早消息' }}</button>
           <template v-for="(m,index) of history" :key="m.messageId">
-            <div v-if="!index || day(m.createTimeMs)!==day(history[index-1].createTimeMs)" class="date">{{day(m.createTimeMs)}}</div>
-            <div v-if="!withIssueBar && m.messageId===turnStart && (reviewing || records.length)" class="unread"><i class="quote"></i>{{groupedIds.size?'合并处理 '+groupedIds.size+' 条来信':reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
-            <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target,grouped:groupedIds.has(m.messageId)}" @contextmenu="summarize(m,$event)">
+            <div v-if="!index || day(m.createTimeMs)!==day(history[index-1].createTimeMs)" class="date">{{day(m.createTimeMs)}}<template v-if="!index && created"> · {{created}}</template></div>
+            <div v-if="!withIssueBar && (!directory.chat || groupedIds.size) && m.messageId===turnStart && (reviewing || records.length)" class="unread"><i class="quote"></i>{{groupedIds.size?'合并处理 '+groupedIds.size+' 条来信':reviewing?'待处理消息':'本次处理的消息'}}<i class="quote"></i></div>
+            <article class="msg" :class="{mine:outgoing(m),current:m.messageId===target,found:m.messageId===hit.messageId,grouped:groupedIds.has(m.messageId)}" @contextmenu="summarize(m,$event)">
               <ConversationAvatar :seed="outgoing(m)?'owner':group?sender(m,chat):chat.chatId" :size="35"/>
               <div class="content">
                 <div class="sender">
-                  <span class="ellipsis" :title="m.source==='self_unattributed'?'本人消息':m.source==='agent_echo'?'代理发送 · 已核对':''">{{sender(m,chat)}}</span>
+                  <span class="ellipsis" :title="m.source==='self_unattributed'?'本人消息':m.source==='agent_echo'?'代理发送 · 已核对':''"><TopicMark :text="sender(m,chat)" :query="directory.term"/></span>
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
+                  <span v-if="m.mentionBackfill" class="caught" title="通过 @我专项收信补入，已按消息去重"><Icon name="inbox"/>专项补收</span>
                   <span v-if="m.baseline" class="tag">历史消息</span>
                   <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="activeBusy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <button v-if="group && !thread && m.threadId" type="button" class="topic-link" :disabled="activeBusy"
-                  :title="'查看话题 · '+threadName(m.threadId,m.threadTitle)+' · '+m.threadId" @pointerdown.stop @click="browseThread(m.threadId)">
+                  :title="'查看话题 · '+threadName(m.threadId,m.threadTitle)+' · '+m.threadId" @pointerdown.stop @click="openTopics(m.threadId,true)">
                   <Icon name="messages"/><span class="ellipsis">{{threadName(m.threadId,m.threadTitle)}}</span>
                 </button>
                 <div class="bubble">
@@ -444,7 +512,7 @@ async function saveTask() {
                     <template v-if="m.quote.unavailable">引用的原消息暂不可用</template>
                     <template v-else><b v-if="m.quote.source">{{sender(m.quote,chat)}}</b><MessageText :text="messageBody(m.quote)"/></template>
                   </blockquote>
-                  <MessageText :text="messageBody(m)" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/>
+                  <MessageText :text="messageBody(m)" :query="!m.deleted && !m.bodyDeleted ? directory.term : ''" :mentioned-me="m.mentionedMe && !m.deleted && !m.bodyDeleted" :mentions-all="m.mentionsAll && !m.deleted && !m.bodyDeleted"/>
                 </div>
                 <small v-if="m.cloudLinks?.length && !m.deleted && !m.bodyDeleted" class="vs-field-help">飞书云文档 · {{m.cloudLinks.length}} 份</small>
                 <button v-if="restoreOption(m)" class="plain restore-message"
@@ -454,11 +522,16 @@ async function saveTask() {
               </div>
             </article>
           </template>
-          <div v-if="incoming && !source && !loading" class="msg current"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
+          <button v-if="newer" class="plain manage" :disabled="loading" @click="loadNewer">查看更新消息</button>
+          <div v-if="incoming && !source && !loading && !directory.term" class="msg current"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
           <div v-if="!history.length && !incoming && !loading && !failed" class="empty"><Icon name="messages"/>{{thread?'此话题暂无本机消息':'暂无本机消息'}}</div>
         </div>
         <div ref="dock" class="dock">
-          <div v-if="!onTarget && (task || approval)" class="done">
+          <div v-if="directory.thread && !task && !approval && !taken" class="done topic-done">
+            <template v-if="directory.current?.pending">待处理事项有变化<button class="plain manage" @click="client.refresh().then(directory.retry)">刷新</button></template>
+            <template v-else><Icon name="check"/>这个话题暂无待处理回复</template>
+          </div>
+          <div v-else-if="!onTarget && (task || approval)" class="done">
             <button class="plain" type="button" :disabled="activeBusy" @click="browse=undefined"><Icon name="back"/>{{tab==='已处理'?'返回处理记录':'返回待处理消息'}}</button>
           </div>
           <section v-else-if="reviewing" :class="{'turn-card':withIssueBar}" aria-label="当前待处理事项" @click.capture="guardTurnClick($event,active.key)">
@@ -472,7 +545,7 @@ async function saveTask() {
             <span class="spacer"></span>
             <button v-if="records.length>1" class="plain manage" @click="showRecords=true">{{records.length}} 条处理记录<Icon name="chevron"/></button>
             <button v-if="taken" class="btn" :disabled="activeBusy || !client.canRunAgent" @click="client.call('agent.takeover',{chatId:chat.chatId,takenOver:false})">恢复代理回复</button>
-            <button v-if="tab==='已处理'" class="btn close-one" title="从已处理列表移除，保留消息和处理记录" :disabled="client.busyFor('handled')" @click="changeHandled({action:'close',chatId:chat.chatId})"><Icon name="x"/>关闭会话</button>
+            <button v-if="tab==='已处理' && !directory.chat" class="btn close-one" title="从已处理列表移除，保留消息和处理记录" :disabled="client.busyFor('handled')" @click="changeHandled({action:'close',chatId:chat.chatId})"><Icon name="x"/>关闭会话</button>
           </div>
           <div v-else-if="!collectingAllowed && client.feishuReady" class="idle-note">
             <button class="plain" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>

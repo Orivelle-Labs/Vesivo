@@ -11,6 +11,7 @@
 | 操作 | 飞书权限和本机限制 |
 | --- | --- |
 | 收信 | 需要 `im:chat:read`、`im:message` 和对应的私聊或群聊读取权限。仅缺少表情读取权限时仍可收信。 |
+| @我专项收信 | 在群消息读取权限之外，单独授权 [`search:message`](https://github.com/larksuite/cli/blob/main/shortcuts/im/im_messages_search.go)。首次连接不申请。关闭专项或缺少搜索权限时，常规收信与本机搜索仍可用。 |
 | 判断已有回应 | 需要 `im:message.reactions:read`。飞书明确拒绝该权限后，[连接服务](../../crates/vesivo-core/src/feishu/connection.rs)会为当前账号保留缺权状态，直至重新授权。刷新本机登录信息不能恢复这一权限。 |
 | 发送文字 | 需单独授权 `im:message.send_as_user`。自动发送还要求能核对本人是否已用表情回应。见[发送确认与派发](agent.md#发送确认与派发)。 |
 | [添加表情](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-reaction/create) | 除表情读取权限外，需已有的 `im:message` 或 `im:message.reactions:write_only`。青雀只在本人逐条确认后添加，不提供删除操作。见[表情回应](agent.md#表情回应)。 |
@@ -71,6 +72,18 @@ Windows 工程版使用[官方 CLI 原包](../../config/windows-assets.json)。W
 [飞书群模式](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/group/faq?lang=zh-CN)包括话题群（`chat_mode=topic`）和开启话题模式的普通群（`chat_mode=group`、`group_message_type=thread`）。目录未提供普通群消息模式时，遇到话题活动且窗口仍有额度才查[群详情](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/chat/get)，只保留消息模式并缓存查询时间。普通群里单独开启的话题也按消息的 `thread_id` 隔离。已知必须使用话题的群缺少有效标识时，停止相应的起草和发送。
 
 [群历史](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/list)只提供话题根消息。[话题读取](../../crates/vesivo-core/src/inbox/poll/threads.rs)按 `container_id_type=thread` 从新到旧分页，在本机核对会话、话题、授权起点、保留期和本轮截止时间。每个话题分别记住上次完成的范围，重叠两秒去重，与群内其他读取共用请求和消息额度。持续收信轮查最近七天在本机出现过的话题。授权前未见过根消息且没有本机记录的话题无法仅靠群增量发现。话题首页明确返回不可见（`230073`）时，五分钟后再试，不推进该话题游标。
+
+### 旧话题中新发的直接提及
+
+[`reading.mentions`](../../crates/vesivo-core/src/inbox/mention_settings.rs) 只保存当前账号的选择，默认关闭。启用且已授权时，[专项收信](../../crates/vesivo-core/src/inbox/poll/mentions.rs) 在常规收信之外检查已发现、允许继承持续收信的群。排除、暂停、单独许可和无权读取的会话不在请求内。每轮结束约一分钟后再查，未完成时按五秒间隔继续，每个分片最多四次请求。
+
+工作进程用本人身份、最多十个群、固定时间段和 `is_at_me` 查询，每页最多 50 条。起点不早于专项开启、持续收信授权及最近七天，已完成区间回看十分钟以容纳索引延迟。检查期间冻结查询条件，分页令牌和待核实的 ID 只保存在内存中。仅在整轮完成后更新专项进度，常规收信游标独立。索引延迟过长或新群发现过晚时仍可能漏收。
+
+适配器只返回搜索命中的消息 ID。收信端重新读取消息，核对账号、群、话题、时间及明确提及本人的 ID，丢弃本人消息、已删除消息和仅提及全员的命中。可读取的同话题直接引用按原有规则补齐。通过校验的消息按原 ID 去重，复用已有的活动、待处理和回复流程。原帖过期也可凭新回复重新发现话题。
+
+### 本群话题与全文搜索
+
+[`data.topics` 和 `data.messages`](../../crates/vesivo-core/src/inbox/data/topics.rs) 共享[可见消息范围](../../crates/vesivo-core/src/inbox/data/visible.sql)。每次先核对当前账号、群权限、读取起点和七天保留期，再按话题聚合、筛选、分页和定位命中。搜索文本只用于本次本机查询，不另建正文副本。草稿定位和搜索定位都限定在当前群和话题，切换话题不会改写发送目标。
 
 ## 会话正文
 

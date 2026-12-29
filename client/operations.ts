@@ -43,7 +43,7 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
     case 'model.test': return {method, area:'modelTest'};
     case 'model.save': case 'model.saveChatGPT': case 'model.delete':
       return {method, area:'model'};
-    case 'reading.pause': case 'reading.inbox': case 'reading.revoke':
+    case 'reading.pause': case 'reading.inbox': case 'reading.mentions': case 'reading.revoke':
     case 'agent.configure': case 'agent.drafts': case 'agent.replies':
       return {method, area:'controls'};
     case 'chats.update': case 'agent.policy.save': case 'agent.policy.inherit':

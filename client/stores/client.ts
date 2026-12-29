@@ -80,6 +80,7 @@ export const useClientStore = defineStore('client', () => {
   }
   const connectionOpen = ref(false);
   const showDocumentPermissions = ref(false);
+  const showSearchPermission = ref(false);
   function openDocumentPermissions() {
     showDocumentPermissions.value = true;
     connectionOpen.value = true;
@@ -88,7 +89,7 @@ export const useClientStore = defineStore('client', () => {
   watch([() => snapshot.value?.connection.accountAlias, () => snapshot.value?.connection.sessionId,
     () => snapshot.value?.connection.identityState], () => { diagnostics.value = null; }, {flush:'sync'});
   const conversationPanel = ref<ConversationPanel | null>(null);
-  const conversationTarget = ref<'待处理' | '未读' | null>(null);
+  const conversationTarget = ref<'待处理' | '未读' | '列表' | null>(null);
   const now = ref(Date.now());
   let clock: ReturnType<typeof setInterval> | undefined;
   let unlisten: UnlistenFn | undefined;
@@ -323,7 +324,7 @@ export const useClientStore = defineStore('client', () => {
       }
     };
     const connectionDraft = method === 'model.list' || method.startsWith('model.login.');
-    const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
+    const readsOnly = connectionDraft || ['snapshot', 'agent.focusList', 'agent.focusSource', 'data.messages', 'data.topics', 'data.operations', 'tasks.get', 'tasks.list', 'tasks.work', 'memory.list'].includes(method);
     const before = snapshot.value;
     const connection = before?.connection;
     const alias = connection?.accountAlias;
@@ -636,6 +637,6 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
-    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
+    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions, showSearchPermission,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });
