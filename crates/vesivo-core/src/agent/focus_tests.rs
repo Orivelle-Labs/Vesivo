@@ -594,6 +594,177 @@ fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable(
 }
 
 #[test]
+fn delete_only_current_update_keeps_history_and_new_urgent_alerts_across_restart() {
+    let (dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    send_report(&mut v, &h, GROUP, "om_first", "P0 INC-426", json!({}));
+    let first = active(&mut v, GROUP);
+    h.advance(DAY);
+    let urgent = json!({"level":"urgent","summary":"检查再次失败"});
+    send_report(&mut v, &h, GROUP, "om_now", "P0 INC-426", urgent.clone());
+    let current = active(&mut v, GROUP);
+    let days = list(&mut v, "")["days"].clone();
+    assert_eq!(items(&days).len(), 2);
+    assert_eq!(alerts(&h, "urgent"), 1);
+    denied(&mut v, &first, "delete");
+    assert_eq!(stats(&v)["count"], 1);
+    // A batch already waiting for its normal deadline must survive deletion.
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_next", "INC-426 新一轮检查仍未通过"),
+    );
+    act(&mut v, &current, "delete");
+    assert_eq!(stats(&v)["count"], 0);
+    assert_eq!(stats(&v)["rules"][0]["pending"], 1);
+    assert_eq!(h.count(), 2);
+    assert_eq!(alerts(&h, "urgent"), 1);
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(
+        list(&mut v, ""),
+        json!({"items":[],"more":false,"days":[days[1]]})
+    );
+    assert_eq!(list(&mut v, s(&days[1]))["items"][0], first);
+    assert_eq!(list(&mut v, s(&days[0]))["items"], json!([]));
+    for day in ["", s(&days[0])] {
+        let source = request(
+            &mut v,
+            "agent.focusSource",
+            json!({"itemId":current["itemId"],"day":day}),
+        );
+        assert_eq!(source["ok"], false);
+    }
+    for action in ["delete", "draft", "restore", "irrelevant"] {
+        denied(&mut v, &current, action);
+    }
+    h.push(reports(&[merged(report("om_next"), &urgent)]));
+    h.advance(300_000);
+    v.agent_tick().unwrap();
+    let payload = input(&h, 2);
+    assert_eq!(payload["feedback"], json!([]));
+    assert_eq!(payload["prior"][0]["summary"], current["summary"]);
+    let next = active(&mut v, GROUP);
+    assert_eq!(next["itemId"], current["itemId"]);
+    assert!(n(&next["version"]) > n(&current["version"]));
+    assert_eq!(next["sources"], json!(["om_next"]));
+    assert_eq!(next["seen"], false);
+    assert_eq!(next["ignored"], false);
+    assert_eq!(next["feedback"], V::Null);
+    assert_eq!(stats(&v)["count"], 1);
+    assert_eq!(alerts(&h, "urgent"), 2);
+    denied(&mut v, &current, "delete");
+    assert_eq!(active(&mut v, GROUP), next);
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn delete_is_atomic_and_scoped_to_one_of_two_updates_in_the_same_batch() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    h.push(reports(&[
+        report("om_pair"),
+        merged(
+            report("om_pair"),
+            &json!({"topic":"验收排期","key":"","title":"验收窗口变更"}),
+        ),
+    ]));
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_pair", "P0 INC-426，验收也要改期"),
+    );
+    let page = list(&mut v, "");
+    let day = s(&page["days"][0]);
+    let target = &page["items"][0];
+    let other = &page["items"][1];
+    assert_eq!(stats(&v)["count"], 2);
+    assert_eq!(target["at"], other["at"]);
+    v.db.execute_batch(
+        "CREATE TEMP TRIGGER fail_delete BEFORE INSERT ON focus_items
+         WHEN json_extract(NEW.data,'$.deleted')=1 BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+    )
+    .unwrap();
+    denied(&mut v, target, "delete");
+    assert_eq!(list(&mut v, ""), page);
+    assert_eq!(list(&mut v, day), page);
+    v.db.execute_batch("DROP TRIGGER fail_delete").unwrap();
+    act(&mut v, target, "delete");
+    assert_eq!(active(&mut v, GROUP), *other);
+    assert_eq!(list(&mut v, day)["items"], json!([other]));
+    assert_eq!(stats(&v)["count"], 1);
+}
+
+#[test]
+fn delete_keeps_other_cards_tracking_and_explicit_feedback_but_drops_related_link() {
+    let (_dir, h, mut v) = setup_with_second_group(true);
+    watch(&mut v, GROUP);
+    watch(&mut v, OTHER_GROUP);
+    send_report(&mut v, &h, GROUP, "om_a", "P0 INC-426", json!({}));
+    send_report(&mut v, &h, OTHER_GROUP, "om_b", "P0 INC-426", json!({}));
+    let a = active(&mut v, GROUP);
+    assert_eq!(
+        active(&mut v, OTHER_GROUP)["related"][0]["itemId"],
+        a["itemId"]
+    );
+    act(&mut v, &a, "track");
+    let tracked = active(&mut v, GROUP);
+    act(&mut v, &tracked, "useful");
+    let marked = active(&mut v, GROUP);
+    act(&mut v, &marked, "delete");
+    let b = active(&mut v, OTHER_GROUP);
+    assert_eq!(b["related"], json!([]));
+    assert_eq!(b["seen"], false);
+    assert_eq!(stats(&v)["count"], 1);
+    let page = list(&mut v, "");
+    assert_eq!(page["items"], json!([b]));
+    assert_eq!(list(&mut v, s(&page["days"][0]))["items"], page["items"]);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_c",
+        "P0 INC-426",
+        json!({"level":"info","topic":"新进展"}),
+    );
+    let payload = input(&h, 2);
+    assert_eq!(
+        payload["feedback"],
+        json!([{"topic":a["topic"],"reason":a["reason"],"result":"useful"}])
+    );
+    assert_eq!(payload["prior"][0]["tracking"], true);
+    let next = active(&mut v, GROUP);
+    assert_eq!(next["itemId"], a["itemId"]);
+    assert_eq!(next["tracking"], true);
+    assert_eq!(next["level"], "important");
+    assert_eq!(next["feedback"], "useful");
+}
+
+#[test]
+fn delete_does_not_cancel_an_existing_draft_or_task_or_remove_its_message() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    send_report(&mut v, &h, GROUP, "om_watch", "P0 INC-426", json!({}));
+    let item = active(&mut v, GROUP);
+    call(
+        &mut v,
+        "tasks.capture",
+        json!({"chatId":GROUP,"messageId":"om_watch","title":"核对发布进度"}),
+    );
+    act(&mut v, &item, "draft");
+    h.push(answer("我来核对。"));
+    v.agent_tick().unwrap();
+    let draft = approval(&v);
+    let tasks = call(&mut v, "tasks.work", json!({}));
+    act(&mut v, &item, "delete");
+    assert_eq!(call(&mut v, "tasks.work", json!({})), tasks);
+    assert_eq!(approval(&v), draft);
+    assert_eq!(draft["arguments"]["parentMessageId"], "om_watch");
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &draft["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["parentId"], "om_watch");
+}
+
+#[test]
 fn bilateral_linking_requires_matching_literal_in_cited_source_and_reply_scope_is_independent() {
     let (_dir, h, mut v) = setup_with_second_group(true);
     watch(&mut v, GROUP);
