@@ -43,7 +43,7 @@
 | 过滤条件 | 重点 |
 | --- | --- |
 | `agent::tests::owner_decision_tests` | [本人决定](../../crates/vesivo-core/src/agent/owner_decision_tests.rs)使用合成模型结果，核对起草前提问、异常输出、群聊追问、本人回答、旧计划、自动发送、任务委托和到期跟进。真实模型识别准确度需单独验证。 |
-| `agent::tests::owner_decision_tests::facts` | [本人事实](../../crates/vesivo-core/src/agent/owner_fact_tests.rs)覆盖缺少依据的肯定、否定和反问，核验原话、多个问题分别作答、改写、表情、工具后回复、复核失败与普通闲聊。浏览器流程检查「待你补充」没有预选项，选择后仍可编辑。 |
+| `agent::tests::owner_decision_tests::facts` | [本人事实](../../crates/vesivo-core/src/agent/owner_fact_tests.rs)覆盖缺少依据的肯定、否定和反问，核验原话、多个问题分别作答、改写、表情、工具后回复、复核失败与普通闲聊。浏览器流程检查「待你补充」没有预选项，点答案直接请求起草，点「其他」才展开输入框。 |
 | `agent::tests::reaction_tests` | [已有回应](../../crates/vesivo-core/src/agent/reaction_tests.rs)只影响对应的来信。缺权、分页不完整、起草期间回应变化时停止自动发送。 |
 | `agent::tests::reaction_draft_tests` | [新增回应](../../crates/vesivo-core/src/agent/reaction_draft_tests.rs)需明确确认。核对历史表情来源、原消息变更和审批到期。结果未知时只能回读原操作。 |
 | `agent::tests::extraction_tests::resolution` | [完成依据](../../crates/vesivo-core/src/agent/extraction_tests/resolution.rs)须能唯一对应原待办。核对延迟收信、部分完成、手动重开和升级只补核对一次。界面显示见[任务列表测试](../../test/phase4/ui/task-workspace.test.mjs)。 |

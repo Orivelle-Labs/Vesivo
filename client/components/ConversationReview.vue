@@ -28,16 +28,12 @@ const policy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId
 const review = computed(() => props.item.review);
 const question = computed(() => review.value?.kind === 'question');
 const fact = computed(() => question.value && task.value?.questionKind === 'fact');
-const choices = computed(() => {
-  const options = question.value ? replyDirections(task.value) : [];
-  return fact.value ? options : options.filter(choice => choice !== '其他' && choice !== '其它');
-});
-const hasDirections = computed(() => !fact.value && choices.value.length > 0);
+const choices = computed(() => question.value
+  ? replyDirections(task.value).filter(choice => choice !== '其他' && choice !== '其它') : []);
 const choiceLabel = computed(() => fact.value ? '实际情况' : '建议方向');
 const notePlaceholder = computed(() => {
   if (!question.value) return '写下希望回复的要点（选填）';
-  if (fact.value) return choices.value.length ? '选择上面的回答，或填写实际情况' : '填写实际情况';
-  return '写下你的决定或补充信息';
+  return fact.value ? '填写实际情况' : '写下你的决定或补充信息';
 });
 const running = computed(() => client.canRunAgent && client.snapshot?.agent.enabled && !client.snapshot.runtime.paused && !client.snapshot.runtime.sleeping);
 const reactionAccess = computed(() => {
@@ -103,7 +99,7 @@ const tracking = ref(false), title = ref('');
 const noteEditor = ref<HTMLTextAreaElement>();
 const draftCard = ref<InstanceType<typeof ApprovalCard>>();
 const addingNote = ref(!!client.decisionNotes[props.item.key]);
-const editing = computed(() => canDraft.value && (addingNote.value || question.value && !hasDirections.value));
+const editing = computed(() => canDraft.value && (addingNote.value || question.value && !choices.value.length));
 const editorHint = computed(() => tracking.value ? '编辑任务名' : noteEditor.value ? '补充要点'
   : draftCard.value?.simple ? '编辑草稿' : '');
 defineExpose({editorHint});
@@ -115,12 +111,6 @@ function toggleNote() {
     addingNote.value = true;
     nextTick(() => noteEditor.value?.focus());
   }
-}
-function chooseDirection(choice:string) {
-  if (!choices.value.includes(choice) || busy.value || submitting.value || !canDraft.value) return;
-  if (hasDirections.value) return act('answer', choice);
-  client.decisionNotes[props.item.key] = choice;
-  nextTick(() => noteEditor.value?.focus());
 }
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function beginTracking() {
@@ -148,10 +138,11 @@ async function resume() {
   submitting.value = false;
   if (result) delete client.decisionNotes[key];
 }
-async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'track', direction?:string) {
+async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'track', choice?:string) {
   const t = task.value, key = props.item.key;
   if (!t || busy.value || submitting.value || question.value && action === 'redraft') return;
-  const note = action === 'answer' ? (direction ?? client.decisionNotes[key])?.trim() : action === 'track' ? title.value.trim() : '';
+  if (choice !== undefined && !choices.value.includes(choice)) return;
+  const note = action === 'answer' ? (choice ?? client.decisionNotes[key])?.trim() : action === 'track' ? title.value.trim() : '';
   if (action === 'answer' && (!note || !canDraft.value || !running.value)) return;
   if (action === 'track' && (!note || titleTooLong.value || !client.feishuReady)) return;
   submitting.value = action === 'answer' || action === 'redraft';
@@ -247,9 +238,8 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       <div v-if="canDraft && choices.length" class="directions" role="group" :aria-label="choiceLabel">
         <span v-if="!inCard">{{choiceLabel}}</span>
         <button v-for="choice in choices" :key="choice" type="button" class="choice"
-          :aria-pressed="fact ? client.decisionNotes[item.key]===choice : undefined"
-          :disabled="busy || hasDirections && !running" @click="chooseDirection(choice)">{{ choice }}</button>
-        <button v-if="hasDirections" type="button" class="choice" :aria-expanded="editing" :disabled="busy" @click="toggleNote">其他</button>
+          :disabled="busy || !running" @click="act('answer', choice)">{{ choice }}</button>
+        <button type="button" class="choice" :aria-expanded="editing" :disabled="busy" @click="toggleNote">其他</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
         :placeholder="notePlaceholder"
@@ -270,7 +260,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
         </template>
         <template v-else-if="canDraft">
           <button v-if="!checkReply && !question" class="plain" :disabled="busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
-          <span v-if="hasDirections && !editing" class="direction-hint">选择方向后自动起草，确认后发送</span>
+          <span v-if="choices.length && !editing" class="direction-hint">选择{{fact?'答案':'方向'}}后自动起草，确认后发送</span>
           <button v-else class="primary" :disabled="busy || !running || question && !hasNote" @click="act(hasNote?'answer':'redraft')">
             <Icon :name="review.kind==='redraft'||review.kind==='retry'?'refresh':'spark'"/>{{review.kind==='redraft'?'重新起草':review.kind==='retry'?'重试起草':'起草回复'}}
           </button>
