@@ -67,6 +67,52 @@ fn alerts(h: &Mock, kind: &str) -> usize {
 }
 
 #[test]
+fn same_issue_key_in_two_threads_has_independent_analysis_tracking_and_review() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    for (id, thread, body) in [
+        ("om_one", "omt_a", "紧急 INC-426 甲项目延期"),
+        ("om_two", "omt_b", "紧急 INC-426 乙项目延期"),
+    ] {
+        h.push(reports(&[report(id)]));
+        h.feed(
+            &mut v,
+            merged(incoming(GROUP, id, body), &json!({"threadId":thread})),
+        );
+    }
+    assert_eq!(h.count(), 2);
+    let second = input(&h, 1);
+    assert!(second.to_string().contains("乙项目"));
+    assert!(!second.to_string().contains("甲项目"));
+    assert!(items(&second["prior"]).is_empty());
+    let page = list(&mut v, "");
+    let rows = items(&page["items"]);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["itemId"], rows[1]["itemId"]);
+    let x = rows
+        .iter()
+        .find(|x| x["sources"] == json!(["om_one"]))
+        .unwrap();
+    h.push(answer("我来跟进甲项目。"));
+    act(&mut v, x, "draft");
+    v.agent_tick().unwrap();
+    let a = approval(&v);
+    assert_eq!(a["arguments"]["threadId"], "omt_a");
+    assert_eq!(a["arguments"]["parentMessageId"], "om_one");
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_three", "乙项目进展"),
+            &json!({"threadId":"omt_b"}),
+        ),
+    );
+    assert_eq!(approval(&v), a);
+    approve(&mut v, &a["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["threadId"], "omt_a");
+}
+
+#[test]
 fn group_watch_validates_settings_and_message_eligibility() {
     let (_dir, h, mut v) = setup_with_second_group(true);
     for patch in [

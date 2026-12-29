@@ -8,13 +8,14 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; topicName?:string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
 const busy = computed(() => client.busyFor('chat', props.approval));
 const open = ref(false), reviewed = ref(false), now = ref(Date.now());
 const editing = ref(false), declining = ref(false), buffer = ref('');
 const isReply = computed(() => props.approval.toolName === 'messages_reply');
+const threadId = computed(() => isReply.value && typeof props.approval.arguments.threadId==='string' ? props.approval.arguments.threadId : '');
 // Reactions may only be confirmed alongside their bound conversation turn.
 const isReaction = computed(() => props.approval.toolName === 'messages_react');
 const marker = '\n\n（由 Vesivo 代回复）';
@@ -132,7 +133,8 @@ function restoreDraft() {
   body.value = target.body;
 }
 const simple = computed(() => props.inline && isReply.value && !(props.approval.arguments.sourceDocumentIds as string[] | undefined)?.length && props.approval.reason === '请核对并确认这条回复。');
-const recipientName = computed(()=>chatName(String(props.approval.arguments.chatId || props.approval.chatId)));
+const recipientName = computed(()=>chatName(String(props.approval.arguments.chatId || props.approval.chatId))
+  + (threadId.value ? ' · 话题 '+(props.topicName || threadId.value) : ''));
 const bufferError = computed(() => replyBodyError(buffer.value));
 function saveDraft() {
   if (bufferError.value || !canDecide.value || busy.value) return;
@@ -181,9 +183,10 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   <article v-else-if="inline && isReply" class="draft" :class="{revising}">
     <div class="editor-title">
       <button class="review-link" aria-label="审阅回复" title="审阅回复" :disabled="revising" @click="show"><strong><Icon name="spark"/>回复草稿</strong></button>
-      <small v-if="!inCard || imageCount" class="ellipsis">
-        <template v-if="!inCard">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template></template>
-        <template v-if="imageCount">{{inCard?'':' · '}}起草参考 {{ imageCount }} 张图片</template>
+      <small v-if="threadId || !inCard || imageCount" class="ellipsis" :title="threadId || undefined">
+        <template v-if="threadId">回复到话题「{{topicName || threadId}}」</template>
+        <template v-else-if="!inCard">{{ recipient || chatName(approval.chatId) }}<template v-if="messageCount && messageCount>1"> · 合并回复 {{ messageCount }} 条消息</template></template>
+        <template v-if="imageCount">{{inCard && !threadId?'':' · '}}起草参考 {{ imageCount }} 张图片</template>
       </small>
       <span class="spacer"></span>
       <button v-if="canClose && !revising" type="button" class="plain" :disabled="busy || !client.feishuReady || !canDecide" @click="emit('track')"><Icon name="addTask"/>转为任务</button>
@@ -245,7 +248,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
           <span v-if="suffix" class="vs-preserve-text">{{ suffix }}</span>
           <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
         </dd>
-        <dd v-else :class="{ 'vs-preserve-text': field.multiline }">{{ field.value || '未提供' }}</dd>
+        <dd v-else :class="{ 'vs-preserve-text': field.multiline }"><template v-if="field.label==='目标话题' && topicName">{{topicName}} · </template>{{ field.value || '未提供' }}</dd>
       </template>
       <dt v-if="!isReply">任务来源</dt><dd v-if="!isReply">{{ source?.type === 'owner_gui' ? '本人创建或确认' : '会话消息，待本人确认承诺' }}</dd>
       <template v-if="!isReply || approval.reason !== '请核对并确认这条回复。'"><dt>操作原因</dt><dd>{{ approval.reason }}</dd></template><dt>批准期限</dt><dd>{{ dateLabel(approval.expiresAtMs) }}</dd>

@@ -28,6 +28,7 @@ impl Service {
             || !self.verified_owner_reply(&op, mid)?
             || stored.is_some_and(|m| {
                 m["source"] != "agent_echo"
+                    || !topic::same(m, &op["arguments"])
                     || yes(&m["deleted"])
                     || yes(&m["bodyDeleted"])
                     || yes(&m["baseline"])
@@ -38,7 +39,7 @@ impl Service {
         }
         Ok(Some(
             json!({"messageId":id, "source":"owner_approved", "text":no_marker(&op["arguments"]["text"]),
-            "createTimeMs":op["createdAtMs"],"parentId":op["arguments"]["parentMessageId"]}),
+            "createTimeMs":op["createdAtMs"],"parentId":op["arguments"]["parentMessageId"],"threadId":op["arguments"]["threadId"]}),
         ))
     }
 
@@ -91,6 +92,9 @@ impl Service {
             let stored = history.iter().find(|m| m["messageId"] == id);
             if let Some(m) =
                 self.approved_statement(p, &id, &row.get::<_, String>(0)?, stored, since)?
+                && candidates
+                    .iter()
+                    .all(|candidate| topic::same(&m, candidate))
             {
                 approved.push(m);
             }

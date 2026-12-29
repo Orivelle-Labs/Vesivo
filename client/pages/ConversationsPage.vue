@@ -5,13 +5,14 @@ import FocusDialog from '../components/FocusDialog.vue';
 import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import ConversationSummary from '../components/ConversationSummary.vue';
+import ChoiceMenu from '../components/ChoiceMenu.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody, plainMessageText } from '../message-text';
-import { inboxSections, nextIssueKey, reviewLabel, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
+import { chatKind, inboxSections, issueThread, nextIssueKey, reviewLabel, threadName, threadOptions, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
@@ -112,12 +113,33 @@ const records = computed(() => active.value?.records ?? []);
 const task = computed(() => records.value.find(t => t.taskId === recordId.value) ?? active.value?.task);
 const activeBusy = computed(() => client.busyFor('chat', {chatId:chat.value?.chatId, taskId:task.value?.taskId}));
 const approval = computed(() => active.value?.approval);
-const target = computed(() => String((approval.value ?? active.value?.heldDraft)?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? ''));
+// A review follows its source topic. Browsing a different topic or the whole
+// group must never present that review's editor beside unrelated messages.
+const browse = ref<string>();
+const boundThread = computed(() => active.value && group.value ? issueThread(active.value,task.value) : '');
+watch([()=>client.snapshot?.connection.accountAlias,()=>activeRow.value?.key,()=>active.value?.key,recordId],()=>{
+  browse.value=undefined;
+},{flush:'sync'});
+const thread = computed(() => browse.value ?? boundThread.value);
+const onTarget = computed(() => thread.value === boundThread.value);
+const target = computed(() => onTarget.value
+  ? String((approval.value ?? active.value?.heldDraft)?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? '') : '');
 const readingActivity = computed(() => !!opened.value && opened.value === activeRow.value?.key);
-const {scroller, history, more, loading, failed, load, markRead, restore, restoreOption} = useConversationHistory(chat, target, readingActivity);
+const {scroller, history, more, loading, failed, load, markRead, restore, restoreOption} = useConversationHistory(chat, target, readingActivity, thread);
+const topics = computed(() => threadOptions(history.value).filter(option=>option.value));
+const threadTitle = computed(() => thread.value && history.value.find(m=>m.threadId===thread.value && m.threadTitle)?.threadTitle);
+const topicName = computed(() => thread.value && threadName(thread.value,threadTitle.value));
+function browseThread(id:string) {
+  if (activeBusy.value) return;
+  const item = id && issues.value.find(i=>issueThread(i)===id);
+  if (item) {
+    issueKey.value=item.key;
+    browse.value=undefined;
+  } else browse.value=id;
+}
 const source = computed(() => target.value ? history.value.find(m => m.messageId === target.value) : history.value.at(-1));
-const incoming = computed(() => (approval.value ?? active.value?.heldDraft)?.incoming || task.value?.incoming);
-const reviewing = computed(() => !!approval.value || !!task.value && tab.value==='待处理');
+const incoming = computed(() => onTarget.value && ((approval.value ?? active.value?.heldDraft)?.incoming || task.value?.incoming));
+const reviewing = computed(() => onTarget.value && (!!approval.value || !!task.value && tab.value==='待处理'));
 const groupedIds = computed(() => new Set(reviewing.value && turnSize(task.value)>1 ? task.value?.source.messageIds : []));
 const turnStart = computed(() => groupedIds.value.size
   ? history.value.find(m=>groupedIds.value.has(m.messageId))?.messageId ?? target.value : target.value);
@@ -130,7 +152,8 @@ const subtitle = computed(() => {
   if (!client.snapshot?.agent.enabled) return '自主代理已关闭';
   if (taken.value) return '由你回复';
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
-  if ((policy.value.autoUntil ?? 0) > client.now) return '新来信先起草，发送前由你确认';
+  const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
+  if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
   if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
   if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
   return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
@@ -242,6 +265,8 @@ async function saveDecision() {
 }
 const capture = ref<MessageView>(), title = ref('');
 const summary = ref<{chatId:string;anchorId?:string;at?:number}>();
+const summaryAnchor = computed(() => summaryText(source.value) ? source.value
+  : thread.value ? [...history.value].reverse().find(m=>summaryText(m)) : undefined);
 const summaryBlock = computed(() => {
   const c = chat.value, state = client.snapshot;
   if (!state || !client.feishuReady) return '请先核对飞书连接';
@@ -254,6 +279,7 @@ const summaryBlock = computed(() => {
   const rule = state.agent.policies.find(p => p.chatId === c.chatId);
   if (rule && !rule.inherited && (rule.revoked || !rule.enabled || !rule.modelConsent || rule.readBlocked))
     return '此会话已单独停用处理，请先在会话设置中核对';
+  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的文字消息';
   return '';
 });
 const canSummarize = computed(() => !summaryBlock.value);
@@ -264,10 +290,10 @@ function summaryText(m?:MessageView) {
 function summarize(m?:MessageView,event?:MouseEvent) {
   if(!canSummarize.value || !chat.value || (m && !summaryText(m)) || event && window.getSelection()?.toString())return;
   event?.preventDefault();
-  const anchor=m ?? (summaryText(source.value) ? source.value : undefined);
+  const anchor=m ?? summaryAnchor.value;
   summary.value={chatId:chat.value.chatId,anchorId:anchor?.messageId,at:anchor?.createTimeMs};
 }
-watch([()=>chat.value?.chatId, summaryBlock],()=>{summary.value=undefined;});
+watch([()=>chat.value?.chatId, thread, summaryBlock],()=>{summary.value=undefined;});
 const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim()).length > 240);
 function add(message?:MessageView) {
   if (!message?.text || message.deleted || message.bodyDeleted) return;
@@ -370,17 +396,30 @@ async function saveTask() {
         <header class="detail-title" data-tauri-drag-region>
           <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
           <div :key="chat.chatId" class="identity" data-tauri-drag-region>
-            <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{ group?'群聊':'私聊' }}</span></div>
+            <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
             :title="summaryBlock || '从会话中提炼记忆'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
           <button v-if="group && chat.selected" class="plain" @click="configure=chat.chatId">{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/>加入任务</button>
-          <button v-else-if="task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
+          <button v-else-if="onTarget && task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/>加入任务</button>
           <i class="separator"></i>
           <button class="icon" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory',chatId:chat.chatId}"><Icon name="settings"/></button>
         </header>
+        <div v-if="group && (thread || topics.length)" class="topic-bar">
+          <template v-if="thread">
+            <button type="button" class="plain" :disabled="activeBusy" @click="browseThread('')"><Icon name="back"/>全群消息</button>
+            <span class="ellipsis" :title="topicName+' · '+thread" aria-live="polite"><template v-if="threadTitle">话题 · </template>{{topicName}}</span>
+          </template>
+          <template v-else>
+            <ChoiceMenu class="topic-switch" label="按话题查看" model-value="" :options="topics" :disabled="activeBusy"
+              :popup="{minWidth:280,rowHeight:35,align:'start'}" :search="topics.length>6?'搜索已加载的话题':undefined" @update:model-value="browseThread">
+              <template #trigger><Icon name="stack"/>按话题查看</template>
+            </ChoiceMenu>
+            <span>已加载 {{topics.length}} 个话题</span>
+          </template>
+        </div>
         <div class="history" :class="{'issue-history':withIssueBar}" ref="scroller" @scroll.passive="markRead" @pointerdown="opened=activeRow?.key || ''; markRead()">
           <button v-if="more || failed" class="plain" :disabled="loading" @click="load(more)">{{ failed?'重新加载':'查看更早消息' }}</button>
           <template v-for="(m,index) of history" :key="m.messageId">
@@ -396,6 +435,10 @@ async function saveTask() {
                   <button v-if="canSummarize && summaryText(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="activeBusy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
+                <button v-if="group && !thread && m.threadId" type="button" class="topic-link" :disabled="activeBusy"
+                  :title="'查看话题 · '+threadName(m.threadId,m.threadTitle)+' · '+m.threadId" @pointerdown.stop @click="browseThread(m.threadId)">
+                  <Icon name="messages"/><span class="ellipsis">{{threadName(m.threadId,m.threadTitle)}}</span>
+                </button>
                 <div class="bubble">
                   <blockquote v-if="m.quote && !m.deleted && !m.bodyDeleted" class="message-quote" aria-label="引用的消息">
                     <template v-if="m.quote.unavailable">引用的原消息暂不可用</template>
@@ -412,14 +455,17 @@ async function saveTask() {
             </article>
           </template>
           <div v-if="incoming && !source && !loading" class="msg current"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
-          <div v-if="!history.length && !incoming && !loading" class="empty"><Icon name="messages"/>暂无本机消息</div>
+          <div v-if="!history.length && !incoming && !loading && !failed" class="empty"><Icon name="messages"/>{{thread?'此话题暂无本机消息':'暂无本机消息'}}</div>
         </div>
         <div ref="dock" class="dock">
-          <section v-if="reviewing" :class="{'turn-card':withIssueBar}" aria-label="当前待处理事项" @click.capture="guardTurnClick($event,active.key)">
+          <div v-if="!onTarget && (task || approval)" class="done">
+            <button class="plain" type="button" :disabled="activeBusy" @click="browse=undefined"><Icon name="back"/>{{tab==='已处理'?'返回处理记录':'返回待处理消息'}}</button>
+          </div>
+          <section v-else-if="reviewing" :class="{'turn-card':withIssueBar}" aria-label="当前待处理事项" @click.capture="guardTurnClick($event,active.key)">
             <ConversationIssueBar v-if="withIssueBar" :key="client.reviewKey(chat.chatId)" :items="issues" :current="active"
               :chat="chat" :history="history" :busy="client.busyFor('chat', chat)" @select="issueKey=$event"/>
             <ConversationReview ref="reviewPanel" :key="client.reviewKey(active.key)" :item="active"
-              :in-card="withIssueBar" :recipient="source?.senderName || chat.name"/>
+              :in-card="withIssueBar" :recipient="source?.senderName || chat.name" :topic-name="topicName"/>
           </section>
           <div v-else-if="taken || task" class="done">
             <Icon name="check"/><span class="result">{{ task?.reason || '本人处理中' }}</span>
@@ -467,7 +513,7 @@ async function saveTask() {
     <div class="vc-records">
       <button v-for="record in records" :key="record.taskId" type="button" :aria-pressed="task?.taskId===record.taskId" @click="recordId=record.taskId; showRecords=false">
         <time>{{dateLabel(record.updatedAtMs)}}</time>
-        <strong>{{record.reason}}</strong>
+        <strong>{{record.reason}}<template v-if="record.threadId"> · {{threadName(record.threadId)}}</template></strong>
         <span v-if="record.incoming"><MessageText :text="record.incoming" preview/></span>
       </button>
     </div>

@@ -81,7 +81,7 @@ export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, gr
   const completion = completionEvidence(t)?.messageIds?.[0];
   const generated = !t.localOnly && (t.businessKey.startsWith('commitment:') || 'ownerApprovalId' in t.source);
   const manual = !t.localOnly && !generated && t.source.type==='owner_gui';
-  const rows = messages.filter(m=>m.chatId===t.chatId).map(m=>{
+  const rows = messages.filter(m=>m.chatId===t.chatId && (!t.threadId || !m.threadId || m.threadId===t.threadId)).map(m=>{
     const me = m.source==='self_unattributed';
     const author = me ? '我' : m.source==='agent_echo' ? '青雀' : m.senderName || (group ? '群成员' : room);
     const tag = completion===m.messageId && !m.deleted && !m.bodyDeleted ? '完成依据'

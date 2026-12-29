@@ -211,6 +211,7 @@ impl Service {
             self.epoch,
             t["accountKey"],
             t["chatId"],
+            t["threadId"],
             t["focusAnalysis"],
             t["informationVersion"],
             t["imageSources"],

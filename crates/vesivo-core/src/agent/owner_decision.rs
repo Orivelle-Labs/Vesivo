@@ -68,7 +68,9 @@ pub fn owner_decision_turn(t: &V) -> bool {
 }
 
 pub(super) fn required(t: &V, p: &V, messages: &V) -> bool {
-    owner_decision_turn(t) && (!yes(&p["takenOver"]) || delegated(t)) && items(messages).len() == 2
+    owner_decision_turn(t)
+        && (!crate::topic::taken_over(p, t) || delegated(t))
+        && items(messages).len() == 2
 }
 
 pub(super) fn check_data(service: &Service, t: &V, messages: &V) -> Result<V> {

@@ -9,6 +9,7 @@ import FocusDialog from '../components/FocusDialog.vue';
 import PolicyDialog from '../components/PolicyDialog.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import { actionLabels, tokenUsageLabels } from '../agent';
+import { chatKind } from '../conversations';
 import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
@@ -231,6 +232,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
               <ConversationAvatar :seed="chat.chatId" :group="chat.chatType==='group'" :size="34"/>
               <span class="ellipsis">{{ chat.name }}</span>
               <small v-if="chat.paused || custom(chat)">{{ chat.paused ? '已暂停' : '单独设置' }}</small>
+              <small v-else-if="chat.chatMode==='topic' || chat.groupMessageType==='thread'">{{chat.chatMode==='topic'?'话题群':'话题模式'}}</small>
             </button>
             <button v-if="matching.length>limit" class="plain" @click="limit+=30">显示更多</button>
             <button v-if="client.hasOlderChats && category!=='excluded'" class="plain" :disabled="busy || client.syncingChats" @click="client.syncChats(true)">从飞书加载更多</button>
@@ -242,7 +244,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           <div class="conf-body" :key="activeId">
             <div class="who">
               <ConversationAvatar :seed="activeId" :size="46" :group="selectedChat.chatType==='group'"/>
-              <div class="identity"><h3 class="ellipsis">{{ selectedChat.name }}</h3><small>飞书 · {{ selectedChat.chatType==='group'?'群聊':'私聊' }}{{ selectedChat.muted?' · 免打扰':'' }}</small></div>
+              <div class="identity"><h3 class="ellipsis">{{ selectedChat.name }}</h3><small>飞书 · {{chatKind(selectedChat)}}{{ selectedChat.muted?' · 免打扰':'' }}</small></div>
             </div>
             <template v-if="!blocked">
               <div class="line"><span>会话规则</span>

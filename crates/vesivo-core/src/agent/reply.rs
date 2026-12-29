@@ -1,5 +1,6 @@
 use super::*;
 use crate::learning::{applicable, model_note};
+use crate::topic;
 use std::collections::HashSet;
 include!("prompts.rs");
 pub(super) const BUDGET_MESSAGE: &str = "必要上下文已达到本次模型传输上限，请缩小任务范围。";
@@ -688,6 +689,45 @@ pub(super) fn iso(at: i64) -> Result<String> {
         .ok_or_else(|| Error::new("validation", "时间无效。"))
 }
 impl Service {
+    // An older plan can contain background from the whole group, including
+    // archived quotes and attachments. Never send it to the model again or
+    // release a draft if the locally stored evidence crosses thread boundaries.
+    pub(super) fn check_reply_topic(&self, t: &V) -> Result<()> {
+        let chat_id = s(&t["chatId"]);
+        let chat = self.agent_chat(chat_id)?;
+        if chat["chatType"] != "group" && t["threadId"].is_null() {
+            return Ok(());
+        }
+        let sources = approvals::reply_sources(t);
+        let ids: HashSet<_> = items(&sources)
+            .iter()
+            .chain(items(&t["contextMessageIds"]))
+            .map(s)
+            .collect();
+        allow(
+            if t["threadId"].is_null() {
+                !is_reply_task(t) || !topic::required(&chat)
+            } else {
+                topic::valid(&t["threadId"]) && stable_id(latest(t))
+            },
+            "无法核对原话题，请查看原消息。",
+        )?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut rows = self.list_messages(chat_id, Some(&json!(ids)))?;
+        self.include_cached_quotes(chat_id, &mut rows, &sources)?;
+        let visible: HashSet<_> = rows
+            .iter()
+            .filter(|m| topic::same(m, t))
+            .map(|m| s(&m["messageId"]))
+            .collect();
+        allow(
+            ids.is_subset(&visible),
+            "原消息或话题上下文已变化，请重新起草。",
+        )
+    }
+
     pub(super) fn task_memories(&self, t: &V, query: &str) -> Result<Vec<V>> {
         let lower = query.to_lowercase();
         let words: Vec<_> = pattern!(r"[\s，。！？,.;:]+")
@@ -728,7 +768,10 @@ impl Service {
     pub(super) fn context_operations(&self, t: &V, policy: &V, earliest: i64) -> Result<Vec<V>> {
         let mut known = vec![];
         for op in self.known_ops(s(&t["taskId"]))? {
-            if op["accountKey"] != t["accountKey"] || op["chatId"] != t["chatId"] {
+            if op["accountKey"] != t["accountKey"]
+                || op["chatId"] != t["chatId"]
+                || op["toolName"] == "messages_reply" && !topic::same(&op["arguments"], t)
+            {
                 continue;
             }
             let mut v = json!({"operationId":op["operationId"],"toolName":op["toolName"],"status":op["status"],"parametersSha256":op["digest"],"createdAtMs":op["createdAtMs"],"platformMessageId":op["result"]["data"]["platformMessageId"],"eventId":op["result"]["data"]["eventId"]});
@@ -755,6 +798,26 @@ impl Service {
     pub(super) fn initial_context(&self, t: &mut V, policy: &V) -> Result<V> {
         let (grant, chat, earliest) = self.reply_read_scope(t, policy)?;
         let mut messages = self.list_messages(s(&t["chatId"]), None)?;
+        // Bind legacy tasks from their *stored* incoming message before
+        // searching for neighbouring pictures, links, quotes or reactions.
+        let anchor = messages.iter().find(|m| m["messageId"] == *latest(t));
+        if t["threadId"].is_null()
+            && let Some(id) = anchor.and_then(topic::id)
+        {
+            t["threadId"] = json!(id);
+        }
+        let requested = approvals::reply_sources(t);
+        allow(
+            (if t["threadId"].is_null() {
+                !is_reply_task(t) || !topic::required(&chat)
+            } else {
+                topic::valid(&t["threadId"]) && anchor.is_some_and(|m| topic::same(m, t))
+            }) && messages
+                .iter()
+                .all(|m| !has(&requested, &m["messageId"]) || topic::same(m, t)),
+            "无法核对来信所属话题，请查看原消息。",
+        )?;
+        messages.retain(|m| topic::same(m, t));
         messages.sort_by_key(|m| n(&m["createTimeMs"]));
         let mut ids = t["source"]["messageIds"].clone();
         let mut supplemental = items(&t["imageFollowUps"]).to_vec();
@@ -808,6 +871,7 @@ impl Service {
         let mut quoted = HashSet::new();
         if is_inbox(t) || reply_draft(t, policy) {
             self.include_cached_quotes(s(&t["chatId"]), &mut messages, &ids)?;
+            messages.retain(|m| topic::same(m, t));
             for child in messages.iter().filter(|m| has(&ids, &m["messageId"])) {
                 if stable_id(&child["parentId"]) {
                     quoted.insert(s(&child["parentId"]).to_owned());
@@ -962,11 +1026,19 @@ impl Service {
             }
             memories.iter().map(task_memory).collect()
         };
+        // Older task rows did not carry a thread ID. A missing field must
+        // never make an old topic's title visible in the plain group chat.
+        let visible_ids: HashSet<_> = messages.iter().map(|m| s(&m["messageId"])).collect();
         let related = self
             .agent_tasks(s(&t["accountKey"]), Some(s(&t["chatId"])))?
             .iter()
             .filter(|other| {
                 other["review"].is_null()
+                    && topic::same(other, t)
+                    && (chat["chatType"] != "group"
+                        || items(&other["source"]["messageIds"])
+                            .iter()
+                            .all(|mid| visible_ids.contains(s(mid))))
                     && other["taskId"] != t["taskId"]
                     && !final_state(other)
                     && !yes(&other["bodyDeleted"])
@@ -985,7 +1057,7 @@ impl Service {
                 selected(t, &["ownerQuestion", "priorOwnerAnswers"]),
             );
         }
-        let replies = if yes(&policy["takenOver"]) {
+        let replies = if topic::taken_over(policy, t) {
             if let Some(actions) = data["policy"]["actions"].as_array_mut() {
                 actions.retain(|action| action != "reply");
             }

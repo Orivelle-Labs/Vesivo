@@ -4,6 +4,7 @@ import type { Chat, SummaryFilter, SummaryPreview, SummaryRow, SummarySelection 
 import type { AgentMemory, SummaryProposal } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { withinTextLimit } from '../agent';
+import { chatKind, threadName, threadOptions } from '../conversations';
 import { canUseGlobal, memoryOptions, memoryTypes, proposalScope, scopeParams, type MemoryScope } from '../memory';
 import { savedModelName } from '../model-state';
 import { sourceDate } from '../composables/useMemorySource';
@@ -32,8 +33,15 @@ const queryTooLong = computed(()=>!!keywords.value && !withinTextLimit(keywords.
 const canSearch = computed(()=>!queryTooLong.value && (!!keywords.value || useDates.value));
 const preview = shallowRef<SummaryPreview>();
 const checked = ref<string[]>([]);
-const rows = computed(() => preview.value?.messages ?? []);
+const allRows = computed(() => preview.value?.messages ?? []);
 const showingHits = computed(()=>finding.value && !!keywords.value);
+const topics = computed(() => threadOptions(allRows.value));
+const thread = ref('');
+const rows = computed(() => showingHits.value ? allRows.value : allRows.value.filter(m=>(m.threadId ?? '')===thread.value));
+function chooseThread(id:string) {
+  thread.value=id;
+  checked.value=rows.value.map(m=>m.messageId);
+}
 const canSelect = computed(()=>!showingHits.value && rows.value.length>0);
 const selected = computed(() => rows.value.filter(m => checked.value.includes(m.messageId)));
 const large = computed(() => selected.value.reduce((sum,m)=>sum+m.bytes,0) > (preview.value?.maxBytes ?? 0));
@@ -84,7 +92,11 @@ async function load(filter:SummaryFilter){
     error.value='未能读取可总结的原文，请核对读取授权、模型和消息状态。';return;
   }
   preview.value=data;
-  checked.value=filter.mode==='search' ? [] : data.messages.map(m=>m.messageId);
+  if(filter.mode!=='search'){
+    const anchor='anchorId' in filter && filter.anchorId ? data.messages.find(m=>m.messageId===filter.anchorId) : data.messages.at(-1);
+    if(!anchor && data.messages.length){preview.value=undefined;error.value='未能核对选定的原消息，请重新选择。';return;}
+    chooseThread(anchor?.threadId ?? '');
+  }
 }
 function currentConversation(){
   if(tab.value==='current' && (loading.value || preview.value))return;
@@ -114,7 +126,8 @@ onMounted(currentConversation);
 
 async function generate(){
   const p=preview.value;
-  if(!p || !canSelect.value || !selected.value.length || large.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
+  if(!p || !canSelect.value || !selected.value.length || selected.value.length!==checked.value.length
+      || large.value || !available.value || phase.value!=='select' || busy.value || learning.value?.running) return;
   const id=crypto.randomUUID(), messages=selected.value;
   const selection:SummarySelection={id,chatId,scope:p.scope,grantId:p.grantId,
     samples:messages.map(m=>({id:m.messageId,hash:m.hash}))};
@@ -217,7 +230,7 @@ async function decide(action:'confirm'|'dismiss'){
 </script>
 
 <template>
-  <Modal :open="true" wide :title="phase==='review'?'核对记忆':'总结会话'" :description="chat.name+' · '+(chat.chatType==='group'?'群聊':'私聊')" @update:open="!$event && emit('close')">
+  <Modal :open="true" wide :title="phase==='review'?'核对记忆':'总结会话'" :description="chat.name+' · '+chatKind(chat)" @update:open="!$event && emit('close')">
     <section class="summary-panel">
       <template v-if="phase==='select'">
         <div class="summary-tools">
@@ -239,9 +252,14 @@ async function decide(action:'confirm'|'dismiss'){
             <input v-model="to" type="datetime-local" aria-label="结束时间" class="vs-input">
           </div>
         </form>
+        <div v-if="!showingHits && topics.length>1" class="summary-scope">
+          <small>一次只总结一个话题或普通消息。</small>
+          <ChoiceMenu label="选择总结范围" :model-value="thread" :options="topics" :disabled="busy || loading" @update:model-value="chooseThread"/>
+        </div>
+        <small v-else-if="!showingHits && thread && rows.length">仅总结话题「{{topics[0]?.label}}」内的消息</small>
         <div v-if="showingHits && rows.length" class="summary-rows" aria-label="本机查找结果">
           <button v-for="m of [...rows].reverse()" :key="m.messageId" class="summary-match" @click="search(m.messageId)">
-            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}</small><MessageText :text="m.text"/></span>
+            <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}<template v-if="m.threadId"> · {{threadName(m.threadId,m.threadTitle)}}</template></small><MessageText :text="m.text"/></span>
             <b>查看对话</b>
           </button>
         </div>
@@ -255,7 +273,7 @@ async function decide(action:'confirm'|'dismiss'){
         <p v-else-if="finding && queryTooLong" class="warning">关键词最多 160 字节。</p>
         <p v-else-if="finding && !preview && !error">在本会话的本机消息中，按关键词、时间范围或两者一起查找。</p>
         <p v-else-if="preview && !rows.length">{{finding?'没有找到匹配的消息，试试其他关键词或时间范围。':'当前没有可用的文字消息，可通过「查找消息」选择其他对话。'}}</p>
-        <p v-else-if="preview && preview.total>rows.length">共 {{preview.total}} 条，当前列出 {{rows.length}} 条。可缩小时间范围。</p>
+        <p v-else-if="preview && preview.total>allRows.length">共 {{preview.total}} 条，已加载 {{allRows.length}} 条。可缩小时间范围。</p>
         <p v-else-if="showingHits && rows.length">找到 {{rows.length}} 条消息，点「查看对话」选择要总结的原文。</p>
         <p v-if="large" class="warning">所选文字较多，请减少勾选后再生成。</p>
         <p v-else-if="learning?.running">当前有总结正在进行，请稍候。</p>

@@ -18,6 +18,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 const { useClientStore } = await import('../../../client/stores/client.ts');
 const { useLocalPage } = await import('../../../client/composables/useLocalPage.ts');
+const { useConversationHistory } = await import('../../../client/conversation-history.ts');
 hook.deregister();
 
 function reviewFixture(t) {
@@ -31,6 +32,58 @@ function reviewFixture(t) {
     runtime:{},preferences:{},data:{bodyCount:4,proposalCount:1,proposalVersion:'v1'},chats:[],agent:{tasks:[],policies:[],approvals:[],memories:[]}};
   return client;
 }
+
+test('topic paging discards stale and misrouted rows and never acknowledges the whole chat',async t=>{
+  // Unmount before the shared fixture restores window.
+  let app;
+  t.after(()=>app?.unmount());
+  const client=reviewFixture(t), profile='vesivo-owned-v1';
+  client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
+  const chatId='oc_topics', thread=Vue.ref('omt_a'), pages=[], writes=[];
+  const chat=Vue.ref({chatId,selected:true,activity:{kind:'message',id:'batch',unreadCount:3}});
+  const page=(threadId,id)=>({messages:[{messageId:id,threadId,chatId}],total:2});
+  client.call=async (method,params)=>{
+    if(method==='data.messages')return new Promise(finish=>pages.push({params,finish}));
+    writes.push([method,params]);
+  };
+  globalThis.window.addEventListener=globalThis.window.removeEventListener=()=>{};
+  const doc=globalThis.document, resize=globalThis.ResizeObserver;
+  globalThis.document={hidden:false,hasFocus:()=>true,querySelector:()=>null};
+  globalThis.ResizeObserver=class {observe(){} disconnect(){}};
+  let history;
+  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
+  app=renderer.createApp({setup(){
+    history=useConversationHistory(chat,Vue.ref(''),Vue.ref(true),thread);
+    history.scroller.value={querySelector:()=>null,scrollHeight:10,scrollTop:0,clientHeight:10,addEventListener(){},removeEventListener(){}};
+    return ()=>null;
+  }});
+  app.mount({});
+  t.after(()=>{
+    if(doc===undefined)delete globalThis.document;else globalThis.document=doc;
+    if(resize===undefined)delete globalThis.ResizeObserver;else globalThis.ResizeObserver=resize;
+  });
+  const settle=()=>new Promise(done=>setImmediate(done));
+  thread.value='omt_b';await Vue.nextTick();
+  assert.deepEqual(pages.map(p=>p.params),['omt_a','omt_b'].map(threadId=>({chatId,threadId,offset:0,limit:30})));
+  pages[1].finish(page('omt_b','om_new'));await settle();
+  pages[0].finish(page('omt_a','om_stale'));await settle();
+  assert.equal(history.more.value,true);
+  const more=history.load(true);
+  assert.deepEqual(pages[2].params,{chatId,threadId:'omt_b',offset:1,limit:30});
+  pages[2].finish(page('omt_a','om_wrong'));await more;
+  assert.equal(history.failed.value,true);
+  assert.deepEqual(history.history.value.map(m=>m.messageId),['om_new']);
+  const retry=history.load(true);
+  pages[3].finish(page('omt_b','om_old'));await retry;
+  assert.deepEqual(history.history.value.map(m=>m.messageId),['om_old','om_new']);
+  assert.deepEqual(writes,[]);
+  thread.value='';await Vue.nextTick();
+  assert.deepEqual(history.history.value,[]);
+  assert.deepEqual(pages[4].params,{chatId,offset:0,limit:30});
+  pages[4].finish(page('omt_a','om_all'));await settle();
+  assert.deepEqual(writes,[['chats.markRead',{chatId,activityId:'batch'}]]);
+});
 
 test('collector revisions keep a reviewed proposal actionable, but a changed source invalidates it',async t=>{
   const client=reviewFixture(t);
@@ -843,11 +896,12 @@ test('a draft request may cross one unread refresh but never a changed message s
     if(attempts.length===2)next={...next,revision:3};
     return {...answer,revision:next.revision,ok:false,error:{kind:'conflict',message:'状态已变化，请刷新后再确认。'}};
   });
-  for(mode of ['unread','note','another','version','taken','again','dismiss']){
+  for(mode of ['unread','note','another','version','taken','again','dismiss','thread']){
     client.snapshot=initial;attempts=[];next=structuredClone(initial);next.revision=2;
     next.chats[0].activity.unreadCount=0;
     const row=next.agent.tasks.find(t=>t.taskId===draft.taskId);
     if(mode==='another')row.source.messageIds.push('c');
+    if(mode==='thread')row.threadId='omt_changed';
     if(mode==='version')row.informationVersion++;
     if(mode==='taken')next.agent.policies[0].takenOver=true;
     const params={...draft,action:mode==='note'?'answer':mode==='dismiss'?'dismiss':'redraft',note:mode==='note'?'先询问时间':''};

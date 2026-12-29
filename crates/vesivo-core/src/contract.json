@@ -90,7 +90,8 @@
       "chatId",
       "offset",
       "limit",
-      "summary"
+      "summary",
+      "threadId"
     ],
     "data.operations": [
       "offset",

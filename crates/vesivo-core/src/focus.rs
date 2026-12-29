@@ -320,10 +320,7 @@ impl Service {
             &json!({"accountKey":a,"policyId":p["policyId"],"grantId":p["readGrantId"],"ruleId":self.id(),"since":self.now()}),
         );
         if !self.focus_available(&r)? {
-            return fail(
-                "permission",
-                "请核对该普通群的收信许可、会话代理策略和模型。",
-            );
+            return fail("permission", "请核对该群的收信许可、会话代理策略和模型。");
         }
         self.atomic(|| {
             self.db.execute(
@@ -533,6 +530,10 @@ impl Service {
                 )?;
                 continue;
             };
+            if fresh.first().is_some_and(|first| !topic::same(first, m)) {
+                // Leave it pending for an independent analysis.
+                continue;
+            }
             let size = json!(excerpt(&json!(vision::content(m)), 1100))
                 .to_string()
                 .len()
@@ -548,6 +549,7 @@ impl Service {
             return Ok(V::Null);
         }
         fresh.sort_by(by_time);
+        all.retain(|m| topic::same(m, &fresh[0]));
         let mut senders = HashMap::new();
         let mut line = |m: &V, len| {
             let next = senders.len() + 1;
@@ -561,7 +563,7 @@ impl Service {
         if image_count > 0 {
             data["imageCount"] = json!(image_count);
         }
-        let prior=self.focus_rows("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.ruleId')=? ORDER BY json_extract(data,'$.tracking') DESC,at DESC LIMIT 18",[a,c,s(&r["ruleId"])])?;
+        let prior=self.focus_rows("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.ruleId')=? AND json_extract(data,'$.threadId') IS ? ORDER BY json_extract(data,'$.tracking') DESC,at DESC LIMIT 18",params![a,c,s(&r["ruleId"]),topic::id(&fresh[0])])?;
         for x in prior
             .iter()
             .filter(|x| yes(&x["ignored"]) || !x["feedback"].is_null())
@@ -683,7 +685,12 @@ impl Service {
         let mut valid = self.list_messages(c, Some(&json!(ids)))?;
         valid.retain(|m| ids.contains(&m["messageId"]) && peer(m, r, self.now()));
         valid.sort_by(by_time);
-        if digest(&json!(valid)) != digest(&batch["fresh"]) {
+        if valid.is_empty()
+            || valid
+                .windows(2)
+                .any(|pair| !topic::same(&pair[0], &pair[1]))
+            || digest(&json!(valid)) != digest(&batch["fresh"])
+        {
             return fail("conflict", "原文已变更。");
         }
         let parsed = parse_focus(message, &ids)?;
@@ -704,14 +711,21 @@ impl Service {
                     .collect::<Vec<_>>();
                 let proof = proved(&token, &cited);
                 let same = if proof {
-                    self.focus_one("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.key')=? AND json_extract(data,'$.ruleId')=? ORDER BY at DESC LIMIT 1",params![a,c,token,s(&r["ruleId"])])?
+                    self.focus_one("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.key')=? AND json_extract(data,'$.ruleId')=? AND json_extract(data,'$.threadId') IS ? ORDER BY at DESC LIMIT 1",params![a,c,token,s(&r["ruleId"]),topic::id(&valid[0])])?
                 } else {
                     V::Null
                 };
                 let id = same["itemId"]
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| digest(&json!([a, c, topic])));
+                    .unwrap_or_else(|| if let Some(thread) = topic::id(&valid[0]) {
+                        digest(&json!([a, c, thread, topic]))
+                    } else {
+                        digest(&json!([a, c, topic]))
+                    });
+                if let Some(thread) = topic::id(&valid[0]) {
+                    x["threadId"] = json!(thread);
+                }
                 let prev = self.focus_item(&a, &id)?;
                 let old = if prev["ruleId"] == r["ruleId"] {
                     &prev

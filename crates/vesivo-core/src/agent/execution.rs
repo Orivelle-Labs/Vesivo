@@ -216,6 +216,9 @@ impl Service {
         if let Some(body) = args.get("text") {
             auth["text"] = body.clone()
         }
+        if let Some(thread) = args.get("threadId") {
+            auth["threadId"] = thread.clone();
+        }
         Ok(auth)
     }
     // Return true when the scheduler must stop this task. Once dispatch has
@@ -494,6 +497,7 @@ impl Service {
                     .into_iter()
                     .find(|x| x["businessKey"] == key)
                 {
+                    allow(topic::same(t, &old), "事项所属的话题已变化。")?;
                     old
                 } else {
                     let mut source =
@@ -501,10 +505,15 @@ impl Service {
                     if !approval.is_null() {
                         source["ownerApprovalId"] = approval["approvalId"].clone()
                     }
-                    self.new_task(&merged(
+                    let mut created = self.new_task(&merged(
                         args.clone(),
                         &json!({"chatId":chat,"businessKey":key,"source":source}),
-                    ))?
+                    ))?;
+                    if let Some(thread) = t.get("threadId") {
+                        created["threadId"] = thread.clone();
+                        self.save_task(&created)?;
+                    }
+                    created
                 };
                 Ok(json!({"ok":true,"data":selected(&created,&["taskId","title","dueAtMs"])}))
             }
@@ -518,6 +527,7 @@ impl Service {
                     !yes(&target["localOnly"])
                         && target["review"].is_null()
                         && target["chatId"] == chat
+                        && topic::same(&target, t)
                         && !yes(&target["bodyDeleted"])
                         && target["status"] != "cancelled",
                     "只能更新当前会话未结束的任务。",
@@ -545,6 +555,7 @@ impl Service {
                                 has(&t["source"]["messageIds"], id)
                                     && known.iter().any(|m| {
                                         m["messageId"] == *id
+                                            && topic::same(m, t)
                                             && !yes(&m["bodyDeleted"])
                                             && !yes(&m["baseline"])
                                             && m["source"] == "peer"
@@ -593,9 +604,11 @@ impl Service {
                 allow(
                     sources.iter().all(|mid| {
                         has(&t["source"]["messageIds"], mid)
-                            && known
-                                .iter()
-                                .any(|m| m["messageId"] == *mid && !yes(&m["bodyDeleted"]))
+                            && known.iter().any(|m| {
+                                m["messageId"] == *mid
+                                    && topic::same(m, t)
+                                    && !yes(&m["bodyDeleted"])
+                            })
                     }),
                     "记忆只能引用当前任务实际可读的来源。",
                 )?;
@@ -696,7 +709,9 @@ impl Service {
                 self.review_verified(&task, &self.agent_operation(&op_id)?, &p)?;
                 if op["toolName"] == "messages_reply"
                     && is_reply_task(&task)
-                    && (yes(&p["draftOnly"]) || reply_draft(&task, &p) || yes(&p["takenOver"]))
+                    && (yes(&p["draftOnly"])
+                        || reply_draft(&task, &p)
+                        || topic::taken_over(&p, &task))
                 {
                     verified_reply = Some(op_id.clone());
                 }

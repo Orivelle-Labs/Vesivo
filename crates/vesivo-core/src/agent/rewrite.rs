@@ -107,7 +107,7 @@ impl Service {
                     [] => &m["content"],
                     [call] if call["name"] == "messages_reply" && stable_id(&call["id"]) => {
                         let proposed = &call["arguments"];
-                        validate_tool("messages_reply", proposed, self.now())?;
+                        validate_model_tool("messages_reply", proposed, self.now())?;
                         allow(
                             proposed["chatId"] == args["chatId"]
                                 && proposed["parentMessageId"] == t["rewrite"]["target"]

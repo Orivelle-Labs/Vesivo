@@ -8,6 +8,7 @@ import { compileTemplate, parse } from 'vue/compiler-sfc';
 import ts from 'typescript';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
+import { chatKind } from '../../../client/conversations.ts';
 
 const hook = registerHooks({ resolve(specifier, context, next) {
   try { return next(specifier, context); }
@@ -68,7 +69,7 @@ function fixture(t, expiry = null) {
   }, props.label) };
   const component = componentScript(descriptor, { vue: Vue, '../components/Icon.vue': { default: Icon }, '../components/Toggle.vue': { default: Toggle },
     '../components/Modal.vue': { default: Modal }, '../components/EmptyState.vue': { default: EmptyState }, '../components/FocusDialog.vue': { default: EmptyState }, '../components/PolicyDialog.vue': { default: EmptyState }, '../components/ConversationAvatar.vue': { default: EmptyState },
-    '../agent': { actionLabels: {}, tokenUsageLabels: () => [] }, '../stores/client': { useClientStore: () => client },
+    '../agent': { actionLabels: {}, tokenUsageLabels: () => [] }, '../conversations': { chatKind }, '../stores/client': { useClientStore: () => client },
   });
   const root = node('root'), renderer = Vue.createRenderer({
     createElement: kind => node(kind), createText: value => node('text', value), createComment: () => node('comment'),

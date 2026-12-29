@@ -347,12 +347,12 @@ impl Service {
         let result = match name {
             "identify" => self.identify(),
             "groupMuteStatus" if p["chatIds"] == json!([]) => Ok(success(json!({}))),
-            "listChats" | "listMessages" | "groupMuteStatus" | "messageReadStatus"
-            | "messageReactions" | "cloudLegacy" | "cloudSheets" | "cloudValues"
-            | "cloudTables" | "cloudFields" | "cloudRecords" | "cloudView" | "cloudSlides"
-            | "cloudSlidePicture" | "cloudFile" | "cloudBlocks" | "cloudMedia" | "cloudWiki"
-            | "documentMeta" | "documentBody" | "getMessage" | "messageImage" | "sendText"
-            | "replyText" | "addMessageReaction" | "authStatus" => self.cli(name, p),
+            "listChats" | "listMessages" | "groupMuteStatus" | "groupMessageType"
+            | "messageReadStatus" | "messageReactions" | "cloudLegacy" | "cloudSheets"
+            | "cloudValues" | "cloudTables" | "cloudFields" | "cloudRecords" | "cloudView"
+            | "cloudSlides" | "cloudSlidePicture" | "cloudFile" | "cloudBlocks" | "cloudMedia"
+            | "cloudWiki" | "documentMeta" | "documentBody" | "getMessage" | "messageImage"
+            | "sendText" | "replyText" | "addMessageReaction" | "authStatus" => self.cli(name, p),
             _ => Err(safe_error("unsupported")),
         }?;
         if result["ok"] != true && s(&result["subtype"]).starts_with("dpop_") {

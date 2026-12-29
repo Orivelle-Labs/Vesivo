@@ -110,8 +110,9 @@ fn long_turn_keeps_the_direct_quote_and_both_ends_inside_the_text_limit() {
     h.advance(31_000);
     let mut input = vec![];
     for i in 0..17 {
-        let mut m = incoming(PERSON, &format!("om_line{i}"), "补充说明");
+        let mut m = incoming(GROUP, &format!("om_line{i}"), "补充说明");
         m["createTimeMs"] = json!(h.now() - 400 + i);
+        m["mentionOpenIds"] = json!([OWNER]);
         m["threadId"] = json!("omt_one");
         input.push(m);
     }
@@ -121,7 +122,7 @@ fn long_turn_keeps_the_direct_quote_and_both_ends_inside_the_text_limit() {
     h.incoming.lock().unwrap().extend(input);
     let grant = v.grants().unwrap()[0]["grantId"].clone();
     h.push(answer("原来如此。"));
-    v.read_window(s(&grant), PERSON).unwrap();
+    v.read_window(s(&grant), GROUP).unwrap();
     v.agent_tick().unwrap();
     assert_eq!(items(&first(&v)["source"]["messageIds"]).len(), 17);
     let req = h.requests.lock().unwrap()[0].clone();
@@ -133,6 +134,79 @@ fn long_turn_keeps_the_direct_quote_and_both_ends_inside_the_text_limit() {
     assert_eq!(rows[15]["messageId"], "om_line16");
     assert_eq!(rows[15]["replyTo"], "om_line1");
     assert_eq!(approval(&v)["arguments"]["parentMessageId"], "om_line16");
+    assert_eq!(approval(&v)["arguments"]["threadId"], "omt_one");
+}
+
+#[test]
+fn a_threaded_revision_preserves_its_private_route_and_rejects_a_model_override() {
+    for forged in [false, true] {
+        let (_dir, h, mut v) = setup();
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, "om_plan", "原话题方案"),
+                &json!({"threadId":"omt_plan"}),
+            ),
+        );
+        let proposal =
+            json!({"chatId":GROUP,"parentMessageId":null,"text":"初稿","sourceDocumentIds":[]});
+        h.push(tool("messages_reply", proposal));
+        h.feed(&mut v,merged(incoming(GROUP,"om_child","看下这个方案"),&json!({
+            "mentionOpenIds":[OWNER],"threadId":"omt_plan","parentId":"om_plan","rootId":"om_plan"
+        })));
+        let original = approval(&v);
+        assert_eq!(original["arguments"]["parentMessageId"], "om_child");
+        assert_eq!(original["arguments"]["threadId"], "omt_plan");
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, "om_unrelated", "另一个话题里的方案"),
+                &json!({"threadId":"omt_other"}),
+            ),
+        );
+        let mut revised = json!({"chatId":GROUP,"parentMessageId":"om_child","text":"改写完成","sourceDocumentIds":[]});
+        if forged {
+            revised["threadId"] = json!("omt_other");
+        }
+        h.push(tool("messages_reply", revised));
+        call(
+            &mut v,
+            "approvals.decide",
+            rewrite(&original, "手动修改", "更口语化"),
+        );
+        v.agent_tick().unwrap();
+        let next = approval(&v);
+        assert_eq!(next["arguments"]["parentMessageId"], "om_child");
+        assert_eq!(next["arguments"]["threadId"], "omt_plan");
+        assert_eq!(next["rewriteFailed"] == true, forged);
+        assert_eq!(
+            next["arguments"]["text"],
+            if forged {
+                "手动修改"
+            } else {
+                "改写完成"
+            }
+        );
+        for requests in [&h.requests, &h.decision_requests, &h.fact_requests] {
+            for req in requests.lock().unwrap().iter() {
+                for hidden in [
+                    "omt_plan",
+                    "omt_other",
+                    "om_unrelated",
+                    "另一个话题里的方案",
+                ] {
+                    assert!(!req.to_string().contains(hidden), "{hidden}");
+                }
+            }
+        }
+        assert_eq!((h.count(), h.writes()), (2, 0));
+        approve(&mut v, &next["approvalId"]);
+        assert_eq!(h.writes(), 1);
+        let sent = h.sent.lock().unwrap();
+        assert_eq!(sent[0]["threadId"], "omt_plan");
+        assert_eq!(sent[0]["parentId"], "om_child");
+        assert_eq!(sent[0]["text"], next["arguments"]["text"]);
+    }
 }
 
 #[test]
@@ -246,9 +320,20 @@ fn an_older_quote_and_mentions_use_the_speakers_aliases_in_a_bounded_window() {
     for i in 0..6 {
         h.feed(
             &mut v,
-            incoming(GROUP, &format!("om_noise{i}"), "另一项讨论"),
+            merged(
+                incoming(GROUP, &format!("om_noise{i}"), "同一话题的其他发言"),
+                &json!({"threadId":"omt_original"}),
+            ),
         );
     }
+    h.feed(&mut v, incoming(GROUP, "om_plain", "未进入话题的消息"));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_unrelated", "另一个话题的讨论"),
+            &json!({"threadId":"omt_other"}),
+        ),
+    );
     h.push(answer("原来已经这么久了。"));
     let current = merged(
         incoming(
@@ -281,6 +366,10 @@ fn an_older_quote_and_mentions_use_the_speakers_aliases_in_a_bounded_window() {
         "fixture-third",
         "ou_third",
         "omt_original",
+        "om_plain",
+        "om_unrelated",
+        "另一个话题的讨论",
+        "未进入话题的消息",
         "om_noise0",
     ] {
         assert!(!data.to_string().contains(private), "{private}");

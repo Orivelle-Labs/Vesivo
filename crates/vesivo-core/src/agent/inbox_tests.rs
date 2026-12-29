@@ -589,6 +589,192 @@ fn distinct_speakers_threads_and_explicit_subject_changes_stay_independent() {
 }
 
 #[test]
+fn snapshots_only_expose_live_feishu_topic_quiet_periods() {
+    let (_dir, h, v) = setup();
+    let account = v.active_key().unwrap();
+    let mut p = v.policy(&account, GROUP).unwrap();
+    let now = h.now();
+    p["topicQuietUntil"] = json!({
+        "omt_live":now+100,
+        "omt_elapsed":now-1,
+        "omt_expiring":now,
+        "omt_bad":"tomorrow",
+        "omt_oversized":MAX_INT+1,
+        "legacy":now+200,
+        "omt_":now+200
+    });
+    v.save_policy(&p).unwrap();
+    let visible = || {
+        items(&v.agent_snapshot().unwrap()["policies"])
+            .iter()
+            .find(|policy| policy["chatId"] == GROUP)
+            .unwrap()
+            .get("topicQuietUntil")
+            .cloned()
+    };
+    assert_eq!(visible(), Some(json!({"omt_live":now+100})));
+    h.advance(100);
+    assert!(visible().is_none());
+    assert_eq!(
+        v.policy(&account, GROUP).unwrap()["topicQuietUntil"],
+        p["topicQuietUntil"]
+    );
+    p["topicQuietUntil"] = json!(["omt_wrong_shape"]);
+    v.save_policy(&p).unwrap();
+    assert!(visible().is_none());
+}
+
+#[test]
+fn the_owners_quiet_period_restricts_only_automatic_replies_in_the_same_thread() {
+    for (owner_scope, other_scope) in [
+        (
+            json!({"threadId":"omt_current"}),
+            json!({"threadId":"omt_other"}),
+        ),
+        (json!({"threadId":"omt_current"}), json!({})),
+        (json!({}), json!({"threadId":"omt_other"})),
+    ] {
+        let (_dir, h, mut v) = setup();
+        call(
+            &mut v,
+            "agent.replies",
+            json!({"scope":"both","delivery":"auto"}),
+        );
+        let mine = merged(
+            incoming(GROUP, "om_owner", "请再核对一下。"),
+            &json!({"sender":{"type":"user","id":OWNER}}),
+        );
+        h.feed(&mut v, merged(mine, &owner_scope));
+        let spoken = h.now();
+        let ask = |id, scope: &V| {
+            merged(
+                merged(
+                    incoming(GROUP, id, "能帮看下吗？"),
+                    &json!({"mentionOpenIds":[OWNER]}),
+                ),
+                scope,
+            )
+        };
+        h.push(answer("这条仍需本人确认。"));
+        h.expect_extraction();
+        h.feed(&mut v, ask("om_same", &owner_scope));
+        let pending = approval(&v);
+        assert_eq!(pending["arguments"]["threadId"], owner_scope["threadId"]);
+        assert_eq!(pending["arguments"]["parentMessageId"], "om_same");
+        assert_eq!(h.writes(), 0);
+        let p = v.policy(&v.active_key().unwrap(), GROUP).unwrap();
+        let until = if let Some(id) = crate::topic::id(&owner_scope) {
+            n(&p["topicQuietUntil"][id])
+        } else {
+            n(&p["autoUntil"])
+        };
+        assert!(until > spoken + 30 * 60_000);
+        h.push(answer("我来看看。"));
+        h.feed(&mut v, ask("om_other", &other_scope));
+        assert_eq!(h.writes(), 1, "{}", v.agent_snapshot().unwrap()["tasks"]);
+        assert_eq!(approval(&v), pending);
+        let sent = h.sent.lock().unwrap();
+        assert_eq!(sent[0]["threadId"], other_scope["threadId"]);
+        assert_eq!(sent[0]["parentId"], "om_other");
+    }
+}
+
+#[test]
+fn same_poll_owner_activity_and_a_misleading_quote_cannot_hide_a_sibling_topic() {
+    let (_dir, h, mut v) = setup();
+    h.advance(31_000);
+    let before = merged(
+        incoming(GROUP, "om_question", "核对下合同"),
+        &json!({
+            "threadId":"omt_contract","mentionOpenIds":[OWNER],"createTimeMs":h.now()-300
+        }),
+    );
+    let mine = merged(
+        incoming(GROUP, "om_answer", "我已经回复了另一个话题"),
+        &json!({
+            "threadId":"omt_budget","sender":{"type":"user","id":OWNER},"createTimeMs":h.now()-200
+        }),
+    );
+    let plain = merged(
+        incoming(GROUP, "om_plain", "群内另一个问题"),
+        &json!({
+            "parentId":"om_question","mentionOpenIds":[OWNER],"createTimeMs":h.now()-100
+        }),
+    );
+    h.incoming.lock().unwrap().extend([before, mine, plain]);
+    h.push(answer("这条属于合同问题。"));
+    h.push(answer("群内问题请补充上下文。"));
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    v.read_window(s(&grant), GROUP).unwrap();
+    v.agent_tick().unwrap();
+    let snapshot = v.agent_snapshot().unwrap();
+    assert_eq!(items(&snapshot["approvals"]).len(), 2);
+    for req in h.requests.lock().unwrap().iter() {
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        assert_eq!(items(&data["messages"]).len(), 1);
+        assert_eq!(data["messages"][0]["messageId"], data["latestMessageId"]);
+        if data["latestMessageId"] == "om_plain" {
+            assert_eq!(data["messages"][0]["quoteUnavailable"], true);
+        }
+    }
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn custom_policy_filters_related_work_and_rejects_an_old_mixed_transcript() {
+    let (dir, h, mut v) = setup();
+    let mut custom = policy(&v);
+    custom["chatId"] = json!(GROUP);
+    call(&mut v, "agent.policy.save", custom);
+    for (mid, scope, body) in [
+        ("om_one", json!({"threadId":"omt_one"}), "话题一的待办"),
+        ("om_two", json!({"threadId":"omt_two"}), "话题二的待办"),
+        ("om_plain", json!({}), "普通消息待办"),
+    ] {
+        h.feed(&mut v, merged(incoming(GROUP, mid, body), &scope));
+        call(
+            &mut v,
+            "tasks.capture",
+            json!({"chatId":GROUP,"messageId":mid,"title":body}),
+        );
+    }
+    h.push(tool("messages_reply",json!({"chatId":GROUP,"parentMessageId":"om_ask","text":"我会看一下。","sourceDocumentIds":[]})));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_ask", "帮忙看看？"),
+            &json!({"threadId":"omt_one","mentionOpenIds":[OWNER]}),
+        ),
+    );
+    let request = h.requests.lock().unwrap()[0].clone();
+    let data = parse(s(&request["messages"][1]["content"])).unwrap();
+    assert_eq!(items(&data["relatedTasks"]).len(), 1, "{data}");
+    assert_eq!(data["relatedTasks"][0]["title"], "话题一的待办");
+    assert!(!data.to_string().contains("话题二的待办"));
+    assert!(!data.to_string().contains("普通消息待办"));
+    let a = approval(&v);
+    let mut t = v.agent_task(s(&a["taskId"])).unwrap();
+    v.check_reply_topic(&t).unwrap();
+    for bad in ["om_two", "om_plain"] {
+        let mut mixed = t.clone();
+        push(&mut mixed["contextMessageIds"], json!(bad)).unwrap();
+        assert!(v.check_reply_topic(&mixed).is_err());
+    }
+    // Simulate a saved, pre-isolation model turn on restart.
+    t["status"] = json!("queued");
+    t["pendingCalls"] = json!([]);
+    push(&mut t["contextMessageIds"], json!("om_two")).unwrap();
+    v.save_task(&t).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    v.agent_tick().unwrap();
+    let blocked = v.agent_task(s(&t["taskId"])).unwrap();
+    assert_eq!(blocked["status"], "waiting_owner");
+    assert!(s(&blocked["reason"]).contains("话题"));
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn transfer_is_atomic_local_and_cannot_reuse_the_old_approval() {
     let (root, h, mut v) = setup();
     h.push(answer("待确认的草稿"));

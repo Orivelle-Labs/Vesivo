@@ -1608,6 +1608,22 @@ impl Worker {
         }
         let uses_images =
             cloud || !r.images.is_empty() || !vesivo_core::items(&task["imageSources"]).is_empty();
+        let Some(p) = vesivo_core::items(&s["agent"]["policies"])
+            .iter()
+            .find(|p| {
+                p["policyId"] == r.policy_id
+                    && p["version"] == r.policy_version
+                    && p["accountKey"] == r.account_key
+                    && p["chatId"] == r.chat_id
+            })
+        else {
+            return false;
+        };
+        // Speaking in the unthreaded chat pauses only that stream. An
+        // explicit chat handoff has no autoUntil and still covers all topics.
+        let separate_topic = p["takenOver"] == true
+            && p["autoUntil"].as_u64().is_some_and(|until| until > 0)
+            && vesivo_core::valid_thread_id(&task["threadId"]);
         independent_profile(&s)
             && verified_protection(&s)
             && s["runtime"]["paused"] == false
@@ -1615,44 +1631,29 @@ impl Worker {
             && s["connection"]["identityState"] == "verified"
             && s["agent"]["enabled"] == true
             && s["agent"]["modelFingerprint"].as_str() == Some(r.model_fingerprint.as_str())
-            && s["agent"]["policies"].as_array().is_some_and(|p| {
-                p.iter().any(|p| {
-                    p["policyId"] == r.policy_id
-                        && p["version"] == r.policy_version
-                        && p["accountKey"] == r.account_key
-                        && p["chatId"] == r.chat_id
-                        && p["enabled"] == true
-                        && p["revoked"] == false
-                        && p["readBlocked"] != true
-                        && (p["takenOver"] == false
-                            || p["takenOver"] == true
-                                && (learning
-                                    || non_reply
-                                        && explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)))
-                        && p["modelConsent"] == true
-                        && (!uses_images
-                            || explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)
-                                && s["readGrants"].as_array().is_some_and(|gs| {
-                                    gs.iter().any(|g| {
-                                        g["grantId"] == p["readGrantId"]
-                                            && g["collectionPaused"] != true
-                                    })
-                                }))
-                        && p["modelFingerprint"] == r.model_fingerprint
-                        && (p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
-                            || continuous_draft_policy(&s, p, &r.chat_id))
-                })
-            })
+            && p["enabled"] == true
+            && p["revoked"] == false
+            && p["readBlocked"] != true
+            && (p["takenOver"] == false
+                || separate_topic
+                || p["takenOver"] == true
+                    && (learning
+                        || non_reply && explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)))
+            && p["modelConsent"] == true
+            && (!uses_images
+                || explicit_grant(&s, &p["readGrantId"], &r.chat_id, now)
+                    && vesivo_core::items(&s["readGrants"])
+                        .iter()
+                        .any(|g| g["grantId"] == p["readGrantId"] && g["collectionPaused"] != true))
+            && p["modelFingerprint"] == r.model_fingerprint
+            && (p["expiresAtMs"].as_u64().is_some_and(|x| x > now)
+                || continuous_draft_policy(&s, p, &r.chat_id))
             && (task["learning"].is_null()
                 || learning
                     && (task["learning"].get("manual").is_none()
                         || task["learning"]["manual"] == false
                             && s["agent"]["learning"]["scheduled"] == true
-                            && vesivo_core::items(&s["agent"]["policies"]).iter().any(|p| {
-                                p["policyId"] == r.policy_id
-                                    && p["version"] == r.policy_version
-                                    && p["readGrantId"] == task["learning"]["grantId"]
-                            })
+                            && p["readGrantId"] == task["learning"]["grantId"]
                             && explicit_grant(&s, &task["learning"]["grantId"], &r.chat_id, now)))
             && image_context_matches(task, r)
             && current_focus_task(&s, task, r, now)
@@ -1661,7 +1662,10 @@ impl Worker {
                     c["chatId"] == r.chat_id
                         && c["selected"] == true
                         && c["paused"] == false
-                        && (c["takenOver"] != true || learning || non_reply)
+                        && (c["takenOver"] != true
+                            || learning
+                            || non_reply
+                            || separate_topic && c["chatType"] == "group")
                         && c["selectable"] == true
                         && c["decision"] == "allowed"
                         && (c["expiresAtMs"].is_null()
@@ -3083,6 +3087,22 @@ mod tests {
         };
         w.update_credential_context(&snapshot);
         assert!(w.model_allowed(&r));
+        for (thread, until, allowed) in [
+            (json!("omt_a"), json!(1_800_000), true),
+            (json!("omt_a"), Value::Null, false),
+            (json!("omt_a"), json!(-1), false),
+            (json!("other"), json!(1_800_000), false),
+            (Value::Null, json!(1_800_000), false),
+        ] {
+            let mut scoped = snapshot.clone();
+            scoped["agent"]["tasks"][0]["threadId"] = thread;
+            scoped["chats"][0]["chatType"] = json!("group");
+            scoped["chats"][0]["takenOver"] = json!(true);
+            scoped["agent"]["policies"][0]["takenOver"] = json!(true);
+            scoped["agent"]["policies"][0]["autoUntil"] = until;
+            *w.model_context.lock().unwrap() = scoped;
+            assert_eq!(w.model_allowed(&r), allowed);
+        }
         for (path, v) in [
             ("/runtime/paused", json!(true)),
             ("/runtime/sleeping", json!(true)),

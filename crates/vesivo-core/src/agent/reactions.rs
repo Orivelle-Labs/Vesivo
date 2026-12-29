@@ -104,6 +104,7 @@ impl Service {
         if messages.len() != len
             || !messages.iter().all(|m| {
                 m["chatId"] == chat
+                    && crate::topic::same(m, t)
                     && m["source"] == "peer"
                     && m["sender"]["type"] == "user"
                     && inbox::platform_id(&m["messageId"], "om_")
@@ -202,14 +203,20 @@ impl Service {
             // Never reopen an old resolved turn after newer conversation.
             if yes(&t["reactionResolved"]) {
                 if latest_activity.is_none() {
-                    latest_activity = self
-                        .list_messages(chat, None)?
-                        .iter()
-                        .filter(|m| m["source"] != "system")
-                        .map(|m| n(&m["createTimeMs"]))
-                        .max();
+                    let mut by_thread = HashMap::new();
+                    for m in self.list_messages(chat, None)? {
+                        if m["source"] != "system" {
+                            let at = by_thread.entry(s(&m["threadId"]).to_owned()).or_insert(0);
+                            *at = (*at).max(n(&m["createTimeMs"]));
+                        }
+                    }
+                    latest_activity = Some(by_thread);
                 }
-                if latest_activity.is_some_and(|at| at > n(&t["lastMessageMs"])) {
+                if latest_activity
+                    .as_ref()
+                    .and_then(|map| map.get(s(&t["threadId"])))
+                    .is_some_and(|at| *at > n(&t["lastMessageMs"]))
+                {
                     continue;
                 }
             }

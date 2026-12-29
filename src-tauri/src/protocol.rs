@@ -154,6 +154,7 @@ struct Preferences {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Messages {
     chat_id: String,
+    thread_id: Option<String>,
     summary: Option<Value>,
     offset: Option<u32>,
     limit: Option<u32>,
@@ -1032,6 +1033,9 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             }
             ensure(
                 chat_id(&p.chat_id)
+                    && (r.params.get("threadId").is_none()
+                        || p.thread_id.is_some()
+                            && vesivo_core::valid_thread_id(&r.params["threadId"]))
                     && p.limit.is_none_or(|v| (1..=100).contains(&v))
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
@@ -1496,6 +1500,37 @@ mod tests {
     }
     fn policy_fixture() -> Value {
         json!({"chatId":"oc_fixture","enabled":true,"expiresAtMs":1800000000000u64,"readGrantId":"grant-1","modelConsent":true,"actions":["reply","search_documents"],"documentIds":["docFixture"],"documentSources":{"docFixture":"https://fixture.feishu.cn/docx/docFixture"},"disclosureDocumentIds":["docFixture"],"calendarId":null,"attendeeIds":[]})
+    }
+    #[test]
+    fn topic_pagination_is_read_only_and_never_changes_a_reply_destination() {
+        let display = |params| {
+            let mut r = request("data.messages", params);
+            r.expected_revision = None;
+            validate_request(&r).is_ok()
+        };
+        assert!(display(
+            json!({"chatId":"oc_chat","threadId":"omt_123","limit":30,"offset":4})
+        ));
+        for bad in [
+            Value::Null,
+            json!(""),
+            json!(123),
+            json!("oc_wrong"),
+            json!("omt_bad/other"),
+            json!("omt_".to_owned() + &"x".repeat(157)),
+        ] {
+            assert!(!display(json!({"chatId":"oc_chat","threadId":bad})));
+        }
+        assert!(!display(
+            json!({"chatId":"oc_chat","threadId":"omt_x","summary":{"mode":"topic"}})
+        ));
+        assert!(
+            validate_request(&request(
+                "approvals.decide",
+                json!({"approvalId":"a1","decision":"approve","threadId":"omt_redirect"})
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn selected_summary_accepts_only_evidence_and_no_category_override() {

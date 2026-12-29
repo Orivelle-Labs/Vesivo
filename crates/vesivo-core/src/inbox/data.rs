@@ -222,22 +222,36 @@ impl Service {
             return fail("validation", "消息查看范围无效。");
         };
         if let Some(filter) = p.get("summary") {
-            if p.get("offset").is_some() || p.get("limit").is_some() {
+            if p.get("offset").is_some() || p.get("limit").is_some() || p.get("threadId").is_some()
+            {
                 return fail("validation", "总结范围和消息分页不能同时指定。");
             }
             return self.conversation_preview(chat, filter);
         }
         let (offset, limit) = page_range(p, "消息查看范围无效。")?;
+        if p.get("threadId").is_some_and(|id| !topic::valid(id)) {
+            return fail("validation", "话题标识无效。");
+        }
         if self.active_key()?.is_empty() {
             return Ok(json!({"messages":[],"total":0}));
         }
-        self.message_views(chat, None, offset, limit)
+        self.scoped_message_views(chat, None, p.get("threadId"), offset, limit)
     }
     // Use the same redaction and display-name rules for references on a task.
     pub(crate) fn message_views(
         &self,
         chat: &str,
         ids: Option<&V>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<V> {
+        self.scoped_message_views(chat, ids, None, offset, limit)
+    }
+    fn scoped_message_views(
+        &self,
+        chat: &str,
+        ids: Option<&V>,
+        thread: Option<&V>,
         offset: usize,
         limit: usize,
     ) -> Result<V> {
@@ -270,6 +284,14 @@ impl Service {
                     });
             }
         }
+        // Resolve the same speaker aliases across every filter. Page and
+        // count only rows belonging to the selected thread.
+        if let Some(id) = thread {
+            all.retain(|m| m["threadId"] == *id);
+        }
+        let titles = topic::titles(&all, |m| {
+            display::resolve(vision::content(m), m, &store.owner, &names)
+        });
         let total = all.len();
         all.sort_by_key(|m| std::cmp::Reverse((n(&m["createTimeMs"]), n(&m["firstSeenMs"]))));
         let mut messages = Vec::new();
@@ -286,6 +308,9 @@ impl Service {
             }
             m["eligibleForReply"] = json!(yes(&m["eligibleForReply"]) && (!group || me));
             if !yes(&m["bodyDeleted"]) && !yes(&m["deleted"]) {
+                if let Some(title) = titles.get(s(&m["threadId"])) {
+                    m["threadTitle"] = json!(title);
+                }
                 if display::can_restore_details(&m, &store.owner, &names) {
                     m["canRestore"] = json!(true);
                 }

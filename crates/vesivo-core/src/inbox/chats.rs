@@ -2,7 +2,7 @@ use super::*;
 
 const ACTIONS: [&str; 4] = ["read_context", "search_documents", "reply", "create_tasks"];
 fn supported(c: &V) -> bool {
-    c["chatType"] == "group" && c["chatMode"] == "group"
+    c["chatType"] == "group" && matches!(s(&c["chatMode"]), "group" | "topic")
         || c["chatType"] == "p2p"
             && c["chatMode"] == "p2p"
             && c["p2pTargetType"] == "user"
@@ -49,7 +49,10 @@ fn chat_view(
         "decision":if expired{"expired"}else if included{"allowed"}else if p["decision"]=="revoked"{"revoked"}else{"denied"},
         "expiresAtMs":p["expiresAtMs"]});
     if !selectable {
-        view["unsupportedReason"] = json!("仅支持可核实的个人私聊和普通群。");
+        view["unsupportedReason"] = json!("仅支持可核实的个人私聊、普通群和话题群。");
+    }
+    if c["chatType"] == "group" && matches!(s(&c["groupMessageType"]), "chat" | "thread") {
+        view["groupMessageType"] = c["groupMessageType"].clone();
     }
     if c["chatType"] == "group" && c["muted"].is_boolean() {
         view["muted"] = c["muted"].clone();
@@ -216,14 +219,17 @@ impl Service {
     // observed mute flags, including for groups outside the current page.
     fn refresh_mute(&mut self, chat_list: &[V], include_older: bool) -> Result<V> {
         let mut ids: Vec<String> = Vec::new();
-        for c in chat_list.iter().filter(|c| c["chatMode"] == "group") {
+        for c in chat_list
+            .iter()
+            .filter(|c| c["chatType"] == "group" && supported(c))
+        {
             let id = s(&c["chatId"]).to_owned();
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
         if include_older && ids.len() < 100 {
-            let mut q=self.db.prepare("SELECT chat_id FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatMode')='group' ORDER BY chat_id")?;
+            let mut q=self.db.prepare("SELECT chat_id FROM discovered WHERE account_key=? AND json_extract(chat_json,'$.chatMode') IN ('group','topic') ORDER BY chat_id")?;
             let cached = q
                 .query_map([self.active_key()?], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -343,8 +349,16 @@ impl Service {
                 for key in ["activity","lastMessageAtMs","muted"] {map.remove(key);}
                 if let Some(old)=old {
                     let prev=parse(&old)?;
+                    // The list endpoint may only supply chat_mode. Keep a
+                    // previously checked message mode until details refresh.
+                    if chat["chatMode"]=="group" && prev["chatMode"]=="group" && chat["groupMessageType"].is_null()
+                        && prev["messageModeCheckedAtMs"].is_i64() {
+                        for key in ["groupMessageType","messageModeCheckedAtMs"] {
+                            if let Some(value)=prev.get(key){record[key]=value.clone();}
+                        }
+                    }
                     for key in ["activity","lastMessageAtMs","muted"] {
-                        if key=="muted" && chat["chatMode"]!="group" {continue;}
+                        if key=="muted" && chat["chatType"]!="group" {continue;}
                         if let Some(value)=prev.get(key){record[key]=value.clone();}
                     }
                     if record == prev {continue;}
@@ -355,7 +369,7 @@ impl Service {
             }
             if let Some(map)=muted.as_object(){
                 for (id,value) in map.iter().filter(|(_,v)|v.is_boolean()) {
-                    service.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.muted',json(?1)) WHERE account_key=?2 AND chat_id=?3 AND json_extract(chat_json,'$.chatMode')='group' AND json_type(chat_json,'$.muted') IS NOT ?1",params![value.to_string(),key,id])?;
+                    service.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.muted',json(?1)) WHERE account_key=?2 AND chat_id=?3 AND json_extract(chat_json,'$.chatMode') IN ('group','topic') AND json_type(chat_json,'$.muted') IS NOT ?1",params![value.to_string(),key,id])?;
                 }
             }
             if !service.default_policy(&key)?.is_null(){service.agent_sync_read_policies(None,false)?;}

@@ -104,6 +104,7 @@ impl Service {
     pub(crate) fn agent_snapshot(&self) -> Result<V> {
         let account = self.active_key()?;
         let mut policies = self.policies(&account)?;
+        let now = self.now();
         let missing=self.db.prepare("SELECT policy_id,count(*) FROM agent_calls WHERE status<>'completed' OR json_extract(usage_json,'$.known')=0 GROUP BY policy_id")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<HashMap<_,_>>>()?;
         for p in &mut policies {
             check(
@@ -111,6 +112,16 @@ impl Service {
                 "storage",
                 "无法读取策略用量。",
             )?;
+            if let Some(mut quiet) = p.as_object_mut().and_then(|p| p.remove("topicQuietUntil"))
+                && let Some(deadlines) = quiet.as_object_mut()
+            {
+                deadlines.retain(|id, until| {
+                    crate::topic::valid(&json!(id)) && integer(until, now + 1, MAX_INT)
+                });
+                if !deadlines.is_empty() {
+                    p["topicQuietUntil"] = quiet;
+                }
+            }
             let count = missing.get(s(&p["policyId"])).copied().unwrap_or_default();
             p["usage"]["unreportedModelCalls"] =
                 json!(count.max(n(&p["usage"]["unreportedModelCalls"])));
@@ -148,6 +159,7 @@ impl Service {
                         "chatId",
                         "businessKey",
                         "source",
+                        "threadId",
                         "updatedAtMs",
                         "informationVersion",
                         "status",
@@ -531,7 +543,7 @@ impl Service {
             {
                 let p = self.policy(&account, s(&t["chatId"]))?;
                 if !contains(&p["actions"], "follow_up")
-                    || yes(&p["takenOver"]) && is_reply_task(&t)
+                    || crate::topic::taken_over(&p, &t) && is_reply_task(&t)
                     || t["trigger"] == "due" && t["dueAtMs"] == t["lastDueAtMs"]
                 {
                     continue;
@@ -705,6 +717,8 @@ impl Service {
             if t.get("rewrite").is_some() {
                 self.rewrite_source(&t, &p)?;
             }
+        } else if is_reply_task(&t) || owner_decision::delegated(&t) {
+            self.check_reply_topic(&t)?;
         }
         if fresh || self.refresh_memory_context(&mut t, &mut messages)? {
             self.agent_tx(|| {
@@ -872,11 +886,25 @@ impl Service {
                         "protocol",
                         "模型工具调用缺少稳定标识或合法参数。",
                     )?;
-                    validate_tool(s(&call["name"]), &call["arguments"], self.now())?;
+                    validate_model_tool(s(&call["name"]), &call["arguments"], self.now())?;
                     allow(
-                        !yes(&p["takenOver"]) || call["name"] != "messages_reply",
+                        !crate::topic::taken_over(&p, &t) || call["name"] != "messages_reply",
                         "此会话由你回复，代理已暂停发送。",
                     )?;
+                    if call["name"] == "messages_reply"
+                        && let Some(thread) = crate::topic::id(&t)
+                    {
+                        let args = &mut call["arguments"];
+                        if args["parentMessageId"].is_null() {
+                            args["parentMessageId"] = latest(&t).clone();
+                        }
+                        allow(
+                            has(&t["source"]["messageIds"], &args["parentMessageId"]),
+                            "回复必须关联原话题中的来信。",
+                        )?;
+                        args["threadId"] = json!(thread);
+                        validate_tool("messages_reply", args, self.now())?;
+                    }
                     if call["name"] == "messages_reply"
                         && yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
                         && !s(&call["arguments"]["text"]).ends_with(MARKER)

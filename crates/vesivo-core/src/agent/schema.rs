@@ -111,6 +111,13 @@ fn instant(v: &V) -> Option<i64> {
 fn zone(v: &V) -> bool {
     crate::feishu::valid_timezone(s(v))
 }
+// The provider may choose only fields in tools.json. A thread ID is a
+// private routing decision made by the core, never a model suggestion.
+pub(super) fn validate_model_tool(name: &str, a: &V, now: i64) -> Result<()> {
+    valid(a.get("threadId").is_none(), "模型不能指定回复话题。")?;
+    validate_tool(name, a, now)
+}
+
 pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
     // Only the core can bind an observed symbol to the current incoming
     // message. The provider's tool schema never grants this capability.
@@ -132,7 +139,11 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
             .iter()
             .map(s)
             .collect::<Vec<_>>(),
-        &[],
+        if name == "messages_reply" {
+            &["threadId"]
+        } else {
+            &[]
+        },
     )?;
     match name {
         "documents_search" => valid(
@@ -147,6 +158,8 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
                 && valid_reply_text(&a["text"])
                 && (a["parentMessageId"].is_null()
                     || token(s(&a["parentMessageId"]), "om_", usize::MAX))
+                && a.get("threadId")
+                    .is_none_or(|v| crate::topic::valid(v) && !a["parentMessageId"].is_null())
                 && list(&a["sourceDocumentIds"], doc_id, 10),
             "回复目标、正文或来源无效。",
         ),
@@ -220,6 +233,16 @@ mod tests {
         assert_eq!(TOOLS.len(), 10);
         let mut a = json!({"chatId":"oc_c","text":"你好","sourceDocumentIds":[],"parentMessageId":"om_001"});
         assert!(validate_tool("messages_reply", &a, 0).is_ok());
+        let mut threaded = merged(a.clone(), &json!({"threadId":"omt_123"}));
+        assert!(validate_tool("messages_reply", &threaded, 0).is_ok());
+        assert!(validate_model_tool("messages_reply", &threaded, 0).is_err());
+        threaded["parentMessageId"] = V::Null;
+        assert!(validate_tool("messages_reply", &threaded, 0).is_err());
+        threaded["parentMessageId"] = json!("om_001");
+        for id in [V::Null, json!(""), json!("omt_"), json!("om_invalid")] {
+            threaded["threadId"] = id;
+            assert!(validate_tool("messages_reply", &threaded, 0).is_err());
+        }
         a["approvalId"] = json!("forged");
         assert!(validate_tool("messages_reply", &a, 0).is_err());
         assert!(validate_tool("messages_reconcile", &a, 0).is_err());

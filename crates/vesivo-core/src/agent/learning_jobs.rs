@@ -110,7 +110,7 @@ impl Service {
             self.queue_extraction(
                 p,
                 &json!({"messageId":mid,"text":no_marker(&op["arguments"]["text"]),
-                "parentId":op["arguments"]["parentMessageId"],"createTimeMs":op["createdAtMs"]}),
+                "parentId":op["arguments"]["parentMessageId"],"threadId":op["arguments"]["threadId"],"createTimeMs":op["createdAtMs"]}),
                 Some(s(&op["operationId"])),
             )?;
         }
@@ -297,6 +297,9 @@ impl Service {
             .ok_or_else(|| safe_error("permission"))?;
         allow(
             yes(&msg["eligibleForReply"])
+                && originals.iter().all(|m| topic::same(msg, m))
+                && (!topic::required(&self.agent_chat(s(&x["chatId"]))?)
+                    || topic::valid(&msg["threadId"]))
                 && msg["source"] == "peer"
                 && !yes(&msg["baseline"])
                 && !yes(&msg["bodyDeleted"])
@@ -304,9 +307,20 @@ impl Service {
                 && vision::reply_input(msg),
             "无法核实原消息。",
         )?;
-        Ok(json!({"source":{"type":"message","messageIds":cited},
+        let mut fields = json!({"source":{"type":"message","messageIds":cited},
             "focusDraft":{"itemId":x["itemId"],"ruleId":x["ruleId"],"at":x["at"],"target":target,"body":vision::content_hash(msg)},
-            "incoming":head(vision::content(msg),600),"trigger":"owner"}))
+            "incoming":head(vision::content(msg),600),"trigger":"owner"});
+        extend(&mut fields, selected(msg, &["threadId"]));
+        Ok(fields)
+    }
+    pub(super) fn review_focus_for_message(&self, a: &str, chat: &str, m: &V) -> Result<()> {
+        self.change_focus_drafts(
+            a,
+            chat,
+            FocusUpdate::Review("讨论中已有新消息，请重新核对"),
+            None,
+            Some(m),
+        )
     }
     pub(super) fn update_focus_drafts(
         &self,
@@ -315,8 +329,19 @@ impl Service {
         change: FocusUpdate,
         item: Option<&str>,
     ) -> Result<()> {
+        self.change_focus_drafts(a, chat, change, item, None)
+    }
+    fn change_focus_drafts(
+        &self,
+        a: &str,
+        chat: &str,
+        change: FocusUpdate,
+        item: Option<&str>,
+        message: Option<&V>,
+    ) -> Result<()> {
         for mut t in self.agent_tasks(a, Some(chat))? {
             if t["focusDraft"].is_null()
+                || message.is_some_and(|m| !topic::same(m, &t))
                 || final_state(&t)
                 || t["status"] == "unknown"
                 || item.is_some_and(|id| t["focusDraft"]["itemId"] != id)
@@ -417,7 +442,7 @@ impl Service {
                         .into_iter()
                         .find(|t| t["focusDraft"]["itemId"] == id && !final_state(t));
                     self.agent_tx(||{
-                        if yes(&pol["takenOver"]) {
+                        if topic::taken_over(&pol, &fields) {
                             // The owner asked to draft a watched message after
                             // speaking. Keep the quiet window for auto-send.
                             pol["takenOver"]=json!(false);
@@ -456,6 +481,7 @@ impl Service {
             job = self.agent_tx(|| {
                 let mut j=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-analysis:{}",self.id()),"title":"群动态分析","instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
                 j["focusAnalysis"] = rule["ruleId"].clone();
+                extend(&mut j, selected(&batch["fresh"][0], &["threadId"]));
                 let images=vision::sources(items(&batch["fresh"]));
                 self.bind_cloud(&mut j,&items(&batch["fresh"]).iter().collect::<Vec<_>>())?;
                 if !items(&images).is_empty() || j["cloudGeneration"].is_string(){

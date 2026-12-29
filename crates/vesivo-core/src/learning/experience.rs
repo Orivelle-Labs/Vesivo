@@ -100,6 +100,7 @@ impl Service {
             };
             let item = &mut samples[t.row];
             if !usable(request, since)
+                || !topic::same(request, item)
                 || request["source"] != "peer"
                 || request["sender"]["type"] != "user"
                 || n(&request["createTimeMs"]) > t.at
@@ -110,6 +111,7 @@ impl Service {
             let mut at = t.at;
             if let Some(reply) = known.get(s(&t.reply)) {
                 if !usable(reply, since)
+                    || !topic::same(reply, item)
                     || !matches!(s(&reply["source"]), "self_unattributed" | "agent_echo")
                     || sample_text(body(&reply["text"]), 400) != item["sample"]["actual"]
                 {
@@ -122,6 +124,7 @@ impl Service {
             };
             matches.retain(|m| {
                 m["sender"]["id"] == request["sender"]["id"]
+                    && topic::same(m, item)
                     && n(&m["createTimeMs"]) > at
                     && n(&m["createTimeMs"]) <= through
             });

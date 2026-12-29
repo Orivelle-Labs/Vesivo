@@ -53,6 +53,7 @@ struct Mock {
     #[cfg(windows)]
     profile_root: std::sync::OnceLock<std::path::PathBuf>,
     second_group: bool,
+    group_mode: Mutex<V>,
     bearer: bool,
     time: AtomicI64,
     seq: AtomicU64,
@@ -245,6 +246,10 @@ impl Host for Mock {
             "userInfo" => ok(json!({"userOpenId":OWNER,"tenantId":"tenant_fixture"})),
             "listChats" => {
                 let mut page = json!({"items":[{"chatId":PERSON,"chatType":"p2p","chatMode":"p2p","name":"合成联系人","p2pTargetType":"user","p2pTargetId":PEER},{"chatId":GROUP,"chatType":"group","chatMode":"group","name":"合成普通群"}],"hasMore":false,"nextPageToken":null});
+                let mode = self.group_mode.lock().unwrap();
+                if !mode.is_null() {
+                    extend(&mut page["items"][1], mode.clone());
+                }
                 if self.second_group {
                     push(
                         &mut page["items"],
@@ -254,6 +259,7 @@ impl Host for Mock {
                 ok(page)
             }
             "groupMuteStatus" => ok(json!({})),
+            "groupMessageType" => ok(json!({"chatId":p["chatId"],"groupMessageType":"chat"})),
             "cloudLegacy" | "cloudSheets" | "cloudValues" | "cloudTables" | "cloudFields"
             | "cloudRecords" | "cloudView" | "cloudSlides" | "cloudSlidePicture" | "cloudFile"
             | "documentMeta" | "documentBody" | "cloudWiki" | "cloudBlocks" | "cloudMedia" => {
@@ -331,9 +337,26 @@ impl Host for Mock {
                 }
                 ok(data)
             }
-            "listMessages" => ok(
-                json!({"items":self.incoming.lock().unwrap().iter().filter(|m|m["chatId"]==p["chatId"]).cloned().collect::<Vec<_>>(),"hasMore":false,"nextPageToken":null}),
-            ),
+            "listMessages" => {
+                let roots_only =
+                    p["threadId"].is_null() && !self.group_mode.lock().unwrap().is_null();
+                let mut rows: Vec<_> = self
+                    .incoming
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|m| !roots_only || !stable_id(&m["rootId"]))
+                    .filter(|m| {
+                        m["chatId"] == p["chatId"]
+                            && p.get("threadId").is_none_or(|id| m["threadId"] == *id)
+                    })
+                    .cloned()
+                    .collect();
+                if !p["threadId"].is_null() {
+                    rows.sort_by_key(|m| std::cmp::Reverse(n(&m["createTimeMs"])));
+                }
+                ok(json!({"items":rows,"hasMore":false,"nextPageToken":null}))
+            }
             "getMessage" => {
                 if let Some(result) = self.direct_reads.lock().unwrap().get(s(&p["messageId"])) {
                     return Ok(result.clone());
@@ -369,13 +392,23 @@ impl Host for Mock {
             "replyText" | "sendText" => {
                 let mut sent = self.sent.lock().unwrap();
                 let prior = self.incoming.lock().unwrap();
-                let chat = prior
-                    .iter()
-                    .find(|m| m["messageId"] == p["messageId"])
+                let original = prior.iter().find(|m| m["messageId"] == p["messageId"]);
+                let chat = original
                     .map(|m| s(&m["chatId"]))
                     .unwrap_or_else(|| s(&p["chatId"]));
                 let mid = format!("om_sent_{}", sent.len());
-                let m = json!({"messageId":mid,"chatId":chat,"parentId":p["messageId"],"sender":{"id":OWNER,"type":"user"},"msgType":"text","text":p["text"],"uuid":p["uuid"],"createTimeMs":self.now()});
+                let mut m = json!({"messageId":mid,"chatId":chat,"parentId":p["messageId"],"sender":{"id":OWNER,"type":"user"},"msgType":"text","text":p["text"],"uuid":p["uuid"],"createTimeMs":self.now()});
+                if let Some(source) = original {
+                    assert_eq!(p["threadId"], source["threadId"]);
+                    assert_eq!(p["replyInThread"], !source["threadId"].is_null());
+                    if let Some(thread) = source.get("threadId") {
+                        m["threadId"] = thread.clone();
+                        m["rootId"] = source.get("rootId").unwrap_or(&source["messageId"]).clone();
+                        if !self.group_mode.lock().unwrap().is_null() {
+                            m["parentId"] = m["rootId"].clone();
+                        }
+                    }
+                }
                 sent.push(m.clone());
                 if self.lose_reply.load(SeqCst) {
                     json!({"ok":false,"kind":"network","resultUnknown":true})
@@ -1010,7 +1043,7 @@ fn returning_a_held_turn_drafts_only_the_selected_reply_and_requires_confirmatio
 }
 
 #[test]
-fn owner_speech_retires_every_prior_thread_in_this_chat_and_no_other_chat() {
+fn owner_speech_only_retires_the_same_feishu_thread_and_never_another_chat() {
     for parent in ["", "om_delivery"] {
         let (_root, h, mut v) = setup();
         h.push(answer("我会核对私聊。"));
@@ -1032,18 +1065,37 @@ fn owner_speech_retires_every_prior_thread_in_this_chat_and_no_other_chat() {
         }
         let original = v.agent_snapshot().unwrap();
         assert_eq!(items(&original["approvals"]).len(), 3);
+        let prior_turns = v
+            .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
+            .unwrap();
         let mine = merged(
             incoming(GROUP, "om_owner", "我先处理。"),
-            &json!({"sender":{"type":"user","id":OWNER},"parentId":parent}),
+            &json!({"sender":{"type":"user","id":OWNER},"parentId":parent,"threadId":"omt_om_delivery"}),
         );
         h.feed(&mut v, mine);
         let snapshot = v.agent_snapshot().unwrap();
-        assert_eq!(snapshot["approvals"], json!([private]));
+        let expected: Vec<_> = items(&original["approvals"])
+            .iter()
+            .filter(|a| a["arguments"]["parentMessageId"] != "om_delivery")
+            .collect();
+        assert_eq!(snapshot["approvals"], json!(expected));
+        assert!(items(&snapshot["approvals"]).contains(&private));
         let turns = v
             .agent_tasks(&v.active_key().unwrap(), Some(GROUP))
             .unwrap();
         assert_eq!(turns.len(), 3);
         for t in &turns {
+            if t["threadId"] != "omt_om_delivery" {
+                assert_eq!(t["status"], "waiting_owner");
+                assert_eq!(
+                    t,
+                    prior_turns
+                        .iter()
+                        .find(|x| x["taskId"] == t["taskId"])
+                        .unwrap()
+                );
+                continue;
+            }
             assert_eq!(t["status"], "cancelled");
             assert_eq!(t["pendingCalls"], json!([]));
             assert!(
@@ -1054,7 +1106,7 @@ fn owner_speech_retires_every_prior_thread_in_this_chat_and_no_other_chat() {
         }
         for a in items(&original["approvals"])
             .iter()
-            .filter(|a| a["chatId"] == GROUP)
+            .filter(|a| a["arguments"]["parentMessageId"] == "om_delivery")
         {
             assert_eq!(
                 request(
@@ -2479,6 +2531,8 @@ mod reaction_draft_tests;
 mod reaction_tests;
 #[path = "rewrite_tests.rs"]
 mod rewrite_tests;
+#[path = "topic_tests.rs"]
+mod topic_tests;
 #[path = "vision_tests.rs"]
 mod vision_tests;
 

@@ -30,6 +30,11 @@ fn reply_source_version(messages: &[V]) -> V {
             if stable_id(&m["parentId"]) {
                 row.as_array_mut().unwrap().push(m["parentId"].clone());
             }
+            if let Some(thread) = m.get("threadId") {
+                row.as_array_mut()
+                    .unwrap()
+                    .push(json!({"threadId":thread,"rootId":m["rootId"]}));
+            }
             row
         })
         .collect();
@@ -92,6 +97,7 @@ impl Service {
                     && !yes(&item["ignored"])
                     && item["at"] == d["at"]
                     && items(&item["sources"]).last() == Some(&d["target"])
+                    && topic::same(&m, t)
                     && yes(&m["eligibleForReply"])
                     && !yes(&m["deleted"])
                     && !yes(&m["bodyDeleted"])
@@ -103,7 +109,7 @@ impl Service {
         }
         if is_reply_task(t) {
             allow(
-                readback || !yes(&p["takenOver"]),
+                readback || !topic::taken_over(&p, t),
                 "此会话由你回复，代理已暂停起草。",
             )?;
             allow(
@@ -272,7 +278,10 @@ impl Service {
             "messages_reply" => {
                 // A delegated task may continue, but never use it to send a
                 // message while the owner is handling this chat's replies.
-                allow(!yes(&p["takenOver"]), "此会话由你回复，代理已暂停发送。")?;
+                allow(
+                    !topic::taken_over(&p, t),
+                    "此会话由你回复，代理已暂停发送。",
+                )?;
                 allow(
                     !reply_draft(t, &p)
                         || !is_inbox(t)
@@ -300,6 +309,21 @@ impl Service {
                         source.is_some_and(|m| confirmed_mention(m, &owner["userOpenId"], &rule));
                 }
                 let target = messages.iter().find(|m| m["messageId"] == *parent);
+                // Only the local message and task can select a thread. Neither
+                // a model nor an edited approval can redirect a reply.
+                let c = self.agent_chat(chat)?;
+                allow(
+                    topic::same(args, t)
+                        && (if args["threadId"].is_null() {
+                            !topic::required(&c) && target.is_none_or(|m| topic::same(m, args))
+                        } else {
+                            c["chatType"] == "group"
+                                && topic::valid(&args["threadId"])
+                                && target.is_some_and(|m| topic::same(m, args))
+                                && (!is_reply_task(t) || parent == latest(t))
+                        }),
+                    "无法核对原消息所属的话题，已停止回复。",
+                )?;
                 allow(
                     parent.is_null()
                         || target.is_some_and(|m| {
@@ -548,6 +572,7 @@ impl Service {
                 && (parent.is_null() || has(&ids, parent))
                 && messages.iter().all(|m| {
                     m["source"] == "peer"
+                        && topic::same(t, m)
                         && !yes(&m["baseline"])
                         && yes(&m["eligibleForReply"])
                         && integer(&m["createTimeMs"], since, self.now())
@@ -566,6 +591,7 @@ impl Service {
         Ok(messages)
     }
     fn check_reply_sources(&self, t: &V, a: &V) -> Result<Vec<V>> {
+        self.check_reply_topic(t)?;
         let sources = reply_sources(t);
         let messages = self.list_messages(s(&t["chatId"]), Some(&sources))?;
         let unchanged = match a.get("sourceVersion") {
@@ -584,7 +610,7 @@ impl Service {
                 && !messages.is_empty()
                 && messages
                     .iter()
-                    .all(|m| !yes(&m["deleted"]) && !yes(&m["bodyDeleted"])),
+                    .all(|m| topic::same(t, m) && !yes(&m["deleted"]) && !yes(&m["bodyDeleted"])),
             "conflict",
             "原来信已变化或无法核对，请查看最新消息后重新起草。",
         )?;
@@ -625,6 +651,7 @@ impl Service {
                 && t["ownerReview"].is_null()
                 && t["question"].is_null()
                 && reply_action(s(&a["toolName"]))
+                && (a["toolName"] != "messages_reply" || topic::same(t, args))
                 && args["chatId"] == t["chatId"]
                 && !self.uncertain(id)?,
             "草稿已变化，请重新核对。",
@@ -704,7 +731,7 @@ impl Service {
             !yes(&p["readBlocked"])
                 && !yes(&p["revoked"])
                 && yes(&p["enabled"])
-                && (!yes(&p["takenOver"])
+                && (!topic::taken_over(&p, &t)
                     || !is_reply_task(&t) && !reply_action(s(&a["toolName"])))
                 && p["version"] == a["policyVersion"]
                 && p["policyId"] == a["policyId"]

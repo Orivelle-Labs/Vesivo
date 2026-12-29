@@ -823,13 +823,17 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
             [&key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))
         ).unwrap(), (1,0));
         assert_eq!(upgraded.get_or_insert_with(|| seal.clone()), &seal);
-        // Check the complete pre-upgrade schema and every original byte
-        // independently of the new aggregate. Leave the upgrade in place.
+        // Remove only the additive structures in a rollback-only transaction.
+        // Compare the full original schema, indexes and every old row.
         let tx = db.unchecked_transaction().unwrap();
-        tx.execute_batch("DROP TABLE inbox_traffic; DROP TABLE message_quotes")
-            .unwrap();
+        tx.execute_batch(
+            "DROP TABLE inbox_traffic; DROP TABLE message_quotes;
+            DROP INDEX messages_by_thread; DROP INDEX thread_scans",
+        )
+        .unwrap();
         assert_eq!(catalog::seal(&tx, &key).unwrap(), original);
         tx.rollback().unwrap();
+        assert_eq!(catalog::seal(&db, &key).unwrap(), seal);
     }
 }
 
