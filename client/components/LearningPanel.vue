@@ -14,7 +14,7 @@ import { dateLabel } from '../agent';
 
 const client=useClientStore();
 const busy = computed(() => client.busyFor('memory'));
-const props=defineProps<{memories:AgentMemory[]; ready:boolean}>();
+const props=defineProps<{memories:AgentMemory[]; ready:boolean; collapsed:boolean}>();
 const current=computed(()=>client.snapshot?.agent.learning);
 const batchChats=computed(()=>{
  const ids=current.value?.manualChatIds??(current.value?.manualChatId?[current.value.manualChatId]:[]);
@@ -173,24 +173,26 @@ async function save(){
     <div class="btns"><button ref="configButton" class="btn" :disabled="!current" @click="edit"><Icon name="config"/>配置</button><slot/></div>
   </div>
   <template v-if="current">
-    <section class="study" :class="{'has-suggestions':pairs.length}">
-      <div class="bookbox"><img :src="book" class="journal" alt=""/></div>
-      <div class="learning" aria-live="polite">
-        <h2>{{summary}}</h2>
-        <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">
-          <template v-if="!unavailable && current.manualCount">
-            <span :title="batchChats.join('、')">本次学习 {{current.manualCount}} 条{{batchName?' · '+batchName:''}}</span><i/>
-          </template>
-          {{scheduleLabel}}
-        </p>
-        <p v-else>可在配置中开启</p>
-      </div>
-      <div class="push"/>
-      <button :key="current.confirmation" class="btn primary" :disabled="busy||!!unavailable"
-        :title="unavailable||'分会话学习当前全部可用记录'" @click="learnNow(current.confirmation)">
-        <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
-      </button>
-    </section>
+    <div class="study-track" :inert="collapsed">
+      <section class="study" :class="{'has-suggestions':pairs.length}">
+        <div class="bookbox"><img :src="book" class="journal" alt=""/></div>
+        <div class="learning" aria-live="polite">
+          <h2>{{summary}}</h2>
+          <p v-if="current.enabled" :title="current.last?'上次总结 '+dateLabel(current.last.at):''">
+            <template v-if="!unavailable && current.manualCount">
+              <span :title="batchChats.join('、')">本次学习 {{current.manualCount}} 条{{batchName?' · '+batchName:''}}</span><i/>
+            </template>
+            {{scheduleLabel}}
+          </p>
+          <p v-else>可在配置中开启</p>
+        </div>
+        <div class="push"/>
+        <button :key="current.confirmation" class="btn primary" :disabled="busy||!!unavailable"
+          :title="unavailable||'分会话学习当前全部可用记录'" @click="learnNow(current.confirmation)">
+          <Icon name="wand"/>{{current.running?'学习中…':'立即学习'}}
+        </button>
+      </section>
+    </div>
     <section v-if="pairs.length" class="memory-signal" aria-label="已确认记忆的整理提示">
       <i><Icon name="stack"/></i>
       <div>

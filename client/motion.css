@@ -59,14 +59,29 @@
   #vesivo-ui .vt :is(.feed,.board>.right,.board>.blank) {
     animation:vs-reveal 165ms var(--ease-out);
   }
+  /* Fold the learning card and its trailing gap as the selected column grows. */
+  #vesivo-ui .memory {--memory-resize:240ms cubic-bezier(.32,0,.2,1)}
+  #vesivo-ui .memory .study-track {
+    transition:grid-template-rows var(--memory-resize),opacity 145ms var(--ease-out) 85ms;
+  }
+  #vesivo-ui .memory .study-track[inert] {
+    transition:grid-template-rows var(--memory-resize),opacity 100ms cubic-bezier(.25,.55,.55,1),visibility 0s 100ms;
+  }
+  #vesivo-ui .memory .study-track+:is(.sbar,.study-error) {transition:margin-top var(--memory-resize)}
+  #vesivo-ui .memory .study-track+.memory-signal {transition:border-radius var(--memory-resize),box-shadow var(--memory-resize)}
+  #vesivo-ui .memory .expand .ic {transition:translate 140ms var(--ease-out)}
+  #vesivo-ui .memory .expand:hover .ic {translate:2px}
+  #vesivo-ui .memory .expanded .expand:hover .ic {translate:-2px}
   @media (width>800px) {
     /* Keep the returning card above the others until it reaches its cell. */
     #vesivo-ui .memory .group {
-      --panel-resize:width 240ms cubic-bezier(.32,0,.2,1);
+      --panel-resize:width var(--memory-resize);
       transition:var(--panel-resize),opacity 155ms var(--ease-out) 65ms,z-index 0s 240ms;
     }
     #vesivo-ui .memory .group.expanded {transition:var(--panel-resize)}
     #vesivo-ui .memory .group[inert] {transition:opacity 110ms ease-in,visibility 0s 110ms}
+    #vesivo-ui .memory .memrow {transition:min-height 130ms var(--ease-out),padding-block var(--memory-resize)}
+    #vesivo-ui .memory .expanded .memrow p {min-width:var(--note-width,0px)}
   }
   @media (width<=800px) {
     #vesivo-ui .memory .group.expanded {animation:vs-arrive 200ms var(--ease-out)}
