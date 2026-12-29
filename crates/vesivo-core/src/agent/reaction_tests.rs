@@ -40,6 +40,10 @@ fn a_second_precision_reaction_can_answer_an_all_mention_in_the_same_second() {
     }]});
     h.push(answer(RESOLVED));
     poll(&h, &mut v, GROUP);
+    // The no-tool check cannot preempt the writer's verified reaction path.
+    let check = h.decision_requests.lock().unwrap()[0].clone();
+    let data = parse(s(&check["messages"][1]["content"])).unwrap();
+    assert!(data.get("canSuggestNoReply").is_none());
     let payload = context(&h);
     assert_eq!(payload["messages"][0]["myReactions"], json!(["OK"]));
     assert!(!payload.to_string().contains("actionTime"));

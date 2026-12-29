@@ -5,6 +5,7 @@ mod facts;
 
 const QUESTION: &str =
     r#"{"decision":"这次你希望怎么安排？","suggestions":["先保留原状","采用新方案","暂不决定"]}"#;
+const NO_REPLY: &str = r#"{"basis":"noReply"}"#;
 
 fn automatic(v: &mut Service) {
     call(
@@ -14,14 +15,17 @@ fn automatic(v: &mut Service) {
     );
 }
 
-fn respond(t: &V, note: &str) -> V {
-    json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":"answer","note":note})
+fn inbox_choice(t: &V, action: &str, note: &str) -> V {
+    json!({"taskId":t["taskId"],"version":t["informationVersion"],"action":action,"note":note})
 }
 
-fn pending(v: &Service, h: &Mock) -> V {
+fn respond(t: &V, note: &str) -> V {
+    inbox_choice(t, "answer", note)
+}
+
+fn waiting_for_owner(v: &Service, h: &Mock) -> V {
     let t = first(v);
     assert_eq!(t["status"], "waiting_owner");
-    assert!(text(&t["question"], 1000));
     assert!(t["autoRuleId"].is_null() && items(&t["pendingCalls"]).is_empty());
     assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
     assert!(v.known_ops(s(&t["taskId"])).unwrap().is_empty());
@@ -29,6 +33,175 @@ fn pending(v: &Service, h: &Mock) -> V {
     assert_eq!(h.writes(), 0);
     assert!(h.reaction_writes.lock().unwrap().is_empty());
     t
+}
+
+fn pending(v: &Service, h: &Mock) -> V {
+    let t = waiting_for_owner(v, h);
+    assert!(text(&t["question"], 1000));
+    t
+}
+
+fn no_reply_suggestion(v: &Service, h: &Mock, checks: usize) -> V {
+    let t = waiting_for_owner(v, h);
+    assert_eq!(t["ownerReview"], "skip");
+    for field in ["question", "questionKind", "suggestions"] {
+        assert!(t[field].is_null(), "{field}: {t}");
+    }
+    assert_eq!(t["usage"]["modelCalls"], checks);
+    assert_eq!((h.checks(), h.count()), (checks, 0));
+    assert!(h.fact_requests.lock().unwrap().is_empty());
+    t
+}
+
+#[test]
+fn no_reply_in_the_first_pass_waits_for_confirmation_without_drafting() {
+    for (auto, custom, text) in [
+        (false, false, "发错了"),
+        (true, false, "不好意思，刚刚那条是给另一个组的。"),
+        (true, true, "刚才的问题已经解决，多谢！"),
+    ] {
+        let (dir, h, mut v) = setup();
+        if custom {
+            let p = policy(&v);
+            call(&mut v, "agent.policy.save", p);
+        }
+        if auto {
+            automatic(&mut v);
+        }
+        h.decide(answer(NO_REPLY));
+        h.feed(&mut v, incoming(PERSON, "om_end", text));
+        let t = no_reply_suggestion(&v, &h, 1);
+        let req = h.decision_requests.lock().unwrap()[0].clone();
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        assert_eq!(data["canSuggestNoReply"], true);
+        assert_eq!(data["messages"][0]["text"], text);
+        let prompt = s(&req["messages"][0]["content"]);
+        assert!(prompt.find(NO_REPLY).unwrap() < prompt.find(r#"{"fact":"#).unwrap());
+        drop(v);
+        let mut v = restore(&dir, &h);
+        assert_eq!(no_reply_suggestion(&v, &h, 1)["taskId"], t["taskId"]);
+        call(&mut v, "tasks.inbox", inbox_choice(&t, "dismiss", ""));
+        let done = first(&v);
+        assert_eq!(done["status"], "cancelled");
+        assert_eq!(done["reason"], "本人确认无需处理");
+        assert_eq!((h.checks(), h.count(), h.writes()), (1, 0, 0));
+    }
+}
+
+#[test]
+fn withdrawing_a_pending_question_needs_the_current_follow_up_and_invalidates_old_choices() {
+    for (text, question) in [
+        ("本次安排按哪个方向走？", QUESTION),
+        ("你见到小林了吗？", r#"{"fact":"你见到小林了吗？"}"#),
+    ] {
+        let (_dir, h, mut v) = setup();
+        automatic(&mut v);
+        h.decide(answer(question));
+        h.feed(&mut v, incoming(PERSON, "om_first", text));
+        let initial = pending(&v, &h);
+        for (id, choice) in [
+            ("om_nudge", NO_REPLY),
+            ("om_more", r#"{"basis":"noReply","followUpId":"om_nudge"}"#),
+        ] {
+            h.decide(answer(choice));
+            h.feed(&mut v, incoming(PERSON, id, "还在等你确认。"));
+            let kept = pending(&v, &h);
+            assert_eq!(kept["question"], initial["question"]);
+            assert_eq!(kept["questionKind"], initial["questionKind"]);
+        }
+        let pending_turn = first(&v);
+        h.decide(answer(r#"{"basis":"noReply","followUpId":"om_withdraw"}"#));
+        h.feed(
+            &mut v,
+            incoming(PERSON, "om_withdraw", "发错人了，刚才的问题请忽略。"),
+        );
+        let t = no_reply_suggestion(&v, &h, 4);
+        assert_eq!(t["taskId"], initial["taskId"]);
+        assert!(v.agent_task(s(&t["taskId"])).unwrap()["openQuestion"].is_null());
+        let check = h.decision_requests.lock().unwrap()[3].clone();
+        let data = parse(s(&check["messages"][1]["content"])).unwrap();
+        assert_eq!(data["openQuestion"]["followUpId"], "om_withdraw");
+        assert_eq!(data["openQuestion"]["question"], initial["question"]);
+        assert_eq!(
+            items(&data["messages"])
+                .iter()
+                .filter(|m| yes(&m["current"]))
+                .count(),
+            4
+        );
+        assert_eq!(
+            request(&mut v, "tasks.inbox", respond(&pending_turn, "过期的回答"))["ok"],
+            false
+        );
+    }
+}
+
+#[test]
+fn a_new_request_overrides_a_no_reply_suggestion_without_keyword_shortcuts() {
+    let (_dir, h, mut v) = setup();
+    automatic(&mut v);
+    h.decide(answer(NO_REPLY));
+    h.feed(&mut v, incoming(PERSON, "om_end", "发错了"));
+    let old = no_reply_suggestion(&v, &h, 1);
+    h.decide(answer(r#"{"fact":"你介意吗？"}"#));
+    h.feed(&mut v, incoming(PERSON, "om_ask", "刚才发错了，你介意吗？"));
+    let asked = pending(&v, &h);
+    assert_eq!(asked["taskId"], old["taskId"]);
+    assert_eq!(asked["questionKind"], "fact");
+    assert_eq!(asked["question"], "你介意吗？");
+    assert_eq!(asked["source"]["messageIds"], json!(["om_end", "om_ask"]));
+    assert_eq!(
+        request(&mut v, "tasks.inbox", inbox_choice(&old, "dismiss", ""))["ok"],
+        false
+    );
+    assert_eq!((h.checks(), h.count(), h.writes()), (2, 0, 0));
+}
+
+#[test]
+fn a_partial_correction_leaves_the_unrelated_request_in_the_same_turn() {
+    let (_dir, h, mut v) = setup();
+    let mut earlier = incoming(PERSON, "om_pair", "明天的会你参加吗？另外请确认附件。");
+    earlier["createTimeMs"] = json!(h.now() + 100);
+    h.incoming.lock().unwrap().push(earlier);
+    h.decide(answer(r#"{"decision":"明天的会你参加吗？"}"#));
+    h.feed(
+        &mut v,
+        incoming(PERSON, "om_correct", "附件发错了，忽略那个文件就行。"),
+    );
+    let check = h.decision_requests.lock().unwrap()[0].clone();
+    let data = parse(s(&check["messages"][1]["content"])).unwrap();
+    assert_eq!(data["messages"][0]["messageId"], "om_pair");
+    assert_eq!(data["messages"][1]["messageId"], "om_correct");
+    assert!(items(&data["messages"]).iter().all(|m| yes(&m["current"])));
+    let t = pending(&v, &h);
+    assert_eq!(t["question"], "明天的会你参加吗？");
+    assert!(t["ownerReview"].is_null());
+    assert_eq!((h.checks(), h.count()), (1, 0));
+}
+
+#[test]
+fn a_no_reply_result_cannot_override_an_explicit_draft_or_delegated_work() {
+    for delegated in [false, true] {
+        let (_dir, h, mut v) = setup();
+        if delegated {
+            let p = policy(&v);
+            call(&mut v, "agent.policy.save", p);
+            call(&mut v, "tasks.create", owner_task());
+        } else {
+            h.decide(answer(NO_REPLY));
+            h.feed(&mut v, incoming(PERSON, "om_end", "发错了"));
+            let t = no_reply_suggestion(&v, &h, 1);
+            call(&mut v, "tasks.inbox", inbox_choice(&t, "redraft", ""));
+        }
+        h.decide(answer(NO_REPLY));
+        v.agent_tick().unwrap();
+        let t = pending(&v, &h);
+        assert!(t["ownerReview"].is_null());
+        let req = h.decision_requests.lock().unwrap().last().unwrap().clone();
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        assert!(data.get("canSuggestNoReply").is_none());
+        assert_eq!((h.checks(), h.count()), (if delegated { 1 } else { 2 }, 0));
+    }
 }
 
 #[test]
@@ -156,6 +329,10 @@ fn a_plain_reply_tool_or_invalid_clearance_cannot_enter_auto_delivery() {
         answer(r#"{"basis":"independent","facts":[],"decision":"如何处理？"}"#),
         answer(r#"{"basis":"answered","basis":"independent","facts":[]}"#),
         answer(r#"{"skip":true}"#),
+        answer(r#"{"basis":"noReply","followUpId":"om_gate"}"#),
+        answer(r#"{"basis":"noReply","reactionResolved":true}"#),
+        answer(r#"{"basis":"noReply","decision":"确认吗？"}"#),
+        answer(r#"{"basis":"noReply","basis":"independent","facts":[]}"#),
         answer(r#"{"reaction":"OK"}"#),
         answer(r#"{"basis":"resolved","followUpId":"om_gate","facts":[]}"#),
         tool(
