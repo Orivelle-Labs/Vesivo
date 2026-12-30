@@ -50,7 +50,9 @@ impl Service {
     }
     pub fn snapshot(&self) -> Result<V> {
         let account = self.active_key()?;
-        let (mut agent, task_count) = self.agent_snapshot_with_count()?;
+        let mut chats = self.chats()?;
+        let grants = self.grants()?;
+        let (mut agent, task_count) = self.agent_snapshot_with_count(&chats, &grants)?;
         if let Some(policies) = agent["policies"].as_array_mut() {
             for p in policies {
                 p["usage"]["unknownTokenReservations"] = json!(n(&p["reservedTokens"]))
@@ -61,8 +63,6 @@ impl Service {
                 self.task_usage(t)?
             }
         }
-        let mut chats = self.chats()?;
-        let grants = self.grants()?;
         let verified = self.verified_connection();
         if verified && !account.is_empty() {
             self.activity_previews(&mut chats)?;

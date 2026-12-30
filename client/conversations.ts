@@ -437,7 +437,10 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
     ...issues[0], key:'chat/'+chatId, unread:unread.get(chatId), issues,
     summary:issues[0].approval || attachmentProgress(issues[0].task) ? issues[0].summary : issues[0].task?.incoming || issues[0].summary,
   }));
-  return { replies, decisions, all, conversations, done: handledConversations(finished), count: byChat.size };
+  // Each focus rule represents one chat. An outstanding reply can belong to that same chat.
+  const focusOnly = snapshot?.agent?.focus?.rules.filter(r => r.count > 0 && !byChat.has(r.chatId)).length ?? 0;
+  return { replies, decisions, all, conversations, done: handledConversations(finished),
+    count: byChat.size, badgeCount: byChat.size + focusOnly };
 }
 
 export function inboxSections(queue:ReturnType<typeof conversationQueue>, chats:Chat[], recent:Chat[], search:boolean, openedKey=''):ConversationGroup[] {

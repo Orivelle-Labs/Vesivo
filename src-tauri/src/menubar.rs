@@ -72,6 +72,8 @@ pub(crate) struct Summary {
     dark: bool,
     paused: bool,
     sleeping: bool,
+    // Older summaries only know about pending conversations.
+    badge: Option<u32>,
     pending: u32,
     replies: u32,
     decisions: u32,
@@ -81,8 +83,13 @@ pub(crate) struct Summary {
     agent: String,
 }
 impl Summary {
+    fn badge_count(&self) -> u32 {
+        self.badge.unwrap_or(self.pending)
+    }
+
     fn valid(&self) -> bool {
-        self.pending <= self.replies.saturating_add(self.decisions)
+        self.badge_count() >= self.pending
+            && self.pending <= self.replies.saturating_add(self.decisions)
             && (self.pending > 0 || self.replies == 0 && self.decisions == 0)
             && matches!(
                 self.collection.as_str(),
@@ -315,7 +322,7 @@ pub(crate) fn menubar_publish(
         return Err(());
     }
     #[cfg(any(target_os = "macos", windows))]
-    lifecycle::show_pending(&app, summary.pending);
+    lifecycle::show_pending(&app, summary.badge_count());
     app.emit_to(LABEL, "vesivo://menubar-summary", summary)
         .map_err(|_| ())
 }
@@ -393,6 +400,34 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<Action>(other).is_err());
         }
+    }
+
+    #[test]
+    fn badge_includes_focus_without_changing_pending_conversations() {
+        let mut summary = json!({"dark":false,"paused":false,"sleeping":false,"unread":0,
+            "pending":0,"replies":0,"decisions":0,"due":0,"agent":"待就绪","collection":"收信中","badge":2});
+        let focus = serde_json::from_value::<Summary>(summary.clone()).unwrap();
+        assert!(focus.valid());
+        assert_eq!(focus.badge_count(), 2);
+        assert_eq!(focus.pending, 0);
+        summary["pending"] = json!(1);
+        summary["replies"] = json!(1);
+        let mixed = serde_json::from_value::<Summary>(summary.clone()).unwrap();
+        assert!(mixed.valid());
+        assert_eq!(mixed.badge_count(), 2);
+        summary["badge"] = json!(0);
+        assert!(
+            !serde_json::from_value::<Summary>(summary.clone())
+                .unwrap()
+                .valid()
+        );
+        summary.as_object_mut().unwrap().remove("badge");
+        assert_eq!(
+            serde_json::from_value::<Summary>(summary)
+                .unwrap()
+                .badge_count(),
+            1
+        );
     }
 
     #[test]

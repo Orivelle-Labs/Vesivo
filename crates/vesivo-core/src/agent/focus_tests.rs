@@ -544,6 +544,69 @@ fn group_watch_sends_only_typed_excerpts_of_applicable_confirmed_memories() {
 }
 
 #[test]
+fn unseen_info_and_resolved_updates_count_without_urgent_notifications() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    let check = |v: &Service, count: i64| {
+        let view = stats(v);
+        assert_eq!(view["rules"][0]["count"], count);
+        assert_eq!(view["count"], count);
+        assert_eq!(alerts(&h, "urgent"), 0);
+    };
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_info",
+        "P0 INC-426 已安排复核",
+        json!({"level":"info"}),
+    );
+    let first = active(&mut v, GROUP);
+    check(&v, 1);
+    act(&mut v, &first, "seen");
+    check(&v, 0);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_resolved",
+        "P0 INC-426 复核通过",
+        json!({"level":"urgent","status":"resolved","summary":"复核通过"}),
+    );
+    let resolved = active(&mut v, GROUP);
+    assert_eq!(resolved["itemId"], first["itemId"]);
+    assert_eq!(resolved["level"], "info");
+    check(&v, 1);
+    act(&mut v, &resolved, "ignore");
+    check(&v, 0);
+    let ignored = active(&mut v, GROUP);
+    act(&mut v, &ignored, "restore");
+    check(&v, 1);
+    let restored = active(&mut v, GROUP);
+    act(&mut v, &restored, "delete");
+    check(&v, 0);
+}
+
+#[test]
+fn focus_badges_exclude_cards_hidden_after_read_access_is_revoked() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_info",
+        "P0 INC-426",
+        json!({"level":"info"}),
+    );
+    assert_eq!(stats(&v)["count"], 1);
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    call(&mut v, "reading.revoke", json!({"grantId":grant}));
+    assert_eq!(list(&mut v, "")["items"], json!([]));
+    assert_eq!(stats(&v)["count"], 0);
+}
+
+#[test]
 fn cross_group_association_never_leaks_to_models_and_daily_history_is_immutable() {
     let (_dir, h, mut v) = setup_with_second_group(true);
     watch(&mut v, GROUP);
