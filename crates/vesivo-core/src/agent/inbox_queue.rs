@@ -12,6 +12,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
             "questionKind",
             "openQuestion",
             "decisionAnswerVersion",
+            "factAnswerVersion",
             "suggestions",
             "autoRuleId",
             "ownerNote",
