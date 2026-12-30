@@ -170,7 +170,7 @@ test('an unbound grant offers only authorization or dismissal, including after a
     [['connection.start',{mode:'reauthorize'},7]]);
 });
 
-test('only an explicit bearer result offers app selection for a pinned login, without a hint on first connection', async t => {
+test('a pinned login can retry the same app first and only offers app selection after an explicit bearer result', async t => {
   const f = fixture(t);
   const base = { ...f.client.snapshot.connection, attemptId:null, sessionId:null,
     independentStorageAccepted:false, configState:'missing', oauthState:'disconnected' };
@@ -184,10 +184,12 @@ test('only an explicit bearer result offers app selection for a pinned login, wi
     sessionId:attemptId, reason:'旧版提示', accountAlias:'account-original', dpopPinned:true };
   f.client.snapshot = { ...f.client.snapshot, connection:failed };
   const html = await f.html();
-  assert.match(html, /当前飞书应用未能完成安全登录/);
+  assert.match(html, /飞书授权未完成/);
   assert.doesNotMatch(html,/登录保护|本次仅接受设备绑定|诊断|前往飞书授权/);
-  assert.match(html, /飞书本次返回的登录凭据未绑定这台设备。\s*你可以重新选择飞书应用，建议为青雀创建一个专用应用。/);
-  assert.match(html, /重新选择飞书应用.*使用原应用重试.*稍后处理/s);
+  assert.match(html, /请使用原应用重新授权，无需新建应用。/);
+  assert.doesNotMatch(html, /建议为青雀创建|专用应用|未能完成安全登录/);
+  assert.match(html, /class="btn primary broad">使用原应用重试.*class="text">重新选择飞书应用.*稍后处理/s);
+  assert.equal(f.ui.startMode.value, 'reauthorize');
   assert.doesNotMatch(html, /已保留|配置已保留|旧版提示|知道了|重新申请授权|归档这次/);
   assert.equal(f.calls.length, 0);
   await f.ui.start('replaceApp');
@@ -220,10 +222,10 @@ test('same application, two failures and interrupted selection have distinct rec
     f.client.snapshot = { ...f.client.snapshot, connection:{...base, ...patch} };
     return f.html();
   };
-  assert.match(await show({bearerRecovery:'same'}), /选中了原飞书应用.*重新选择飞书应用.*使用原应用重试/s);
+  assert.match(await show({bearerRecovery:'same'}), /选中了原飞书应用.*使用原应用重试.*重新选择飞书应用/s);
   assert.match(await show({bearerRecovery:'failed'}), /未能切换飞书应用.*已返回原应用/s);
   const multiple = await show({bearerRecovery:'multiple'});
-  assert.match(multiple, /两个不同的应用.*联系飞书支持.*稍后处理.*使用原应用重试/s);
+  assert.match(multiple, /两个应用都未完成授权.*无需再创建应用.*使用原应用重试.*稍后处理/s);
   assert.doesNotMatch(multiple, /重新选择飞书应用|专用应用|重新申请授权|诊断/);
   await f.ui.start('replaceApp');
   assert.equal(f.calls.length, 0);

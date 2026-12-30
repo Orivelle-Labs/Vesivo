@@ -4,6 +4,14 @@
 use super::*;
 use zeroize::Zeroizing;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfilePolicy {
+    Check,
+    Configure,
+    Exchange,
+    Rollback,
+}
+
 pub(super) fn managed(path: &Path) -> Result<V> {
     let file = crate::platform::open_private_file(path)?;
     if file.metadata()?.len() > 262144 {
@@ -202,37 +210,81 @@ impl Service {
             .is_none_or(|expected| app == expected)
             && (!self.replacing_app() || self.candidate_matches(app))
     }
-    pub(super) fn ensure_dpop_mode(&mut self, check_only: bool) -> Result<bool> {
-        let Ok(c) = self.read_profile() else {
-            self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
-            return Ok(false);
-        };
-        if !self.matches_authorization_app(&c["appId"]) {
-            self.login_failure(&json!({"kind":"auth","subtype":"dpop_config"}))?;
-            return Ok(false);
-        }
-        let policy = dpop_mode(&self.connection);
-        if c["dpopMode"] == policy {
-            return Ok(true);
-        }
-        if !check_only {
-            let command = if policy == "preferred" {
-                "preferDpop"
-            } else {
-                "requireDpop"
-            };
-            let out = self.cli(command, &json!({}))?;
-            self.running_connection()?;
-            if out["ok"] == true
-                && self
-                    .read_profile()
-                    .is_ok_and(|v| v["dpopMode"] == policy && v["appId"] == c["appId"])
+    pub(super) fn ensure_dpop_mode(&mut self, action: ProfilePolicy) -> Result<bool> {
+        if let Some(issue) = self.apply_profile_policy(action)? {
+            if action == ProfilePolicy::Exchange
+                && self.connection["preferredGrant"] == "exchanging"
+                && self.extension_pending()
             {
-                return Ok(true);
+                // The original profile passed preflight, but the temporary
+                // change failed before the device code was used. Recheck the
+                // original login, including the app and policy, from scratch.
+                self.fail_extension(Code::DpopMode, "failed")?;
+            } else {
+                self.login_failure(&json!({"kind":"auth","subtype":issue}))?;
             }
+            return Ok(false);
         }
-        self.login_failure(&json!({"kind":"auth","subtype":"dpop_mode"}))?;
-        Ok(false)
+        Ok(true)
+    }
+    pub(super) fn rollback_exchange(&mut self) -> Result<Option<V>> {
+        if self.connection["preferredGrant"] != "exchanging" || preferred_receipt(&self.connection)
+        {
+            return Ok(None);
+        }
+        if let Some(issue) = self.apply_profile_policy(ProfilePolicy::Rollback)? {
+            return Ok(Some(json!({"kind":"auth","subtype":issue})));
+        }
+        remove(&mut self.connection, "preferredGrant");
+        Ok(None)
+    }
+    fn apply_profile_policy(&mut self, action: ProfilePolicy) -> Result<Option<&'static str>> {
+        let Ok(c) = self.read_profile() else {
+            return Ok(Some("dpop_config"));
+        };
+        if !self.matches_authorization_app(&c["appId"])
+            || (matches!(action, ProfilePolicy::Exchange | ProfilePolicy::Rollback)
+                && self.connection["authorizationApp"] != c["appId"])
+        {
+            return Ok(Some("dpop_config"));
+        }
+        let current = dpop_mode(&self.connection);
+        let policy = match action {
+            // --no-wait never exchanges the code. Switch the checked original
+            // app only for --device-code, recording the change before writing
+            // the profile so an interrupted grant can restore its old policy.
+            ProfilePolicy::Exchange if self.connection["preferredGrant"] == "requested" => {
+                if current != "required" || c["dpopMode"] != current {
+                    return Ok(Some("dpop_mode"));
+                }
+                self.connection["preferredGrant"] = json!("exchanging");
+                self.changed()?;
+                "preferred"
+            }
+            _ if c["dpopMode"] == current => return Ok(None),
+            ProfilePolicy::Configure => current,
+            ProfilePolicy::Rollback if current == "required" && c["dpopMode"] == "preferred" => {
+                "required"
+            }
+            _ => return Ok(Some("dpop_mode")),
+        };
+        let command = if policy == "preferred" {
+            "preferDpop"
+        } else {
+            "requireDpop"
+        };
+        let out = self.cli(command, &json!({}));
+        self.running_connection()?;
+        // An unconfirmed configuration write must not trigger another write
+        // through the generic connection error handler.
+        if out.is_ok_and(|v| v["ok"] == true)
+            && self
+                .read_profile()
+                .is_ok_and(|v| v["dpopMode"] == policy && v["appId"] == c["appId"])
+        {
+            return Ok(None);
+        }
+        Ok(Some("dpop_mode"))
     }
     fn credential(&self, op: &str, v: Option<&V>) -> Result<V> {
         let attempt = &self.connection["attemptId"];
