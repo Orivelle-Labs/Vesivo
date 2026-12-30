@@ -265,8 +265,9 @@ function reviewFor(t: ConversationTask, policy:AgentPolicy|undefined, chat:Chat|
   const progress = progressLabel(t);
   if (progress) {
     const details = attachmentProgress(t);
+    const suffix = progress === '正在生成草稿' ? '。' : '，尚未发送。';
     return {kind:'progress',label:progress,prompt:progress === '处理中'
-      ? details || '正在处理，来信会保留到处理完成。' : progress + '，尚未发送。' + details};
+      ? details || '正在处理，来信会保留到处理完成。' : progress + suffix + details};
   }
   if (handlingReview(t) && t.humanHandling) {
     if (t.ownerReview==='handling') return {kind:'human',label:'你在处理',prompt:t.humanReplied?'已回复，事项仍待处理':'你已接手，事项仍待处理'};

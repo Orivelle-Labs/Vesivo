@@ -58,6 +58,7 @@
 #vesivo-ui .focus-meta .more-actions:is(:hover,[aria-expanded=true]) {background:var(--hover);color:var(--blue)}
 #vesivo-ui .focus-item h3 {font-size:17.5px;color:var(--heading);font-weight:620;line-height:1.46;margin:12px 0 7px;text-wrap:pretty}
 #vesivo-ui .focus-item .focus-summary {font-size:14.5px;line-height:1.68;color:var(--body);white-space:pre-wrap;text-wrap:balance}
+#vesivo-ui .focus-item :is(h3,.focus-summary) label[for] {display:block;cursor:pointer;-webkit-user-select:text;user-select:text}
 #vesivo-ui .focus-item.ignored :is(h3,.focus-summary) {color:var(--hint)}
 
 #vesivo-ui .focus-item .focus-details {display:grid;gap:11px;margin-top:15px;padding:15px 16px;border-radius:10px;background:var(--inset)}

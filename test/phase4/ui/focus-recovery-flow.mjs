@@ -92,12 +92,41 @@ export function focusRecoveryFixture(page,work,initial) {
     await page.getByText(items[0].title,{exact:true}).waitFor();
     await check(2);
     await page.screenshot({path:join(work,'focus-info-group.png'),animations:'disabled'});
+    const cards=page.locator('.focus-item');
+    const second=cards.nth(1),details=second.locator('.focus-details');
+    const title=second.getByRole('heading',{name:items[1].title}),body=second.getByText(items[1].summary,{exact:true});
+    const toggle=second.locator('.detail-toggle');
+    assert.equal(await toggle.getAttribute('aria-controls'),await details.getAttribute('id'));
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    await title.click();
+    await details.waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await body.click();
+    await details.waitFor({state:'hidden'});
+    await body.dragTo(body,{sourcePosition:{x:3,y:10},targetPosition:{x:68,y:10}});
+    assert.ok(await page.evaluate(()=>window.getSelection().toString().length>0));
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    await body.click();
+    await details.waitFor();
+    await second.getByRole('button',{name:'收起详情',exact:true}).press('Enter');
+    await details.waitFor({state:'hidden'});
+    assert.ok(await cards.first().locator('.focus-details').isVisible());
+    await check(2);
     for(const item of items) {
       const card=page.locator('.focus-item').filter({hasText:item.title});
       await card.getByRole('button',{name:'标为知悉'}).click();
       await card.getByText('已知悉',{exact:true}).waitFor();
       await check(item===items[0]?1:0);
     }
+    items[1].ignored=true;
+    state.agent.focus.version='ignored';
+    await push();
+    await second.getByRole('button',{name:'恢复关注'}).waitFor();
+    await title.click();
+    await body.click();
+    assert.equal(await toggle.count(),0);
+    assert.equal(await details.count(),0);
+    assert.ok(await cards.first().locator('.focus-details').isVisible());
   }
   async function checkDelete() {
     await button('全部关注').click();

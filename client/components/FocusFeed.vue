@@ -43,6 +43,7 @@ const dayOptions=computed(()=>[
 ]);
 const feedId=useId();
 const expanded=ref(new Set<string>());
+const detailLabel=(itemId:string)=>expanded.value.has(itemId)?'收起详情':'展开详情';
 let revealFirst=true;
 function toggleDetails(itemId:string, event:MouseEvent) {
   if (expanded.value.delete(itemId)) return;
@@ -192,8 +193,9 @@ async function capture(x:FocusItem){
               </DropdownMenuPortal>
             </DropdownMenuRoot>
           </div>
-          <h3 :id="feedId+'-title-'+index">{{x.title}}</h3>
-          <p class="focus-summary">{{x.summary}}</p>
+          <!-- Share the native button so both text blocks stay selectable without extra tab stops. -->
+          <h3 :id="feedId+'-title-'+index"><label :for="x.ignored?undefined:feedId+'-toggle-'+index">{{x.title}}</label></h3>
+          <p class="focus-summary"><label :for="x.ignored?undefined:feedId+'-toggle-'+index">{{x.summary}}</label></p>
           <dl v-if="!x.ignored" v-show="expanded.has(x.itemId)" :id="feedId+'-details-'+index" class="focus-details">
             <div><dt><Icon name="target"/>关注原因</dt><dd>{{x.reason}}</dd></div>
             <div><dt><Icon name="light"/>处理建议</dt><dd>{{x.suggestion}}</dd></div>
@@ -208,8 +210,8 @@ async function capture(x:FocusItem){
           </dl>
           <footer class="focus-actions">
             <div class="inspect">
-              <button v-if="!x.ignored" class="detail-toggle" :aria-expanded="expanded.has(x.itemId)" :aria-controls="feedId+'-details-'+index"
-                @click="toggleDetails(x.itemId,$event)">{{expanded.has(x.itemId)?'收起详情':'展开详情'}}<Icon name="down"/></button>
+              <button v-if="!x.ignored" :id="feedId+'-toggle-'+index" class="detail-toggle" :aria-expanded="expanded.has(x.itemId)" :aria-controls="feedId+'-details-'+index"
+                :aria-label="detailLabel(x.itemId)" @click="toggleDetails(x.itemId,$event)">{{detailLabel(x.itemId)}}<Icon name="down"/></button>
               <button class="original" aria-haspopup="dialog" :aria-label="'查看原文，共 '+x.sources.length+' 条'" @click="original(x.itemId)">
                 <Icon name="messageText"/>{{x.sources.length}} 条原文
               </button>

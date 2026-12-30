@@ -2390,7 +2390,7 @@ try {
   assert.equal(commands.filter(c=>c==='tasks.inbox').length,beforeDirection+1);
   assert.equal(JSON.parse(modelRequests[8].messages[1].content).ownerNote,selectedDirection);
   assert.equal(sends.length,1);
-  await dialog.getByRole('status').filter({hasText:'正在生成草稿，尚未发送'}).waitFor();
+  await dialog.getByRole('status').filter({hasText:/^正在生成草稿。$/}).waitFor();
   assert.equal(await page.locator('.vo .inbox .con').count(),1);
   assert.equal(await dialog.getByRole('button',{name:'确认发送'}).count(),0);
   await screenshot('overview-drafting');
@@ -2410,7 +2410,7 @@ try {
   assert.ok(oldApproval);
   await click('重新起草');
   await until(()=>modelRequests.length===10);
-  await page.locator('.dock [role=status]').filter({hasText:'正在生成草稿，尚未发送'}).waitFor();
+  await page.locator('.dock [role=status]').filter({hasText:/^正在生成草稿。$/}).waitFor();
   assert.equal(await pendingBadge.innerText(),'1');
   assert.equal(await chat('林悦').locator('.tag').innerText(),'正在生成草稿');
   assert.ok((await chat('林悦').innerText()).includes('周二上午和周三下午'));
