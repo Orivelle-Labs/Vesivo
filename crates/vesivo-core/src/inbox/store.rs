@@ -553,6 +553,16 @@ impl Service {
         }
         Ok(since)
     }
+    // Only a completed history window moves this cursor. Starting a read,
+    // a failed page or a mention-only search cannot prove there was no reply.
+    pub(crate) fn collected_until_ms(&self, chat: &str) -> Result<i64> {
+        Ok(self
+            .current_store()?
+            .chat(chat)?
+            .filter(|c| yes(&c["baselineDone"]))
+            .map(|c| n(&c["checkpointSec"]).saturating_mul(1000))
+            .unwrap_or_default())
+    }
     pub(crate) fn list_messages(&self, chat: &str, ids: Option<&V>) -> Result<Vec<V>> {
         if self.active_key()?.is_empty() {
             return Ok(Vec::new());

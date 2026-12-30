@@ -15,9 +15,17 @@ pub(super) fn authorized(op: &V, key: &str, now: i64, delegation: Option<&V>) ->
         && required(&auth["replyRuleId"])
         && required(&op["parentMessageId"])
         && required(&auth["expiresAt"]);
+    // A scheduled check need not quote a peer. It must instead point to
+    // a verified owner-confirmed send and a fresh, exact follow-up grant.
+    let follow = auth["delegationType"] == "automatic_follow_up"
+        && required(&auth["replyRuleId"])
+        && fingerprint(&auth["followUpBinding"])
+        && required(&auth["ownerOperationId"])
+        && auth["ownerOperationId"] != op["operationId"]
+        && required(&auth["expiresAt"]);
     let delegated = auth["approvedBy"] == "policy"
         && auth["source"] == "policy_delegation"
-        && (auth["delegationType"] == "owner_exception" || rule)
+        && (auth["delegationType"] == "owner_exception" || rule || follow)
         && required(&auth["policyId"])
         && integer(&auth["policyVersion"], 0, i64::MAX)
         && fingerprint(&auth["parametersSha256"])
@@ -25,6 +33,8 @@ pub(super) fn authorized(op: &V, key: &str, now: i64, delegation: Option<&V>) ->
             [
                 "delegationType",
                 "replyRuleId",
+                "followUpBinding",
+                "ownerOperationId",
                 "policyId",
                 "policyVersion",
                 "approvalId",
@@ -236,6 +246,14 @@ impl Service {
             && grant["parametersSha256"] == op["digest"])
     }
 
+    pub(crate) fn uncertain_message_id(&self, id: &str, chat: &str) -> Result<Option<V>> {
+        Ok(self
+            .current_store()?
+            .operation(id)?
+            .filter(|op| op["chatId"] == chat && stable_id(&op["platformMessageId"]))
+            .map(|op| op["platformMessageId"].clone()))
+    }
+
     pub(crate) fn message_tool(&mut self, name: &str, args: &V, ctx: &V) -> Result<V> {
         if name == "messages_reconcile" {
             self.check_tool(ctx, None, &["im:message"])?;
@@ -361,6 +379,27 @@ impl Service {
             }
             // Bind the one-use permission only after the originals match.
             if preparing {
+                // A selected destination can be confirmed before the first
+                // collection window. Register only the already authorized
+                // baseline, leaving the reading cursor and history untouched.
+                let chat = s(&op["chatId"]);
+                if ctx["task"]["delegationDelivery"].is_object()
+                    && op["parentMessageId"].is_null()
+                    && ctx["authorization"]["delegationType"] == "owner_exception"
+                    && self.current_store()?.chat(chat)?.is_none()
+                {
+                    let grant = self.grant_for(s(&ctx["policy"]["readGrantId"]), chat)?;
+                    let view = self
+                        .chats()?
+                        .into_iter()
+                        .find(|c| c["chatId"] == chat)
+                        .ok_or_else(|| safe_error("permission"))?;
+                    self.current_store()?.select_chat(
+                        chat,
+                        s(&view["chatType"]),
+                        n(&grant["earliestReadSec"]),
+                    )?;
+                }
                 op = self
                     .current_store()?
                     .prepare_send(&op, &self.id(), self.now())?;

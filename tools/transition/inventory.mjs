@@ -23,7 +23,7 @@ const groups=[
   ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs inbox/data/topics.rs inbox/data/visible.sql inbox/data/directory.sql inbox/data/thread.sql','regression::, inbox::tests, inbox::tests::topic_pages'],
   ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs inbox/mention_settings.rs inbox/poll/mentions.rs inbox/display.rs inbox/paragraphs.rs topic.rs','inbox::tests'],
   ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
-  ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs','agent::tests'],
+  ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs agent/delegation.rs agent/delegation/actions.rs agent/delegation/planning.rs agent/delegation/progress.rs agent/delegation/delivery.rs agent/delegation/discovery.rs','agent::tests'],
   ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs agent/owner_decision.rs agent/owner_facts.rs agent/human_handling.rs','agent::tests'],
   ['学习','agent/learning.mjs','learning.rs learning/batches.rs learning/conversation.rs learning/knowledge.rs learning/handling.rs learning/events.rs learning/images.rs learning/experience.rs learning/review.rs learning/dedup.rs agent/learning_jobs.rs agent/memory_migration.rs agent/organization.rs agent/organization/model.rs agent/organization/jobs.rs ^worker/organization.rs','agent::tests::learning_tests, agent::organization, worker::organization::tests, worker::model_tests, agent::tests'],
   ['群关注','agent/focus.mjs','focus.rs ^focus_notification.rs','agent::tests::focus_tests, agent::tests'],
@@ -63,6 +63,7 @@ const rustFields={...b.contract.fields,
   'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds','memoryVersion','knowledgeType','verification'],
   'memory.save':['memoryId','chatId','text','category','expiresAtMs','allowedChatIds','scope','knowledgeType','verification'],
   'tasks.local':['action','taskId','version','title','note','dueAtMs','dueDay','entries','changeId'],
+  'tasks.delegate':['action','instruction','chatId','messageId','focusItemId','sourceTaskId','suggestionId','taskId','version','text','note'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
 const rustReads=[...b.contract.readOnly];
 rustReads.splice(1,0,'diagnostics.list','diagnostics.export');
@@ -131,6 +132,7 @@ line('| --- | --- | --- | --- |');
 for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'仅宿主':b.contract.readOnly.includes(m)?'只读':'写入需版本',groups[area(m)].name,b.contract.fields[m].map(label).join('、')||'无'].join(' | ')+' |');
 line('');
 line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专项收信，'+label('data.topics')+' 只读查询本群话题。'+label('data.messages')+' 允许按话题、搜索命中或草稿来源定位消息。');
+line('委托使用 '+label('tasks.delegate')+' 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。');
 line('');
 line('本地任务和记忆工具为 '+localTools.map(label).join('、')+'。');
 line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复核身份、权限、额度和操作记录。');

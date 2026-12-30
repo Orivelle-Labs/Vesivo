@@ -12,7 +12,7 @@ import ResultView from './ResultView.vue';
 import TaskMessages from './TaskMessages.vue';
 
 const props = defineProps<{selected:AgentTask; room:string; today:string; locked:boolean}>();
-const emit = defineEmits<{back:[];edit:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
+const emit = defineEmits<{back:[];edit:[];delegate:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
 const client = useClientStore();
 const chat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId));
 const question = computed(()=>props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !props.selected.localOnly
@@ -168,6 +168,7 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
         <span class="grow"></span>
         <button v-if="paused" class="btn" type="button" :disabled="locked" @click="emit('action','resume')"><Icon name="play"/>恢复跟进</button>
         <button v-if="canEdit" class="btn" type="button" :disabled="locked" @click="emit('edit')"><Icon name="edit"/>编辑</button>
+        <button v-if="canEdit" class="btn primary" type="button" :disabled="locked" @click="emit('delegate')"><Icon name="spark"/>交给青雀</button>
       </template>
       <template v-else>
         <button v-if="selected.status!=='unknown'" type="button" class="textbtn sub" :disabled="locked" @click="emit('action','remove')">取消任务</button>

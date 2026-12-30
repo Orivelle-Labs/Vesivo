@@ -1,6 +1,12 @@
 //! Isolated client → queue → model → Policy → platform → readback fixtures.
 //! No CLI, login, network, Keychain or paid provider is invoked.
 use super::*;
+#[path = "delegation/delivery/tests.rs"]
+mod delegation_delivery_tests;
+#[path = "delegation/planning/tests.rs"]
+mod delegation_planning_tests;
+#[path = "delegation/tests.rs"]
+mod delegation_tests;
 use std::{
     collections::VecDeque,
     fs,
@@ -67,6 +73,7 @@ struct Mock {
     fact_requests: Mutex<Vec<V>>,
     before_model_return: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     events: Mutex<Vec<V>>,
+    delegation_alerts: Mutex<Vec<V>>,
     inbox_updates: Mutex<Vec<Vec<(V, V)>>>,
     incoming: Mutex<Vec<V>>,
     mention_hits: Mutex<Option<Vec<String>>>,
@@ -115,6 +122,12 @@ impl Host for Mock {
     fn emit(&self, event: V) {
         assert_eq!(event["event"], "state");
         let state = &event["snapshot"]["agent"];
+        if state["delegationAlert"].is_object() {
+            self.delegation_alerts
+                .lock()
+                .unwrap()
+                .push(state["delegationAlert"].clone());
+        }
         self.inbox_updates.lock().unwrap().push(
             items(&state["tasks"])
                 .iter()

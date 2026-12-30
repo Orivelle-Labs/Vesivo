@@ -241,7 +241,12 @@ impl Service {
             "policyId":p["policyId"],"policyVersion":p["version"],"parametersSha256":call_digest(s(&call["name"]),args),
             "delegationType":if !automatic.is_null(){"automatic_reply"}else if !a.is_null(){"owner_exception"}else{"standing_policy"}});
         if !automatic.is_null() {
-            auth["replyRuleId"] = automatic["id"].clone()
+            auth["replyRuleId"] = automatic["id"].clone();
+            if automatic["kind"] == "follow_up" {
+                auth["delegationType"] = json!("automatic_follow_up");
+                auth["followUpBinding"] = automatic["binding"].clone();
+                auth["ownerOperationId"] = automatic["ownerOperationId"].clone();
+            }
         }
         if let Some(body) = args.get("text") {
             auth["text"] = body.clone()
@@ -259,7 +264,9 @@ impl Service {
         let id = s(&call["id"]);
         validate_tool(name, args, self.now())?;
         let grant = self.authorize_tool(t, name, args, p)?;
-        if name == "messages_reply" && !grant["automatic"].is_null() {
+        if grant["automatic"]["kind"] == "follow_up" {
+            self.delegation_check_reactions(t, p, args)?;
+        } else if name == "messages_reply" && !grant["automatic"].is_null() {
             match self.verify_reply_reactions(t, p, false)? {
                 reactions::Check::Confirmed => {}
                 reactions::Check::Requeued => {
@@ -285,6 +292,10 @@ impl Service {
             match s(&op["status"]) {
                 "verified" if name == "messages_react" => {
                     self.complete_reaction(t, &op, &op["result"])?;
+                    return Ok(true);
+                }
+                "verified" if name == "messages_reply" && delegation::managed(t) => {
+                    self.record_delegation_reply(t, p, &op, &op["result"])?;
                     return Ok(true);
                 }
                 "verified" if name == "messages_reply" && human_handling::active(t) => {
@@ -385,13 +396,19 @@ impl Service {
                 self.complete_reaction(t, &op, &result)?;
                 return Ok(true);
             }
+            if name == "messages_reply" && status == "verified" && delegation::managed(t) {
+                self.record_delegation_reply(t, p, &op, &result)?;
+                return Ok(true);
+            }
             if name == "messages_reply" && status == "verified" && human_handling::active(t) {
                 self.record_assisted_reply(t, p, &op, &result)?;
                 return Ok(true);
             }
-            // A stopped reaction proposal cannot be resumed. Do not retain a
-            // prepared operation after its one-shot confirmation is retired.
-            let receipt = if name == "messages_react" && status == "prepared" {
+            // Stopped reactions and delegated messages cannot be resumed.
+            // Retire the operation together with its one-shot confirmation.
+            let receipt = if status == "prepared"
+                && (name == "messages_react" || name == "messages_reply" && delegation::managed(t))
+            {
                 "rejected"
             } else {
                 status
@@ -558,7 +575,8 @@ impl Service {
             "tasks_update" => {
                 let mut target = self.current_task(s(&args["taskId"]))?;
                 allow(
-                    target["question"].is_null()
+                    !delegation::managed(&target)
+                        && target["question"].is_null()
                         && target["openQuestion"].is_null()
                         && !human_handling::active(&target),
                     "这项任务仍在等待本人决定。",
@@ -670,6 +688,38 @@ impl Service {
             _ => fail("unsupported", "未支持的本机工具。"),
         }
     }
+    // Keep the verified write and its business state in one savepoint. A
+    // crash before commit leaves the original operation available only for
+    // readback, including for inherited (draft-only) conversation policies.
+    fn record_delegation_reply(&self, t: &mut V, p: &V, op: &V, result: &V) -> Result<()> {
+        let id = s(&op["operationId"]);
+        self.agent_tx(|| {
+            let mut receipt = result.clone();
+            if let Some(scope) = self.confirmed_delegation_scope(t, p, op, result)? {
+                receipt["delegationScope"] = json!(scope);
+            }
+            self.finish_operation(id, "verified", &receipt)?;
+            if let Some(call) = items(&t["pendingCalls"]).iter().find(|c| matches_op(c, op)) {
+                let call_id = s(&call["id"]).to_owned();
+                step_result(
+                    t,
+                    &call_id,
+                    "completed",
+                    Some(self.now()),
+                    summary("messages_reply", "verified"),
+                    result,
+                )?;
+            }
+            self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
+            self.save_context(s(&t["taskId"]), &json!([]))?;
+            self.delegation_delivered(t, &self.agent_operation(id)?, result)?;
+            remove(t, &["delegationDelivery", "autoRuleId"]);
+            t["pendingCalls"] = json!([]);
+            t["updatedAtMs"] = json!(self.now());
+            self.save_task(t)
+        })?;
+        self.delegation_changed(t, false)
+    }
     pub(super) fn reconcile_task(&mut self, mut task: V) -> Result<()> {
         let entry = selected(&task, &["status", "reason"]);
         let terminal = final_state(&task);
@@ -744,6 +794,13 @@ impl Service {
             if verified {
                 if op["toolName"] == "messages_react" {
                     return self.complete_reaction(&mut task, &op, &result);
+                }
+                if op["toolName"] == "messages_reply"
+                    && delegation::managed(&task)
+                    && !terminal
+                    && !yes(&task["bodyDeleted"])
+                {
+                    return self.record_delegation_reply(&mut task, &p, &op, &result);
                 }
                 if op["toolName"] == "messages_reply"
                     && human_handling::active(&task)

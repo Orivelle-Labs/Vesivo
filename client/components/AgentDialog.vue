@@ -96,6 +96,7 @@ async function start() {
         <template v-else>自动回复范围内的新消息，包括图片。已有草稿和表情回应仍需确认。</template>
         需要你表态或补充事实时会先问你。你回答后，草稿仍需你确认。
       </p>
+      <p class="vs-field-help">委托的首条消息和新增联系对象都要由你确认。{{ settings.delivery==='auto' ? '已确认范围内的常规追问可自动发送。待审草稿仍需确认。' : '后续追问也将逐条确认。' }}</p>
       <div class="vo-cloud-option vx">
         <label for="cloud-documents">自动阅读云文档</label>
         <Toggle id="cloud-documents" label="自动阅读云文档" aria-describedby="cloud-help"

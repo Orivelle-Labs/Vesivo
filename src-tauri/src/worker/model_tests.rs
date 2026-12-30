@@ -58,6 +58,7 @@ impl Host for Mock {
                 vesivo_core::items(&outward["agent"]["tasks"])
                     .iter()
                     .all(|t| t["extraction"].is_null()
+                        && t["delegationAnalysis"].is_null()
                         && !t["businessKey"]
                             .as_str()
                             .is_some_and(|key| key.starts_with("extract:")))
@@ -217,6 +218,46 @@ impl Host for Mock {
                     "modelFingerprint":request.model_fingerprint,
                     "message":{"role":"assistant","content":content},
                     "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}));
+            }
+            if request.is_delegation_analysis() {
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Task)
+                );
+                assert!(request.tools.is_empty() && request.images.is_empty());
+                assert!(self.worker.model_allowed(&request));
+                let mut other = request.clone();
+                other.messages[1].content = Some("changed".into());
+                assert!(!self.worker.model_allowed(&other));
+                let mut different = request.clone();
+                different.messages[0].content = Some(vesivo_core::TASK_EXTRACTION_PROMPT.into());
+                assert!(!self.worker.model_allowed(&different));
+                let mut revoked = context.clone();
+                revoked["readGrants"][0]["decision"] = json!("revoked");
+                *self.worker.model_context.lock().unwrap() = revoked;
+                assert!(!self.worker.model_allowed(&request));
+                *self.worker.model_context.lock().unwrap() = context;
+                let body: Value =
+                    serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+                let mut plan = json!({"stage":"first","kind":"ask","title":"确认进展","target":1,
+                    "candidates":[{"index":1,"reason":"本人已指定该会话。"}],
+                    "plan":"询问当前进展。","completionCriteria":"取得明确答复。","draft":"目前进展如何？"});
+                if body["instruction"] == "先观察支付改造提测进度" {
+                    plan = json!({"stage":"observe","kind":"track","title":"支付改造提测","target":1,
+                        "candidates":[{"index":1,"reason":"本人已指定该会话。"}],
+                        "plan":"先观察进展。","completionCriteria":"确认已提测。"});
+                } else if body["goal"] == "先观察支付改造提测进度" {
+                    assert_eq!(body["contacts"][0]["confirmed"], true);
+                    assert_eq!(body["contacts"][0]["sent"], false);
+                    assert_eq!(body["new"][0]["text"], "支付改造提测可能延期。");
+                    plan = json!({"action":"follow","summary":"提测可能延期。","target":1,
+                        "draft":"目前卡在哪里，什么时候可以提测？","evidence":[1]});
+                }
+                return Ok(
+                    json!({"ok":true,"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":plan.to_string()},
+                    "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+                );
             }
             if request.is_task_extraction() {
                 assert_eq!(
@@ -1078,6 +1119,70 @@ fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
     assert_eq!(approvals[0]["status"], "pending");
     assert_eq!(approvals[0]["arguments"]["parentMessageId"], "om_focus");
     assert_eq!(approvals[0]["arguments"]["text"], "我来核对发布时间。");
+}
+#[test]
+fn delegation_plan_routes_through_native_without_tools_or_dispatch() {
+    let mut h = Harness::new();
+    h.prepare_inbox(true);
+    let out = h.send(
+        "tasks.delegate",
+        json!({"action":"plan","chatId":CHAT,"instruction":"帮我确认当前进展"}),
+    );
+    let id = &out["taskChange"]["taskId"];
+    assert!(id.is_string());
+    assert!(
+        vesivo_core::items(&out["agent"]["tasks"])
+            .iter()
+            .all(|t| t["delegationAnalysis"].is_null() && t["delegationState"].is_null())
+    );
+    let t = h.send("tasks.get", json!({"taskId":id}));
+    assert_eq!(t["status"], "waiting_owner");
+    assert_eq!(t["delegation"]["stage"], "first");
+    assert_eq!(t["delegation"]["draft"], "目前进展如何？");
+    assert_eq!(t["delegation"]["confirmed"], false);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(h.send("tasks.work", json!({}))["total"], 1);
+}
+#[test]
+fn confirmed_observation_crosses_native_progress_boundary_but_never_approves_first_contact() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    let out = h.send(
+        "tasks.delegate",
+        json!({"action":"plan","chatId":CHAT,"instruction":"先观察支付改造提测进度"}),
+    );
+    let id = &out["taskChange"]["taskId"];
+    let t = h.send("tasks.get", json!({"taskId":id}));
+    assert_eq!(t["delegation"]["stage"], "observe");
+    h.send(
+        "tasks.delegate",
+        json!({"action":"confirm","taskId":id,"version":t["informationVersion"]}),
+    );
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(
+        json!({"messageId":"om_payment","chatId":CHAT,"msgType":"text","text":"支付改造提测可能延期。",
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}));
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    h.host.now.fetch_add(3000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    let updated = h.send("tasks.get", json!({"taskId":id}));
+    assert_eq!(updated["status"], "waiting_owner", "{updated}");
+    assert_eq!(updated["delegation"]["stage"], "first");
+    assert_eq!(updated["delegation"]["confirmed"], true);
+    assert_eq!(
+        updated["delegation"]["draft"],
+        "目前卡在哪里，什么时候可以提测？"
+    );
+    assert_eq!(
+        updated["delegation"]["events"][0]["messageId"],
+        "om_payment"
+    );
+    assert!(updated["delegationState"].is_null() && updated["delegationDelivery"].is_null());
+    let snap = h.core.snapshot().unwrap();
+    assert_eq!(snap["agent"]["approvals"], json!([]));
+    assert_eq!(snap["agent"]["workCount"], 1);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
 }
 #[test]
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {

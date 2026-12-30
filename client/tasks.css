@@ -159,9 +159,7 @@
 #vesivo-ui .vt-content .vs-form-actions {justify-content:flex-end}
 #vesivo-ui .vt-content .vs-dialog .vs-input {border-radius:8px;font-size:14px;color:var(--ink);font-weight:400;background:var(--paper);margin-top:6px;min-height:38px;resize:vertical;min-width:0}
 #vesivo-ui .vt-form .vs-field, #vesivo-ui .vt-form .vs-label {display:block;color:var(--ink);font-size:13px;font-weight:530}
-#vesivo-ui .vt-form .vt-options {margin-top:18px}
 #vesivo-ui .vt-form .vt-pause {margin-right:auto}
-#vesivo-ui .vt-form .vt-options button {padding-inline:20px;font-size:13px}
 #vesivo-ui .vt-form .vt-date {display:flex;flex-wrap:wrap;gap:0 12px}
 #vesivo-ui .vt-form .vt-date label {flex:1 1 130px;min-width:0}
 #vesivo-ui .vt-form .vt-quick {margin-top:6px;display:flex;gap:15px}
@@ -252,7 +250,7 @@
 @media(max-width:570px) {
   #vesivo-ui .vs-window:has(.vt-content) {grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr)}
   #vesivo-ui .vs-window:has(.vt-content) .vs-sidebar {padding:6px 12px}
-  #vesivo-ui .vs-window:has(.vt-content) :is(.vs-brand,.vs-toolbar) {display:none}
+  #vesivo-ui .vs-window:has(.vt-content) .vs-brand {display:none}
   #vesivo-ui .vs-main:has(.vt-content) {height:100%}
   #vesivo-ui .vt-content .vs-reka-dialog {padding:18px 17px;max-height:94dvh}
   #vesivo-ui .vt-review {margin-inline:-17px;padding:15px 17px 20px}

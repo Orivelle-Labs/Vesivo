@@ -47,7 +47,7 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
         .iter()
         .take(3)
         .map(|t| {
-            selected(
+            let mut row = selected(
                 t,
                 &[
                     "taskId",
@@ -58,7 +58,11 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
                     "status",
                     "updatedAtMs",
                 ],
-            )
+            );
+            if delegation::managed(t) {
+                row["delegated"] = json!(true);
+            }
+            row
         })
         .collect::<Vec<_>>();
     let mut notes = memories
@@ -207,6 +211,7 @@ impl Service {
                 t["canReconsiderReply"] = json!(true);
             }
             rewrite::present_rewrite(t);
+            self.present_delegation(t, false)?;
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
                 t["imageRequest"] = stage.clone();
@@ -321,6 +326,13 @@ impl Service {
         if !suggestions.is_empty() {
             snapshot["memorySuggestions"] = V::Array(suggestions);
         }
+        let proposed = self.delegation_suggestions(&account)?;
+        if let Some(alert) = self.agent.delegation_alert.borrow().as_ref() {
+            snapshot["delegationAlert"] = alert.clone();
+        }
+        if !proposed.is_empty() {
+            snapshot["delegationSuggestions"] = V::Array(proposed);
+        }
         if !self.agent.organization.status.is_null() {
             snapshot["memoryOrganization"] = self.agent.organization.status.clone();
         }
@@ -351,6 +363,8 @@ impl Service {
         Ok(snapshot)
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.delegation_deliveries.get_mut().clear();
+        self.agent.delegation_resumed_at = 0;
         self.agent.organization = Default::default();
         self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
@@ -425,6 +439,9 @@ impl Service {
         result
     }
     fn agent_cycle(&mut self) -> Result<()> {
+        if self.agent.delegation_resumed_at == 0 {
+            self.agent.delegation_resumed_at = self.now();
+        }
         self.agent.requested = false;
         self.agent.next = None;
         let epoch = self.epoch;
@@ -550,10 +567,15 @@ impl Service {
                 || !t["learning"].is_null()
                 || !t["focusAnalysis"].is_null()
                 || !t["extraction"].is_null()
+                || !t["delegationAnalysis"].is_null()
             {
                 continue;
             }
             let mut t = self.agent_task(s(&t["taskId"]))?;
+            if delegation::managed(&t) {
+                self.tick_delegation(t)?;
+                continue;
+            }
             if t["status"] == "paused" && t["pauseSource"] == "runtime" {
                 t["status"] = json!("queued");
                 remove(&mut t, &["pauseSource"]);
@@ -602,6 +624,9 @@ impl Service {
         }
         if self.continuing(epoch)? {
             self.extract_next(&account)?;
+        }
+        if self.continuing(epoch)? {
+            self.delegation_discover(&account)?;
         }
         if self.continuing(epoch)? {
             let next = self.learning_next(false)?;
@@ -1011,6 +1036,7 @@ impl Service {
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(true)?;
+            self.clear_delegation_discovery()?;
             self.db.execute("DELETE FROM agent_settings WHERE key GLOB 'taskBatch:*'",[])?;
             for mut t in self.a_rows("SELECT task_json FROM agent_tasks", [])? {
                 self.count_missing(&mut t, "task")?;
@@ -1018,6 +1044,7 @@ impl Service {
                     &mut t,
                     &[
                         "review",
+                        "delegation","delegationState","delegationDelivery","delegationAnalysis",
                         "ownerReactions",
                         "reactionResolved",
                         "focusDraft",
@@ -1114,6 +1141,7 @@ impl Service {
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(erase)?;
+            self.clear_delegation_discovery()?;
             self.aset("enabled", &json!(false))?;
             self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'cloudReading:%' OR key LIKE 'taskExtraction:%' OR key LIKE 'taskBatch:%' OR key LIKE 'learning:%'")?;
             for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {

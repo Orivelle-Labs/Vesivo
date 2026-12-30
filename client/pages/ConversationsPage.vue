@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MessageView, MethodMap } from '../../shared/ipc';
+import { useRouter } from 'vue-router';
+import type { DelegationSeed } from '../delegation';
 import FocusDialog from '../components/FocusDialog.vue';
 import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
@@ -20,6 +22,12 @@ import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import { hasTopicDirectory, useTopicDirectory } from '../composables/useTopicDirectory';
 
 const client = useClientStore();
+const router = useRouter();
+async function delegate(seed:DelegationSeed) {
+  client.delegationSeed=seed;
+  try { await router.push({name:'tasks'}); }
+  finally { if (client.delegationSeed===seed) client.delegationSeed=undefined; }
+}
 const ConversationSummary = defineAsyncComponent(()=>import('../components/ConversationSummary.vue'));
 const TopicIndex = defineAsyncComponent(()=>import('../components/TopicIndex.vue'));
 const TopicToolbar = defineAsyncComponent(()=>import('../components/TopicToolbar.vue'));
@@ -448,7 +456,8 @@ async function saveTask() {
       </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
     </section>
-    <FocusFeed v-if="tab==='关注' && !directory.chat" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply" />
+    <FocusFeed v-if="tab==='关注' && !directory.chat" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply"
+      @delegate="x=>delegate({source:{chatId:x.chatId,focusItemId:x.itemId},context:x.title})"/>
     <section v-else class="vc-thread">
       <template v-if="active && chat">
         <header class="detail-title" :class="{'topic-head':directory.chat}" data-tauri-drag-region>
@@ -606,6 +615,8 @@ async function saveTask() {
       <p v-if="titleTooLong" class="vs-field-help">任务名称最多 240 字节。</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
+        <button v-if="capture" type="button" class="vs-button vs-ghost" :disabled="client.busyFor('chat',capture)"
+          @click="delegate({source:{chatId:capture.chatId,messageId:capture.messageId},context:plainMessageText(capture.text || '')})"><Icon name="spark"/>交给青雀</button>
         <button type="button" class="vs-button" @click="capture=undefined">取消</button>
         <button class="vs-button vs-primary" :disabled="client.busyFor('chat', capture) || !title.trim() || titleTooLong">加入</button>
       </div>

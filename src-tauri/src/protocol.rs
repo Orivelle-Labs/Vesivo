@@ -662,6 +662,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
         }
         "tasks.local" => ensure(vesivo_core::valid_local_task_change(p))?,
+        "tasks.delegate" => ensure(vesivo_core::valid_delegation_request(p))?,
         "tasks.create" => {
             fields(
                 p,
@@ -2395,6 +2396,41 @@ mod tests {
         ] {
             assert!(validate_request(&request(method, json!({}))).is_err());
         }
+    }
+    #[test]
+    fn delegation_ipc_accepts_only_the_current_action_and_revision() {
+        let apply = |p| validate_request(&request("tasks.delegate", p)).is_ok();
+        assert!(apply(
+            json!({"action":"plan","instruction":"跟进发布","messageId":"om_fixture","chatId":"oc_fixture"})
+        ));
+        assert!(apply(
+            json!({"action":"confirm","taskId":"work","version":1,"text":"目前进展如何？"})
+        ));
+        assert!(apply(
+            json!({"action":"decline","taskId":"work","version":1})
+        ));
+        for p in [
+            json!({"action":"plan","instruction":"跟进发布","mode":"auto"}),
+            json!({"action":"plan","instruction":"跟进发布","taskId":"work"}),
+            json!({"action":"plan","instruction":"跟进发布","focusItemId":"f1","sourceTaskId":"t1"}),
+            json!({"action":"plan","instruction":"跟进发布","messageId":"om_fixture"}),
+            json!({"action":"plan","instruction":"跟进发布","chatId":"ou_user"}),
+            json!({"action":"confirm","taskId":"work","version":1,"chatId":"oc_other"}),
+            json!({"action":"confirm","taskId":"work","version":1,"toolName":"messages_reply"}),
+            json!({"action":"confirm","taskId":"work","version":1,"text":"a".repeat(4001)}),
+            json!({"action":"confirm","taskId":"work","version":1,"text":"  "}),
+            json!({"action":"answer","taskId":"work","version":1,"note":"ok","text":"批准"}),
+            json!({"action":"approveAll","taskId":"work","version":1}),
+            json!({"action":"pause","taskId":"work","version":-1}),
+        ] {
+            assert!(!apply(p));
+        }
+        let mut r = request(
+            "tasks.delegate",
+            json!({"action":"plan","instruction":"查一下"}),
+        );
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
     }
     #[test]
     fn task_memory_and_approval_ipc_rejects_changed_target_or_hidden_fields() {

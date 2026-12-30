@@ -20,7 +20,26 @@ export interface HumanHandling {
   summary: string;
   reason: string;
 }
+export type DelegationStage = 'planning'|'first'|'clarify'|'observe'|'expand'|'follow'|'waiting'|'decision'|'manual'|'sending'|'completed'|'paused'|'unknown'|'failed';
+export interface DelegationCandidate { chatId:string; reason:string; threadId?:string; messageId?:string }
+export interface DelegationEvent { chatId:string; messageId?:string; threadId?:string; atMs:number; author:string; text:string; clue?:boolean }
+export interface Delegation {
+  confirmed?:boolean;
+  canRecheck?:boolean;
+  needsRefresh?:boolean;
+  canSelectContact?:boolean;
+  stage:DelegationStage;
+  kind?:'notify'|'ask'|'track'|'coordinate';
+  plan?:string; draft?:string; candidates?:DelegationCandidate[];
+  reminderLimit?:number; reminderIntervalMinutes?:number;
+  originalDue?:string; estimate?:string; blocker?:string; summary?:string;
+  events?:DelegationEvent[]; originChatId?:string; contacts?:{chatId:string;threadId?:string}[];
+}
+export interface DelegationSuggestion {
+  suggestionId:string;chatId:string;messageId:string;title:string;reason:string;instruction:string;atMs:number
+}
 export interface AgentTask {
+  delegation?:Delegation;
   threadId?:string;
   rewriting?:boolean;
   humanHandling?:HumanHandling;
@@ -58,7 +77,7 @@ export interface AgentApproval {callId?:string;canRecheck?:boolean;previousDraft
 export interface SummaryProposal {memoryId:string; category:MemoryCategory; indices:number[]}
 export interface SummaryResult {id:string; chatId:string; status:TaskStatus; reason:string|null; proposals:SummaryProposal[]}
 export interface LearningConfig {conversation?:SummaryResult;generation?:string;includeImages?:boolean;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;deferredImageSamples?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
-export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'>;
+export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'> & {delegated?:true};
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
 export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto'; cloudDocuments?: boolean };
@@ -82,7 +101,10 @@ export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'threadId' 
   | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'questionKind' | 'suggestions' | 'renewedAtMs' | 'ownerReview' | 'mentionsAll'
   | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources' | 'cloudDocuments' | 'rewriting'>
   & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};
-export interface AgentSnapshot {memoryOrganization?:MemoryOrganizationRun;memorySuggestions?:MemorySuggestion[];workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
+export interface AgentSnapshot {
+  delegationSuggestions?:DelegationSuggestion[];
+  delegationAlert?:{taskId:string;kind:'progress'|'attention'|'done'};
+  memoryOrganization?:MemoryOrganizationRun;memorySuggestions?:MemorySuggestion[];workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
 export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}

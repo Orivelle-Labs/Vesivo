@@ -398,6 +398,18 @@ impl Service {
             )?;
             tools.clear();
         }
+        if let Some(job) = t.get("delegationAnalysis") {
+            allow(
+                images.is_empty()
+                    && !staged
+                    && items(messages).len() == 2
+                    && is_delegation_prompt(s(&messages[0]["content"]))
+                    && job["promptHash"] == text_hash(&messages[0]["content"])
+                    && job["inputHash"] == text_hash(&messages[1]["content"]),
+                "委托分析输入已变化。",
+            )?;
+            tools.clear();
+        }
         if !t["extraction"].is_null() {
             allow(
                 images.is_empty()

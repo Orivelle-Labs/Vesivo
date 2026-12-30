@@ -107,9 +107,25 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 11
+        results.len() + 12
     );
     for (m, parameters) in [
+        (
+            "tasks.delegate",
+            json!([
+                "action",
+                "instruction",
+                "chatId",
+                "messageId",
+                "focusItemId",
+                "sourceTaskId",
+                "suggestionId",
+                "taskId",
+                "version",
+                "text",
+                "note"
+            ]),
+        ),
         ("reading.mentions", json!(["enabled"])),
         (
             "data.topics",
