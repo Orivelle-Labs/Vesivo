@@ -86,6 +86,7 @@ function prompt(row:ConversationItem) {
   if (reaction) return reactionLabel(reaction.arguments.emojiType);
   if (reply(row)) return client.replyEdits[row.key]?.body ?? String((row.approval ?? row.heldDraft)?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
   if (row.approval) return row.approval.reason;
+  if (row.review?.kind==='human') return row.task?.humanHandling?.summary || row.summary;
   if (row.review?.kind === 'question') return client.decisionNotes[row.key] || row.summary;
   return row.summary;
 }
@@ -163,7 +164,7 @@ async function complete() {
                   <div class="proposal">
                     <div>
                       <div class="cap">
-                        <Icon :name="reply(r) || reactionFor(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
+                        <Icon :name="reply(r) || reactionFor(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner' || r.review?.kind==='human'?'hand':'decision'"/>
                         {{reactionFor(r)?'建议表情回应':reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
                       </div>
                       <p :title="reactionFor(r) ? String(reactionFor(r)?.arguments.emojiType) : undefined">{{prompt(r)}}</p>

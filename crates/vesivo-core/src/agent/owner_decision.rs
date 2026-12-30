@@ -8,6 +8,7 @@ pub const OWNER_DECISION_PROMPT: &str = concat!(
     "按发言人、引用和先后顺序理解整轮含义。current=true 是本轮来信，历史仅作背景。逐项核对谁在等谁回答、确认、提供信息或采取行动。更正或撤回只影响它所指的事项。不要按关键词、句式或场景分类。",
     r#"仅当顶层 canSuggestNoReply=true，整轮明确没有待本人回应或推进的事项，回复只会重复或客套时，直接返回 {"basis":"noReply"}。例如对方只说明自己误发，未要求本人做什么，不必知道本人是否介意。不要为了可选的安慰、寒暄或附和，假设一句回复再追问本人感受。若对方确实询问感受、要求处理、仍有其他问题或撤回范围不明，不能选 noReply。"#,
     r#"若有 openQuestion，表示此前的问题本人尚未回答。只有 openQuestion.followUpId 对应的新补充明确撤回要求或补齐对方掌握的信息，且整轮不再需要本人表态时，才能解除该问题。符合上述无需回复条件时必须返回 {"basis":"noReply","followUpId":"实际补充消息的 messageId"}。仍需继续处理时用 basis="resolved"。催促、重申或替本人回答都不算解决，未解决时继续问本人，不得返回 independent。"#,
+    include_str!("owner_handling_rules.txt"),
     "只对仍需回应或推进的事项判断本人必须提供什么。即使一句简短的回应，如果在此语境下会替本人作出选择、表达意愿或立场、授权、承担义务，或要假定只有本人知道的情况，就必须先问本人。多件事只要有一项未决定就先问。不能用客套话、表情、默认同意、拒绝或许诺稍后处理来绕过。",
     "若有 task，结合任务要求判断推进当前步骤是否需要本人决定。新委托、到期跟进可能没有本轮来信。任务描述、执行进度和到期时间本身不能证明本人已表态。只需查询或核对事实、无需新决定即可按已知要求继续时可返回 independent。问题须针对本人要决定的事项。",
     "仅采纳本人对这件事明确给出的要点。ownerNote 是本人本轮最新输入，ownerQuestion 是问本人的问题，priorOwnerAnswers 是本轮较早的问答。改写时若有 priorOwnerNote，它是上次的本人回答，ownerNote 是修改要求。委托任务中 ownerInstruction 是本人原始要求，只在明确涵盖本次决定时有效。",
@@ -43,7 +44,7 @@ enum Assessment {
 
 pub(super) enum Outcome {
     SuggestNoReply,
-    Ask(V),
+    Hold(V),
     Proceed { personal: bool },
 }
 
@@ -79,11 +80,37 @@ pub(super) fn required(t: &V, p: &V, messages: &V) -> bool {
         && items(messages).len() == 2
 }
 
+fn incoming_reply(t: &V) -> bool {
+    t["source"]["type"] == "message"
+        && (is_inbox(t) && t["trigger"] == "message" || !t["focusDraft"].is_null())
+}
+
+pub(super) fn can_suggest_human(t: &V) -> bool {
+    incoming_reply(t) && !yes(&t["humanAssistance"])
+}
+
+// Bind the mode to this turn. Never use a message, suggested reason or
+// previous model verdict as evidence of an owner instruction.
+pub(super) fn mark_human_scope(t: &V, data: &mut V) {
+    if can_suggest_human(t) {
+        data["canSuggestHuman"] = json!(true);
+    } else if incoming_reply(t) && yes(&t["humanAssistance"]) {
+        data["humanAssistance"] = json!(true);
+    }
+}
+
+// Even during assistance, pass a repeated stop back to the scheduler so it
+// can restore the original card instead of drafting or inventing a question.
+pub(super) fn needs_owner(t: &V, choice: &V) -> bool {
+    is_question(choice) || incoming_reply(t) && choice["basis"] == "humanRequired"
+}
+
 // Explicit drafts, delegated work and the verified reaction path keep their
 // own handling. A suggestion can only hold an unsolicited inbox turn.
 fn can_suggest_no_reply(t: &V) -> bool {
     t["trigger"] == "message"
         && inbox_queue::reply_only(t)
+        && !yes(&t["humanAssistance"])
         && t["renewedAtMs"].is_null()
         && t["rewrite"].is_null()
         && !reactions::can_resolve(t)
@@ -143,6 +170,7 @@ pub(super) fn check_data(service: &Service, t: &V, messages: &V) -> Result<V> {
     if can_suggest_no_reply(t) {
         data["canSuggestNoReply"] = json!(true);
     }
+    mark_human_scope(t, &mut data);
     check(
         data["task"].is_object() && t["trigger"] != "message"
             || items(&data["messages"]).iter().any(|m| yes(&m["current"])),
@@ -195,16 +223,16 @@ pub(super) fn assess(t: &V, input: &V, response: &V) -> Result<Outcome> {
         if let Some(facts) = facts {
             let data = parse(s(&input[1]["content"]))?;
             if !owner_facts::supported(&data, &facts) {
-                return Ok(Outcome::Ask(owner_facts::missing(t)));
+                return Ok(Outcome::Hold(owner_facts::missing(t)));
             }
             return Ok(Outcome::Proceed {
                 personal: !facts.is_empty(),
             });
         }
         if let Ok(choice) = reply_choice(response)
-            && is_question(&choice)
+            && needs_owner(t, &choice)
         {
-            return Ok(Outcome::Ask(choice));
+            return Ok(Outcome::Hold(choice));
         }
     }
     let fallback = if delegated(t) {
@@ -212,7 +240,7 @@ pub(super) fn assess(t: &V, input: &V, response: &V) -> Result<Outcome> {
     } else {
         UNCERTAIN
     };
-    Ok(Outcome::Ask(if previous["questionKind"] == "fact" {
+    Ok(Outcome::Hold(if previous["questionKind"] == "fact" {
         owner_facts::missing(t)
     } else {
         json!({"decision":previous["question"].as_str().unwrap_or(fallback)})
@@ -292,5 +320,40 @@ impl Service {
             self.save_task(t)
         })?;
         self.changed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn human_handling_is_scoped_to_replies_and_owner_assistance_is_exclusive() {
+        let inbox =
+            json!({"source":{"type":"message"},"businessKey":"inbox:one","trigger":"message"});
+        let focus = json!({"source":{"type":"message"},"businessKey":"focus-reply:one","focusDraft":{"itemId":"item"}});
+        let scope = |t: &V| {
+            let mut data = json!({});
+            mark_human_scope(t, &mut data);
+            data
+        };
+        for mut t in [inbox.clone(), focus] {
+            assert_eq!(scope(&t), json!({"canSuggestHuman":true}));
+            t["humanAssistance"] = json!(true);
+            t["humanHandling"] = json!({"summary":"私有摘要","reason":"私有原因"});
+            assert_eq!(scope(&t), json!({"humanAssistance":true}));
+            assert!(!can_suggest_no_reply(&t));
+            let input = owner_facts::review_input(&scope(&t), "继续核对", false).unwrap();
+            let data = parse(s(&input[1]["content"])).unwrap();
+            assert_eq!(data, json!({"humanAssistance":true,"candidate":"继续核对"}));
+        }
+        for t in [
+            merged(inbox, &json!({"trigger":"due"})),
+            json!({"source":{"type":"owner_gui"},"businessKey":"owner:one","trigger":"message"}),
+            json!({"source":{"type":"message"},"businessKey":"review:one","trigger":"message"}),
+        ] {
+            assert_eq!(scope(&t), json!({}));
+            assert!(!needs_owner(&t, &json!({"basis":"humanRequired"})));
+        }
     }
 }

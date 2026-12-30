@@ -458,7 +458,7 @@ impl Service {
             }
             "tasks.inbox" => {
                 self.agent_tx(|| self.inbox_action(p))?;
-                if p["action"] == "track" {
+                if !one_of(&p["action"], &["answer", "redraft"]) {
                     // This owner action is entirely local, even when the agent is paused.
                     self.changed()?;
                     return Ok(V::Null);
@@ -686,6 +686,10 @@ impl Service {
             return self.reconcile_task(t);
         }
         allow(
+            !human_handling::active(&t),
+            "请在待处理会话中确认本人事项。",
+        )?;
+        allow(
             p["action"] != "resume" || !t["question"].is_string() || t["status"] == "paused",
             "请先回答本轮问题。",
         )?;
@@ -750,7 +754,9 @@ impl Service {
                 && match action {
                     "answer" => text(&p["note"], 1000),
                     "track" => text(&p["note"], 240),
-                    "redraft" | "save" | "dismiss" | "takeover" | "replied" => p["note"] == "",
+                    "redraft" | "save" | "dismiss" | "takeover" | "replied" | "handled" => {
+                        p["note"] == ""
+                    }
                     _ => false,
                 },
             "操作无效。",
@@ -758,6 +764,7 @@ impl Service {
         self.local_owner()?;
         let mut t = self.current_task(id)?;
         let answering = action == "answer" && text(&t["question"], 1000);
+        let human = human_handling::active(&t);
         let delegated =
             owner_decision::delegated(&t) && answering && t["status"] == "waiting_owner";
         check(
@@ -781,7 +788,15 @@ impl Service {
             "conflict",
             "这条消息已处理。",
         )?;
+        if human && action == "takeover" {
+            t["humanAccepted"] = json!(true);
+            return self.return_to_human(&mut t, false);
+        }
+        let resume_edit = human_handling::held(&t)
+            && t["rewrite"].is_object()
+            && matches!(action, "answer" | "redraft");
         if action == "answer" || action == "redraft" {
+            allow(!yes(&t["humanReplied"]), "这条回复已发送并核验。")?;
             allow(
                 action != "redraft" || !t["question"].is_string(),
                 "请先选择或填写你的决定。",
@@ -807,6 +822,17 @@ impl Service {
                 self.renew_unsent_reply(&mut t)?;
                 t["renewedAtMs"] = json!(self.now());
             }
+            if human {
+                t["humanAssistance"] = json!(true);
+                if resume_edit {
+                    let counter = if action == "answer" {
+                        "answerCount"
+                    } else {
+                        "reviewSteps"
+                    };
+                    inc(&mut t["rewrite"], counter, 1);
+                }
+            }
             if answering {
                 owner_decision::record_question(&mut t);
                 if t["rewrite"].is_object() {
@@ -826,7 +852,26 @@ impl Service {
                         selected(&t, &["taskId", "chatId", "incoming", "source", "title"]);
                     self.present_incoming(std::iter::once(&mut copy))?;
                     self.save_commitment(&copy, s(&p["note"]).trim(), true)?;
-                    "已转为任务，未发送回复"
+                    if yes(&t["humanReplied"]) {
+                        "已回复，事项已转为任务"
+                    } else if human {
+                        "已转为任务"
+                    } else {
+                        "已转为任务，未发送回复"
+                    }
+                }
+                "handled" => {
+                    check(
+                        human_handling::held(&t)
+                            && t["status"] == "waiting_owner"
+                            && one_of(&t["ownerReview"], &["human", "handling"]),
+                        "conflict",
+                        "来信已更新，请重新查看。",
+                    )?;
+                    t["result"]["summary"] = json!("本人确认已处理。");
+                    t["result"]["evidence"]["confirmedBy"] = json!("owner_gui");
+                    t["result"]["evidence"]["confirmedAtMs"] = json!(self.now());
+                    "本人已处理"
                 }
                 "replied" => {
                     check(
@@ -837,9 +882,28 @@ impl Service {
                     "本人已回复"
                 }
                 "takeover" => "已接管",
+                "dismiss" if human => "无需处理",
                 _ => "本人确认无需处理",
             };
-            extend(&mut t, json!({"status":"cancelled","reason":reason}))
+            let status = if action == "handled" {
+                "completed"
+            } else {
+                "cancelled"
+            };
+            extend(&mut t, json!({"status":status,"reason":reason}));
+            if human {
+                remove(
+                    &mut t,
+                    &[
+                        "humanAssistance",
+                        "humanAccepted",
+                        "ownerReview",
+                        "ownerNote",
+                        "ownerQuestion",
+                        "priorOwnerAnswers",
+                    ],
+                );
+            }
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
@@ -847,7 +911,7 @@ impl Service {
             &mut t,
             &["question", "questionKind", "suggestions", "autoRuleId"],
         );
-        if !answering {
+        if !answering && !resume_edit {
             remove(&mut t, &["rewrite"]);
         }
         // Dismissing a turn may confirm that the owner's *actual* reaction

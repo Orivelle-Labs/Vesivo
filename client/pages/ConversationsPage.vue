@@ -188,6 +188,7 @@ const subtitle = computed(() => {
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   if (!client.modelReady) return '模型未就绪';
   if (!policy.value.modelConsent || policy.value.modelFingerprint!==client.snapshot.model?.fingerprint) return '待确认模型授权';
+  if (reviewing.value && task.value?.humanHandling) return '本轮不会自动发送';
   const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
   if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
   if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';

@@ -12,6 +12,9 @@ pub(super) fn present_rewrite(t: &mut V) {
             "ownerQuestion",
             "priorOwnerAnswers",
             "requiresOwnerFact",
+            "humanAccepted",
+            "humanAssistance",
+            "humanFollowUps",
         ],
     );
     if t.get("rewrite").is_some() {
@@ -70,10 +73,11 @@ impl Service {
                 && a["policyId"] == p["policyId"]
                 && a["policyVersion"] == p["version"]
                 && a["digest"] == call_digest("messages_reply", args)
-                // Every answer to a clarification advances the same private
-                // rewrite by one version. No other transition may rebind it.
+                // Only an answer or a private human review of this same
+                // edit can advance its version without changing its source.
                 && n(&a["informationVersion"]).checked_add(1)
-                    .and_then(|v| v.checked_add(n(&revision["answerCount"]))) == t["informationVersion"].as_i64()
+                    .and_then(|v| v.checked_add(n(&revision["answerCount"])))
+                    .and_then(|v| v.checked_add(n(&revision["reviewSteps"]))) == t["informationVersion"].as_i64()
                 && draft_for_review(t)
                 && reply_draft(t, p)
                 && contains(&p["actions"], "reply")

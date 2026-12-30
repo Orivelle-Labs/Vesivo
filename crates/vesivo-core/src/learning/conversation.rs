@@ -582,11 +582,14 @@ impl Service {
                     continue;
                 }
                 let evidence: Vec<_> = note.indices.iter().map(|&i| &ids[i]).collect();
-                let proposal = merged(note.body.clone(), &json!({
+                let mut proposal = merged(note.body.clone(), &json!({
                     "accountKey":job["accountKey"], "chatId":job["chatId"],
                     "category":note.category,
                     "source":{"type":"conversation_summary","taskId":job["taskId"],"messageIds":evidence}
                 }));
+                if note.personal_handling {
+                    proposal["source"]["personalHandling"] = json!(true);
+                }
                 // Different wording may resolve to the same pending note.
                 // learning_proposal already requires the exact same citations.
                 if let Some(id) = self.learning_proposal(&proposal)?
@@ -616,6 +619,7 @@ pub(crate) struct SummaryNote {
     pub category: &'static str,
     pub body: V,
     pub indices: Vec<usize>,
+    personal_handling: bool,
 }
 
 fn evidence_indices(values: &V, count: usize) -> Option<Vec<usize>> {
@@ -653,6 +657,7 @@ pub(crate) fn review_notes(content: &str, data: &V) -> Option<Vec<SummaryNote>> 
                 category,
                 body: json!({"text":s(value).trim()}),
                 indices: vec![0],
+                personal_handling: false,
             });
         }
     }
@@ -669,6 +674,11 @@ pub(crate) fn summary_notes(content: &str, messages: &[V]) -> Option<Vec<Summary
     let mut seen = HashSet::new();
     let mut preference = false;
     for note in notes {
+        let personal_handling =
+            note["category"] == "preference" && note.get("handlingProof").is_some();
+        if personal_handling && !handling::supported(note, messages, true) {
+            continue;
+        }
         let indices = evidence_indices(&note["indices"], messages.len())?;
         let sources: Vec<_> = indices.iter().map(|&i| &messages[i]).collect();
         let (category, body) = match s(&note["category"]) {
@@ -680,7 +690,9 @@ pub(crate) fn summary_notes(content: &str, messages: &[V]) -> Option<Vec<Summary
             "knowledge" => ("knowledge", knowledge::draft(note, &sources, false)?),
             "preference"
                 if !preference
-                    && exact(note, &["category", "text", "indices"])
+                    && (exact(note, &["category", "text", "indices"])
+                        || personal_handling
+                            && exact(note, &["category", "text", "indices", "handlingProof"]))
                     && nonempty_text(&note["text"], 600)
                     && !s(&note["text"]).contains(['\r', '\n']) =>
             {
@@ -697,6 +709,7 @@ pub(crate) fn summary_notes(content: &str, messages: &[V]) -> Option<Vec<Summary
                 category,
                 body,
                 indices,
+                personal_handling,
             });
         }
     }

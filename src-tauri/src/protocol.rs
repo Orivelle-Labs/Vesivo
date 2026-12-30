@@ -737,9 +737,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && match p["action"].as_str() {
                         Some("answer") => text(&p["note"], 1000),
                         Some("track") => text(&p["note"], 240),
-                        Some("save" | "dismiss" | "redraft" | "takeover" | "replied") => {
-                            p["note"] == ""
-                        }
+                        Some(
+                            "save" | "dismiss" | "redraft" | "takeover" | "replied" | "handled",
+                        ) => p["note"] == "",
                         _ => false,
                     },
             )?;
@@ -1873,11 +1873,16 @@ mod tests {
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})
         ));
-        for (note, accepted) in [("", true), ("send", false)] {
+        for (action, note, accepted) in [
+            ("replied", "", true),
+            ("replied", "send", false),
+            ("handled", "", true),
+            ("handled", "send", false),
+        ] {
             assert_eq!(
                 valid(
                     "tasks.inbox",
-                    json!({"taskId":"work1","version":2,"action":"replied","note":note})
+                    json!({"taskId":"work1","version":2,"action":action,"note":note})
                 ),
                 accepted
             );

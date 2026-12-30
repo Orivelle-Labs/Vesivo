@@ -14,9 +14,17 @@ export interface CloudSource {
   messageId:string; title?:string; url:string; type:string; status:string;
   characters?:number; note?:string; sameAs?:number;
 }
+export interface HumanHandling {
+  kind: 'physicalAction' | 'ownerVerification' | 'personalAuthority' | 'liveContact' | 'personalExpression' | 'sensitiveJudgment';
+  necessity: 'required' | 'recommended';
+  summary: string;
+  reason: string;
+}
 export interface AgentTask {
   threadId?:string;
   rewriting?:boolean;
+  humanHandling?:HumanHandling;
+  humanReplied?:boolean;
   cloudDocuments?:CloudSource[];
   localVersion?:string; legacyCandidate?:boolean; note?:string; sourceMessages?:TaskMessage[];
   imageSources?:string[];handledClosed?:string;pendingCalls?:unknown[];pauseSource?:string;incoming?:string;question?:string;questionKind?:'fact';suggestions?:string[];renewedAtMs?:number;ownerReview?:string;mentionsAll?:boolean;informationVersion?:number;localOnly?:boolean;lastProgress?:string;dueDay?:string|null;owner?:string;review?:{incoming?:string;draft:string;actual:string;messageId?:string|null;origin:string};taskId:string;accountKey:string;chatId:string;businessKey:string;title:string;instruction:string;completionCriteria:string;source:{type:'owner_gui'|'message';messageIds:string[]};status:TaskStatus;reason:string|null;dueAtMs:number|null;createdAtMs:number;updatedAtMs:number;steps:TaskStep[];result:unknown;usage:AgentUsage;bodyDeleted?:boolean}
@@ -67,6 +75,7 @@ export type FocusAction = 'seen'|'track'|'ignore'|'restore'|'useful'|'irrelevant
 export type FocusPage = { items:FocusItem[];more:boolean;days:string[] };
 export type FocusSource = {item:FocusItem;messages:{messageId:string;createTimeMs:number;sender:string;text:string;truncated:boolean}[]};
 export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'threadId' | 'businessKey' | 'source' | 'updatedAtMs'
+  | 'humanHandling' | 'humanReplied'
   | 'informationVersion' | 'status' | 'reason' | 'incoming' | 'question' | 'questionKind' | 'suggestions' | 'renewedAtMs' | 'ownerReview' | 'mentionsAll'
   | 'pendingCalls' | 'pauseSource' | 'bodyDeleted' | 'handledClosed' | 'imageSources' | 'cloudDocuments' | 'rewriting'>
   & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};

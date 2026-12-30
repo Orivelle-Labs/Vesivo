@@ -338,6 +338,10 @@ impl Service {
             {
                 continue;
             }
+            if human_handling::active(&t) {
+                self.return_to_human(&mut t, false)?;
+                continue;
+            }
             extend(
                 &mut t,
                 json!({"pendingCalls":[],"documentEvidence":{},"updatedAtMs":self.now()}),
@@ -475,6 +479,15 @@ impl Service {
                 }
                 let id = s(&t["taskId"]).to_owned();
                 remove(&mut t, &["autoRuleId"]);
+                if human_handling::active(&t) {
+                    // Speaking can supersede the unsent text, but says
+                    // nothing about completion of the separate real work.
+                    if !human_handling::held(&t) || t["rewrite"].is_object() {
+                        self.return_to_human(&mut t, false)?;
+                        changed = true;
+                    }
+                    continue;
+                }
                 if !conversation {
                     // A delegated task can itself be waiting for a message.
                     // Drop the draft, keep the task, its due date and receipts.

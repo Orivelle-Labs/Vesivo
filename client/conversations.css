@@ -234,6 +234,12 @@
 #vesivo-ui .vc .review-status .editor-title strong {overflow-wrap:anywhere;line-height:1.5;font-weight:550}
 #vesivo-ui .vc .review-status .editor-title svg,#vesivo-ui .vc .review-status .editor-title .plain {flex:none}
 #vesivo-ui .vc .review-status textarea {height:49px;font-size:14.5px}
+#vesivo-ui .vc .human-review .editor-title {flex-wrap:wrap}
+#vesivo-ui .vc .human-review .editor-title .plain:last-child {margin-right:0}
+#vesivo-ui .vc .human-reason {display:grid;gap:4px;line-height:1.55;overflow-wrap:anywhere;margin-bottom:13px}
+#vesivo-ui .vc .human-reason p {margin:0;color:var(--ink);font-size:14px}
+#vesivo-ui .vc .human-reason p+p {color:var(--secondary);font-size:13px}
+#vesivo-ui .vc .assisted-hint {margin:4px 0 10px;color:var(--secondary);font-size:12.5px;line-height:1.55}
 #vesivo-ui .vc .done {min-height:76px;border-radius:12px;padding:16px 20px;background:var(--soft);color:var(--secondary);font-size:14px;gap:10px}
 #vesivo-ui .vc .done svg {color:var(--green)}
 #vesivo-ui .vc .drafting {background:var(--tint)}

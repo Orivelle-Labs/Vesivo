@@ -338,6 +338,66 @@ fn a_new_watched_item_after_owner_speech_can_be_drafted_without_enabling_auto_se
 }
 
 #[test]
+fn human_handling_keeps_the_watched_request_when_a_new_update_retires_assistance() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_check",
+        "P0 INC-426 需要本人核验",
+        json!({}),
+    );
+    let item = active(&mut v, GROUP);
+    h.decide(answer(r#"{"basis":"humanRequired","kind":"ownerVerification","necessity":"required","summary":"请核验发布检查项","reason":"需要你亲自查看发布记录。"}"#));
+    act(&mut v, &item, "draft");
+    v.agent_tick().unwrap();
+    let t = first(&v);
+    assert_eq!(t["ownerReview"], "human", "{t}");
+    assert_eq!(t["focusDraft"]["target"], "om_check");
+    denied(&mut v, &item, "draft");
+    let action = |t: &V, name: &str| {
+        json!({"taskId":t["taskId"],
+        "version":t["informationVersion"],"action":name,"note":""})
+    };
+    call(&mut v, "tasks.inbox", action(&t, "takeover"));
+    let accepted = v.agent_task(s(&t["taskId"])).unwrap();
+    h.push(answer("请把记录链接发来。"));
+    call(&mut v, "tasks.inbox", action(&accepted, "redraft"));
+    v.agent_tick().unwrap();
+    let old = approval(&v);
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_new",
+        "P0 INC-426 检查有更新",
+        json!({"summary":"新增一项待核验记录"}),
+    );
+    let held = v.agent_task(s(&t["taskId"])).unwrap();
+    assert_eq!(held["ownerReview"], "handling");
+    assert_eq!(held["humanHandling"], t["humanHandling"]);
+    assert_eq!(held["focusDraft"], t["focusDraft"]);
+    assert_eq!(held["source"], t["source"]);
+    assert_eq!(
+        request(
+            &mut v,
+            "approvals.decide",
+            json!({"approvalId":old["approvalId"],
+        "decision":"approve"})
+        )["ok"],
+        false
+    );
+    call(&mut v, "tasks.inbox", action(&held, "handled"));
+    assert_eq!(
+        v.agent_task(s(&t["taskId"])).unwrap()["status"],
+        "completed"
+    );
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn speaking_in_a_watched_group_retires_the_draft_but_keeps_the_analysis_batch() {
     let (_dir, h, mut v) = setup();
     watch(&mut v, GROUP);

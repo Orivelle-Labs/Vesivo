@@ -96,6 +96,10 @@ impl Service {
         self.progress()
     }
     pub(super) fn review_verified(&mut self, t: &V, op: &V, p: &V) -> Result<()> {
+        self.agent.requested |= self.queue_verified_review(t, op, p)?;
+        Ok(())
+    }
+    pub(super) fn queue_verified_review(&self, t: &V, op: &V, p: &V) -> Result<bool> {
         if op["toolName"] != "messages_reply"
             || op["status"] != "verified"
             || s(&op["arguments"]["text"]).is_empty()
@@ -103,7 +107,7 @@ impl Service {
             || p["version"] != op["policyVersion"]
             || p["policyId"] != op["policyId"]
         {
-            return Ok(());
+            return Ok(false);
         }
         let account = s(&t["accountKey"]);
         let chat = s(&t["chatId"]);
@@ -134,17 +138,18 @@ impl Service {
                 && a["turn"] == reply_turn(t)
                 && a["status"] == "approved"
         }) else {
-            return Ok(());
+            return Ok(false);
         };
         let at = n(&op["createdAtMs"]);
         if self.learning_active(p, at)? {
-            return self.learning_add(
+            self.learning_add(
                 p,
                 "edit",
                 s(&op["operationId"]),
                 at,
                 Some(s(&a["approvalId"])),
-            );
+            )?;
+            return Ok(false);
         }
         let key = format!("review:{}", s(&a["approvalId"]));
         if self
@@ -152,7 +157,7 @@ impl Service {
             .iter()
             .any(|t| t["businessKey"] == key)
         {
-            return Ok(());
+            return Ok(false);
         }
         let draft = no_marker(&a["draft"]);
         let actual = no_marker(&op["arguments"]["text"]);
@@ -160,7 +165,7 @@ impl Service {
             || !valid_reply_text(&op["arguments"]["text"])
             || draft == actual
         {
-            return Ok(());
+            return Ok(false);
         }
         self.agent_tx(|| {
             let mut job=self.new_task(&json!({"chatId":chat,"businessKey":key,"title":"回复复盘","instruction":"对照草稿与本人回复，提炼可复用的知识和个人偏好。","completionCriteria":"生成待确认的记忆建议。","source":{"type":"message","messageIds":[]}}))?;
@@ -171,8 +176,7 @@ impl Service {
             }
             self.save_task(&job)
         })?;
-        self.agent.requested = true;
-        Ok(())
+        Ok(true)
     }
     fn review_source(&self, t: &V, p: &V) -> Result<Vec<(String, V)>> {
         let r = &t["review"];
@@ -361,6 +365,14 @@ impl Service {
                 || item.is_some_and(|id| t["focusDraft"]["itemId"] != id)
                 || self.uncertain(s(&t["taskId"]))?
             {
+                continue;
+            }
+            if human_handling::active(&t) && matches!(change, FocusUpdate::Review(_)) {
+                // A new watch summary must not replace the owner's original
+                // request or let it be redrafted against a different target.
+                if !human_handling::held(&t) || t["rewrite"].is_object() {
+                    self.return_to_human(&mut t, false)?;
+                }
                 continue;
             }
             self.invalidate(a, chat, Some(s(&t["taskId"])))?;

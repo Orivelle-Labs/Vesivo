@@ -218,6 +218,15 @@ impl Service {
     pub(super) fn authorize_tool(&self, t: &V, name: &str, args: &V, expected: &V) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
         allow(
+            !human_handling::active(t)
+                || yes(&t["humanAssistance"])
+                    && !yes(&t["humanReplied"])
+                    && name == "messages_reply"
+                    && draft_for_review(t)
+                    && t["autoRuleId"].is_null(),
+            "本人处理的事项只能辅助起草，发送前需确认。",
+        )?;
+        allow(
             !reply_action(name) || t["question"].is_null(),
             "请先回答本轮问题。",
         )?;
@@ -861,6 +870,9 @@ impl Service {
                 json!({"status":"paused","reason":"本人未批准此动作，任务已暂停。","pauseSource":"owner"}),
             );
             if reply_action(s(&a["toolName"])) && (is_inbox(&t) || !t["focusDraft"].is_null()) {
+                if human_handling::active(&t) {
+                    return self.return_to_human(&mut t, false);
+                }
                 hold_for_owner(
                     &mut t,
                     "declined",

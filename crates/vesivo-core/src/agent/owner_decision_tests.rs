@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "owner_fact_tests.rs"]
 mod facts;
+#[path = "human_handling_tests.rs"]
+mod human_handling_tests;
 
 const QUESTION: &str =
     r#"{"decision":"这次你希望怎么安排？","suggestions":["先保留原状","采用新方案","暂不决定"]}"#;

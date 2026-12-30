@@ -160,6 +160,36 @@ impl Service {
         })?;
         self.changed()
     }
+    // Commit the write and the still-open human work together. A crash
+    // before this savepoint commits leaves an uncertain write for readback,
+    // never a completed task or a second chance to dispatch it.
+    fn record_assisted_reply(&mut self, t: &mut V, p: &V, op: &V, result: &V) -> Result<()> {
+        let id = s(&op["operationId"]);
+        let queued = self.agent_tx(|| {
+            self.finish_operation(id, "verified", result)?;
+            let queued = self.queue_verified_review(t, &self.agent_operation(id)?, p)?;
+            if let Some(call) = items(&t["pendingCalls"]).iter().find(|c| matches_op(c, op)) {
+                let call_id = s(&call["id"]).to_owned();
+                step_result(
+                    t,
+                    &call_id,
+                    "completed",
+                    Some(self.now()),
+                    summary("messages_reply", "verified"),
+                    result,
+                )?;
+            }
+            extend(
+                t,
+                json!({"humanReplied":true,
+                "result":{"summary":"辅助回复已发送并核验。","evidence":{"operationIds":[id]}}}),
+            );
+            self.return_to_human(t, false)?;
+            Ok(queued)
+        })?;
+        self.agent.requested |= queued;
+        self.changed()
+    }
     fn finish_tool(&self, t: &mut V, call: &V, result: &V) -> Result<()> {
         let mut messages = self.a_context(s(&t["taskId"]))?;
         push(
@@ -257,6 +287,10 @@ impl Service {
                     self.complete_reaction(t, &op, &op["result"])?;
                     return Ok(true);
                 }
+                "verified" if name == "messages_reply" && human_handling::active(t) => {
+                    self.record_assisted_reply(t, p, &op, &op["result"])?;
+                    return Ok(true);
+                }
                 "verified" => {
                     self.finish_tool(t, call, &op["result"])?;
                     return Ok(false);
@@ -349,6 +383,10 @@ impl Service {
             };
             if name == "messages_react" && status == "verified" {
                 self.complete_reaction(t, &op, &result)?;
+                return Ok(true);
+            }
+            if name == "messages_reply" && status == "verified" && human_handling::active(t) {
+                self.record_assisted_reply(t, p, &op, &result)?;
                 return Ok(true);
             }
             // A stopped reaction proposal cannot be resumed. Do not retain a
@@ -520,7 +558,9 @@ impl Service {
             "tasks_update" => {
                 let mut target = self.current_task(s(&args["taskId"]))?;
                 allow(
-                    target["question"].is_null() && target["openQuestion"].is_null(),
+                    target["question"].is_null()
+                        && target["openQuestion"].is_null()
+                        && !human_handling::active(&target),
                     "这项任务仍在等待本人决定。",
                 )?;
                 allow(
@@ -704,6 +744,13 @@ impl Service {
             if verified {
                 if op["toolName"] == "messages_react" {
                     return self.complete_reaction(&mut task, &op, &result);
+                }
+                if op["toolName"] == "messages_reply"
+                    && human_handling::active(&task)
+                    && !terminal
+                    && !yes(&task["bodyDeleted"])
+                {
+                    return self.record_assisted_reply(&mut task, &p, &op, &result);
                 }
                 self.finish_operation(&op_id, "verified", &result)?;
                 self.review_verified(&task, &self.agent_operation(&op_id)?, &p)?;
