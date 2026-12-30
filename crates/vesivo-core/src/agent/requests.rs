@@ -780,6 +780,7 @@ impl Service {
             "请在委托详情中处理。",
         )?;
         let answering = action == "answer" && text(&t["question"], 1000);
+        let fact_answer = answering && t["questionKind"] == "fact";
         let reconsider = answering && owner_decision::may_reconsider(&t);
         let human = human_handling::active(&t);
         let delegated =
@@ -931,11 +932,14 @@ impl Service {
                 "questionKind",
                 "suggestions",
                 "decisionAnswerVersion",
+                "factAnswerVersion",
                 "autoRuleId",
             ],
         );
         if reconsider {
             t["decisionAnswerVersion"] = t["informationVersion"].clone();
+        } else if fact_answer {
+            t["factAnswerVersion"] = t["informationVersion"].clone();
         }
         if !answering && !resume_edit {
             remove(&mut t, &["rewrite"]);

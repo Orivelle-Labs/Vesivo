@@ -560,7 +560,7 @@ test('a viewer stays on one source throughout drafting while edits stay version-
   assert.notEqual(items[0].key,items[1].key);
   assert.notEqual(items[2].key,items[3].key);
   assert.match(items[1].summary,/等待起草，尚未发送/);
-  assert.match(items[2].summary,/正在生成草稿，尚未发送/);
+  assert.equal(items[2].summary,'正在生成草稿。');
   assert.equal(progressLabel({...updates[2],hasPendingCalls:true}),'处理中');
   assert.equal(progressLabel({...updates[2],pendingCalls:[{}]}),'处理中');
   assert.equal(progressLabel(items[3].task),'');

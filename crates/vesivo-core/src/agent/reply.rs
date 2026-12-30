@@ -689,6 +689,10 @@ fn draft_context(
     } else if let Some(note) = t.get("ownerNote") {
         data["ownerNote"] = note.clone()
     }
+    if owner_facts::answered(t) {
+        data["answeredFact"] = json!(true);
+        prompt.push_str("answeredFact=true 表示本人已回答 ownerQuestion。把 ownerNote 与原问题配对理解，即使只答“没有”，也要保留原问题中的对象、时间和答复的否定含义。直接回答已明确的部分，不换个说法再问本人。不要编造原因、已做的核验或后续承诺。仅对仍缺少的必要事实提问。");
+    }
     let mut preferences = vec![];
     let mut references = vec![];
     for m in reply_memories(memories, &selected, t, 3) {

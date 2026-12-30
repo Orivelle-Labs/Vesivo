@@ -17,20 +17,80 @@ static WORDS: LazyLock<Regex> =
 static CHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^oc_[A-Za-z0-9_-]{1,156}$").unwrap());
 static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").unwrap());
+static PERSONAL_REASON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"本人|您|[你我]($|[^们方司国])|(?-u:@me\b|@_user_\d+|\bpeer\d+\b)").unwrap()
+});
 fn excerpt(t: &V, len: usize) -> String {
     s(t).chars().take(len).collect()
 }
-fn incoming_excerpt(m: &V, len: usize) -> String {
-    feishu_paragraph_text(vision::content(m))
+fn confirmed_broadcast(m: &V) -> bool {
+    // A text-only @_all can trigger review without proving a group notification.
+    yes(&m["mentionsAll"]) && !yes(&m["unverifiedAll"])
+}
+// Both windows contain peers only. Keep one set of aliases for the request:
+// Feishu's @_user_1 can be a different person in every message.
+fn focus_line(m: &V, len: usize, aliases: &mut HashMap<String, String>) -> V {
+    let ids = items(&m["mentionOpenIds"]);
+    // Reserve a slot for the owner even in a long list of recipients.
+    let owner = ids
+        .iter()
+        .find(|id| aliases.get(s(id)).is_some_and(|a| a == "me"));
+    let mut alias = |id: &V| {
+        let next = aliases.len(); // The owner occupies the first slot.
+        aliases
+            .entry(s(id).to_owned())
+            .or_insert_with(|| format!("peer{next}"))
+            .clone()
+    };
+    let from = alias(&m["sender"]["id"]);
+    let mentions: Vec<_> = owner
+        .into_iter()
+        .chain(ids.iter().filter(|id| Some(*id) != owner && stable_id(id)))
+        .take(16)
+        .map(alias)
+        .collect();
+    let text: String = inbox::reply_mentions(vision::content(m), m, aliases)
         .chars()
         .take(len)
-        .collect()
+        .collect();
+    let mut line = json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":text});
+    if !mentions.is_empty() {
+        line["mentions"] = json!(mentions);
+    }
+    if confirmed_broadcast(m) {
+        line["mentionsAll"] = json!(true);
+    }
+    line
 }
 fn prior_context(x: &V) -> V {
     json!({"topic":x["topic"],"status":x["status"],"summary":excerpt(&x["summary"],96),"tracking":x["tracking"]})
 }
 fn feedback_reason(x: &V) -> String {
     excerpt(&x["reason"], 60)
+}
+// A model can still answer in the first person. In that case retain only
+// what the rule or the *current item's* cited messages actually establish.
+fn ground_reason(x: &mut V, rule: &V, cited: &[&V], owner: &str) {
+    let reason = normalize(&x["reason"]);
+    if !PERSONAL_REASON.is_match(&reason) {
+        return;
+    }
+    let role = normalize(&rule["role"]);
+    let statement = reason.trim_end_matches(['。', '.']);
+    if !role.is_empty() && (statement == role || statement.strip_prefix("本人负责") == Some(&role))
+    {
+        return;
+    }
+    x["reason"] = json!(if cited
+        .iter()
+        .any(|m| items(&m["mentionOpenIds"]).iter().any(|id| id == owner))
+    {
+        "群成员在原文中直接提到了你。"
+    } else if cited.iter().any(|m| confirmed_broadcast(m)) {
+        "这条进展通知了群内所有人。"
+    } else {
+        "群内有新进展，尚未确认是否需要你参与。"
+    });
 }
 fn nfkc(t: &V) -> String {
     icu_normalizer::ComposingNormalizer::new_nfkc()
@@ -561,6 +621,8 @@ impl Service {
             .filter(|m| peer(m, &r, self.now()))
             .collect();
         all.sort_by(by_time);
+        let owner = self.binding()?;
+        let mut aliases = HashMap::from([(s(&owner["userOpenId"]).to_owned(), "me".to_owned())]);
         let mut bytes = 0;
         let mut fresh = vec![];
         for id in ids {
@@ -571,31 +633,29 @@ impl Service {
                 )?;
                 continue;
             };
-            if fresh.first().is_some_and(|first| !topic::same(first, m)) {
+            if fresh
+                .first()
+                .is_some_and(|(first, _)| !topic::same(first, m))
+            {
                 // Leave it pending for an independent analysis.
                 continue;
             }
-            let size = json!(incoming_excerpt(m, 1100)).to_string().len() + id.len() + 90;
+            let line = focus_line(m, 1100, &mut aliases);
+            // The caller embeds these rows inside a JSON string.
+            let size = json!(line.to_string()).to_string().len() + 1;
             if !fresh.is_empty() && bytes + size > 11000 {
                 break;
             }
             bytes += size;
-            fresh.push(m.clone());
+            fresh.push((m.clone(), line));
         }
         if fresh.is_empty() {
             return Ok(V::Null);
         }
-        fresh.sort_by(by_time);
+        fresh.sort_by(|a, b| by_time(&a.0, &b.0));
+        let (fresh, incoming): (Vec<_>, Vec<_>) = fresh.into_iter().unzip();
         all.retain(|m| topic::same(m, &fresh[0]));
-        let mut senders = HashMap::new();
-        let mut line = |m: &V, len| {
-            let next = senders.len() + 1;
-            let from = senders
-                .entry(s(&m["sender"]["id"]).to_owned())
-                .or_insert(next);
-            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":incoming_excerpt(m,len)})
-        };
-        let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
+        let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":incoming,"prior":[],"feedback":[],"memories":[],"context":[]});
         let image_count: usize = fresh.iter().map(vision::count).sum();
         if image_count > 0 {
             data["imageCount"] = json!(image_count);
@@ -656,7 +716,7 @@ impl Service {
         }
         let prior = all.partition_point(|x| by_time(x, &fresh[0]).is_lt());
         for m in &all[prior.saturating_sub(5)..prior] {
-            add(&mut data, "context", line(m, 200))
+            add(&mut data, "context", focus_line(m, 200, &mut aliases))
         }
         let batch = json!({"rule":r,"fresh":fresh,"messages":messages(&data)});
         self.focus_transition(&batch, if retry { "retrying" } else { "running" })?;
@@ -733,6 +793,7 @@ impl Service {
             return fail("conflict", "原文已变更。");
         }
         let parsed = parse_focus(message, &ids)?;
+        let owner = self.binding()?;
         trace.step(Stage::Commit, self.now());
         self.atomic(|| {
             let mut notify = false;
@@ -748,6 +809,7 @@ impl Service {
                     .iter()
                     .filter(|m| items(&x["sources"]).contains(&m["messageId"]))
                     .collect::<Vec<_>>();
+                ground_reason(&mut x, r, &cited, s(&owner["userOpenId"]));
                 let proof = proved(&token, &cited);
                 let same = if proof {
                     self.focus_one("SELECT data FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.key')=? AND json_extract(data,'$.ruleId')=? AND json_extract(data,'$.threadId') IS ? ORDER BY at DESC LIMIT 1",params![a,c,token,s(&r["ruleId"]),topic::id(&valid[0])])?

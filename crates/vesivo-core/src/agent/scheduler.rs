@@ -1077,6 +1077,7 @@ impl Service {
                         "suggestions",
                         "noReplyOption",
                         "decisionAnswerVersion",
+                        "factAnswerVersion",
                         "lastProgress",
                         "note",
                         "extractionGeneration",
