@@ -62,6 +62,7 @@
 | `personal_handling` | [批量学习](../../crates/vesivo-core/src/agent/learning_knowledge_tests.rs)和[手选总结](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)核对本人原句、重复来源、单条样本、确认和改写后的偏好范围。 |
 | `agent::tests::reaction_tests` | [已有回应](../../crates/vesivo-core/src/agent/reaction_tests.rs)只影响对应的来信。缺权、分页不完整、起草期间回应变化时停止自动发送。 |
 | `agent::tests::reaction_draft_tests` | [新增回应](../../crates/vesivo-core/src/agent/reaction_draft_tests.rs)需明确确认。核对历史表情来源、原消息变更和审批到期。结果未知时只能回读原操作。 |
+| `agent::tests::extraction_tests::subjects` | [待办标题](../../crates/vesivo-core/src/agent/extraction_tests/subjects.rs)核对跨消息指代、引用优先、多个事项、原文依据、改期和后续完成。使用模拟模型结果，真实模型还需核对它选出的具体事项和承诺动作。 |
 | `agent::tests::extraction_tests::resolution` | [完成依据](../../crates/vesivo-core/src/agent/extraction_tests/resolution.rs)须能唯一对应原待办。核对延迟收信、部分完成、手动重开和升级只补核对一次。界面显示见[任务列表测试](../../test/phase4/ui/task-workspace.test.mjs)。 |
 | `completed_tasks_tests` | [删除已完成任务](../../crates/vesivo-core/src/agent/completed_tasks_tests.rs)核对重启、重复请求、版本冲突、跨账号、混合状态、事务回滚、跨页大批量和会话保留。 |
 
