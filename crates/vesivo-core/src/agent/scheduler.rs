@@ -186,7 +186,6 @@ impl Service {
                         "question",
                         "questionKind",
                         "suggestions",
-                        "noReplyOption",
                         "renewedAtMs",
                         "ownerReview",
                         "humanHandling",
@@ -196,7 +195,7 @@ impl Service {
                     ],
                 );
                 row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
-                if owner_decision::may_reconsider(t) {
+                if owner_decision::show_reconsideration(t) {
                     row["canReconsiderReply"] = json!(true);
                 }
                 if t["rewrite"].is_object() {
@@ -207,7 +206,7 @@ impl Service {
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
-            if owner_decision::may_reconsider(t) {
+            if owner_decision::show_reconsideration(t) {
                 t["canReconsiderReply"] = json!(true);
             }
             rewrite::present_rewrite(t);

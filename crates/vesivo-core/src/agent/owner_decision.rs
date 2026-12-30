@@ -15,7 +15,7 @@ pub const OWNER_DECISION_PROMPT: &str = concat!(
     "仅采纳本人对这件事明确给出的要点。ownerNote 是本人本轮最新输入，ownerQuestion 是问本人的问题，priorOwnerAnswers 是本轮较早的问答。改写时若有 priorOwnerNote，它是上次的本人回答，ownerNote 是修改要求。委托任务中 ownerInstruction 是本人原始要求，只在明确涵盖本次决定时有效。",
     "追问、让你起草或调整语气并不表示已决定。旧稿 previousDraft、历史做法、他人说法、表情、资料、图片和模型建议都不能代替选择。本人给出的明确方向足够时不重复询问。",
     include_str!("owner_fact_rules.txt"),
-    r#"确需本人决定时，用 decision 字符串直接问本人具体事项。suggestions 可省略，只列可供选择的答案，不能是反问句、操作说明或“不回复”之类的指令。仅当 canSuggestNoReply=true 且某个选择能结束整轮而不必回信时，用独立的 noReplyOption 表示该选择，不在 suggestions 中重复。例如本人已表示有报名意向、正在等本人最终决定，对方只需参加者回信时可返回 {"decision":"周五的活动你确定报名吗？","suggestions":["确定报名"],"noReplyOption":"不参加"}。问题、选项必须来自本轮信息。总计最多三项，每项最多60字，不预选。存在多个问题时先问还缺的事实。"#,
+    "确需本人决定时，用 decision 字符串直接问本人具体事项。suggestions 数组可省略，只列可供选择的答案，不写反问句、操作说明或是否回复。询问参加意愿时可列“参加”“不参加”，“其他”由界面提供。问题、选项必须来自本轮信息。最多三项，每项最多60字，不预选。存在多个问题时先问还缺的事实。",
     r#"其余情况才可放行。无需新决定时返回 {"basis":"independent","facts":[]}。本人已明确给出决定时用 basis="answered"。新补充解除旧问题后继续处理用 {"basis":"resolved","followUpId":"实际补充消息的 messageId","facts":[]}。这三种放行结果都必填 facts，仅不涉及本人事实时为 []，否则每项均需依据，如 [{"source":"ownerNote","quote":"我刚见过他。"}]。不能用空数组绕过缺失事实。"#,
 );
 
@@ -123,15 +123,17 @@ pub(super) fn decision_answer(t: &V) -> bool {
 }
 
 pub(super) fn may_reconsider(t: &V) -> bool {
-    // Ordinary requests (e.g. choosing a date in a direct conversation)
-    // continue to a draft. A broadcast or an explicit silent alternative
-    // makes it possible for the answer to end the need for a reply.
+    // Reassess an answer against the actual request, without inferring the
+    // owner's intent from a suggested label or the audience of the message.
     text(&t["question"], 1000)
         && t["questionKind"] != "fact"
-        && (yes(&t["mentionsAll"]) || t["noReplyOption"].is_string() || decision_answer(t))
         && t["ownerReview"].is_null()
         && items(&t["pendingCalls"]).is_empty()
         && can_suggest_no_reply(t)
+}
+
+pub(super) fn show_reconsideration(t: &V) -> bool {
+    may_reconsider(t) || (one_of(&t["status"], &["queued", "running"]) && decision_answer(t))
 }
 
 fn can_suggest_no_reply(t: &V) -> bool {
@@ -153,11 +155,24 @@ pub(super) fn review_skips(t: &V, raw: &str) -> bool {
         )
 }
 
-// Only recognize the old protocol's literal templates. Do not classify a
-// peer's message or an owner's decision by matching words in its text.
-pub(super) fn repair_template(t: &mut V) -> bool {
+// Recover unanswered cards without treating any stored choice as an answer.
+pub(super) fn repair_question(t: &mut V) -> bool {
     if !text(&t["question"], 1000) {
         return false;
+    }
+    // An earlier version kept one answer separate and closed the turn on
+    // click. Restore it as an ordinary suggestion and invalidate old clicks.
+    let legacy = t.as_object_mut().and_then(|o| o.remove("noReplyOption"));
+    if let Some(option) = &legacy {
+        let mut options = items(&t["suggestions"]).to_vec();
+        if t["questionKind"] != "fact"
+            && text(option, 240)
+            && options.len() < 3
+            && !options.contains(option)
+        {
+            options.push(option.clone());
+            t["suggestions"] = V::Array(options);
+        }
     }
     let template = matches!(
         s(&t["question"]).trim().trim_end_matches(['。', '？', '?']),
@@ -167,15 +182,12 @@ pub(super) fn repair_template(t: &mut V) -> bool {
             | "直接向本人询问所缺事实"
             | "直接向本人询问所缺的具体情况"
     );
-    let bad_options = items(&t["suggestions"])
-        .iter()
-        .chain(t.get("noReplyOption"))
-        .any(|x| {
-            matches!(
-                s(x).trim(),
-                "可选方向" | "另一种方向" | "中立选项一" | "中立选项二"
-            )
-        });
+    let bad_options = items(&t["suggestions"]).iter().any(|x| {
+        matches!(
+            s(x).trim(),
+            "可选方向" | "另一种方向" | "中立选项一" | "中立选项二"
+        )
+    });
     if template {
         let fallback = if t["questionKind"] == "fact" {
             "还缺少哪些需要你确认的事实？"
@@ -190,10 +202,10 @@ pub(super) fn repair_template(t: &mut V) -> bool {
         t["reason"] = t["question"].clone();
     }
     if template || bad_options {
-        remove(t, &["suggestions", "noReplyOption"]);
+        remove(t, &["suggestions"]);
         return true;
     }
-    false
+    legacy.is_some()
 }
 
 pub(super) fn check_data(service: &Service, t: &V, messages: &V) -> Result<V> {
@@ -382,7 +394,6 @@ impl Service {
                     "openQuestion",
                     "requiresOwnerFact",
                     "suggestions",
-                    "noReplyOption",
                     "questionKind",
                 ],
             );
@@ -398,12 +409,7 @@ impl Service {
                 "reason":question,"pendingCalls":[],"updatedAtMs":self.now()}),
             );
             extend(t, selected(choice, &["suggestions"]));
-            if let Some(option) = choice.get("noReplyOption")
-                && can_suggest_no_reply(t)
-            {
-                t["noReplyOption"] = json!(s(option).trim());
-            }
-            repair_template(t);
+            repair_question(t);
             self.save_task(t)
         })?;
         self.changed()

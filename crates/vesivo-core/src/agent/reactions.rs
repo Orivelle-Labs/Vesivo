@@ -141,7 +141,6 @@ impl Service {
                     "question",
                     "questionKind",
                     "suggestions",
-                    "noReplyOption",
                     "reactionResolved",
                     "ownerReactions",
                     "contextMessageIds",

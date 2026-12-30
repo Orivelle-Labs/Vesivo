@@ -895,23 +895,27 @@ test('a recommendation beyond the first task page is still actionable without re
   assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'track',note:ui.title.value}]]);
 });
 
-test('a separate silent decision is local and never submitted as a drafting instruction',async t=>{
-  const {client,initial,draft,calls,view}=decisionFixture(t,{question:'你要报名吗？',canReconsiderReply:true,
-    suggestions:['报名'],noReplyOption:'不报名'});
+test('declining submits one answer and leaves the independent no-reply action available',async t=>{
+  const {client,initial,draft,calls,view}=decisionFixture(t,{question:'你要参加吗？',canReconsiderReply:true,
+    suggestions:['参加','不参加']});
   const {ui,html}=view();
   const shown=await html();
-  assert.match(shown,/报名<\/button>.*不报名 · 无需回复<\/button>.*其他<\/button>.*只在需要回复时起草/s);
-  assert.doesNotMatch(shown,/选择方向后自动起草|>确认发送<|<textarea/);
-  await ui.act('answer','不报名');
-  assert.deepEqual(calls,[]);
+  assert.match(shown,/>参加<\/button>.*>不参加<\/button>.*>其他<\/button>.*>无需回复<\/button>.*只在需要回复时起草/s);
+  assert.doesNotMatch(shown,/不参加 · 无需回复|选择方向后自动起草|>确认发送<|<textarea/);
   ui.toggleNote();
   assert.match(await html(),/<textarea.*提交决定/s);
+  const submitted=ui.act('answer','不参加');
+  assert.match(await html(),/正在提交决定，尚未发送/);
+  await submitted;
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'不参加'}]]);
   client.snapshot={...initial,runtime:{...initial.runtime,paused:true}};
   const paused=view();
-  assert.match(await paused.html(),/<button[^>]*disabled[^>]*>报名<\/button>/);
-  assert.doesNotMatch(await paused.html(),/<button[^>]*disabled[^>]*>不报名 · 无需回复/);
+  assert.match(await paused.html(),/<button[^>]*disabled[^>]*>不参加<\/button>/);
+  assert.doesNotMatch(await paused.html(),/<button[^>]*disabled[^>]*>无需回复<\/button>/);
+  await paused.ui.act('answer','不参加');
   await paused.ui.act('dismiss');
-  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'dismiss',note:''}]]);
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'不参加'}],
+    ['tasks.inbox',{...draft,action:'dismiss',note:''}]]);
 });
 
 test('a free decision is reassessed, including when it comes from an older pending page',async t=>{
