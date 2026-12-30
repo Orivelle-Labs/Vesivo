@@ -151,7 +151,7 @@ async function complete() {
                 <strong><span>{{reviewName(r)}}</span>
                   <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
-                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview/></span>
+                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview single-line/></span>
               </span>
               <span class="detail">
                 <time v-if="r.time">{{timeLabel(r.time,true)}}</time>

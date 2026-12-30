@@ -360,7 +360,7 @@ const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim())
 function add(message?:MessageView) {
   if (!message?.text || message.deleted || message.bodyDeleted) return;
   capture.value = message;
-  title.value = Array.from(plainMessageText(message.text).trim()).slice(0,56).join('');
+  title.value = Array.from(plainMessageText(message.text,false,true)).slice(0,56).join('');
 }
 watch([() => active.value?.key, () => client.snapshot?.data.bodyCount], ([key,count],[old,previous]) => {
   if (key !== old || (count ?? 0) < (previous ?? 0)) capture.value = undefined;
@@ -439,7 +439,7 @@ async function saveTask() {
                   <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : reviewLabel(r) }}</span>
                   <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
                 </span>
-                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
+                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview single-line :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
               </span>
             </button>
           </TransitionGroup>

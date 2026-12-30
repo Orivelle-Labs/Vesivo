@@ -21,7 +21,7 @@ const groups=[
   ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
   ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
   ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs inbox/data/topics.rs inbox/data/visible.sql inbox/data/directory.sql inbox/data/thread.sql','regression::, inbox::tests, inbox::tests::topic_pages'],
-  ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs inbox/mention_settings.rs inbox/poll/mentions.rs topic.rs','inbox::tests'],
+  ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs inbox/mention_settings.rs inbox/poll/mentions.rs inbox/display.rs inbox/paragraphs.rs topic.rs','inbox::tests'],
   ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
   ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs agent/delegation.rs agent/delegation/actions.rs agent/delegation/planning.rs agent/delegation/progress.rs agent/delegation/delivery.rs agent/delegation/discovery.rs','agent::tests'],
   ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs agent/owner_decision.rs agent/owner_facts.rs agent/human_handling.rs','agent::tests'],

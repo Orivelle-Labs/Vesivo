@@ -12,6 +12,7 @@ mod display;
 mod grants;
 mod mention_settings;
 mod monitor;
+mod paragraphs;
 mod poll;
 mod quotes;
 mod reaction_send;
@@ -21,9 +22,12 @@ mod store;
 mod unread;
 
 pub use accounts::reconcile_account_set;
-pub(crate) use display::{model_mentions, resolve as display_mentions, without_mentions};
+pub(crate) use display::{
+    model_mentions, reply_mentions, resolve as display_mentions, without_mentions,
+};
 pub(crate) use grants::{continuous_inbox, has_read_window, read_deadline};
 use monitor::Monitor;
+pub use paragraphs::feishu_paragraph_text;
 use store::Store;
 
 #[derive(Default)]

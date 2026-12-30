@@ -45,6 +45,8 @@
 | `agent::tests::owner_decision_tests` | [本人决定](../../crates/vesivo-core/src/agent/owner_decision_tests.rs)使用合成模型结果，核对起草前提问、异常输出、群聊追问、本人回答、旧计划、自动发送、任务委托和到期跟进。真实模型识别准确度需单独验证。 |
 | `agent::tests::owner_decision_tests::facts` | [本人事实](../../crates/vesivo-core/src/agent/owner_fact_tests.rs)覆盖缺少依据的肯定、否定和反问，核验原话、多个问题分别作答、改写、表情、工具后回复、复核失败与普通闲聊。浏览器流程检查「待你补充」没有预选项，点答案直接请求起草，点「其他」才展开输入框。 |
 | `human_handling` | [亲自处理](../../crates/vesivo-core/src/agent/human_handling_tests.rs)核对三阶段停止、自动发送隔离、接手与完成、同轮催促、跨话题、重启和发送回读。[浏览器流程](../../test/phase4/ui/human-handling-flow.mjs)检查卡片、辅助起草和已回复仍待处理。 |
+| `optional_signup`、`equivalent_group_announcements` | [群通知与决定](../../crates/vesivo-core/src/agent/owner_decision_tests.rs)核对等价正文、可选报名、全员回执和回答后仍可建议无需回复。[浏览器流程](../../test/phase4/ui/optional-reply-flow.mjs)核对两个群分别保留待处理、三段正文和明确不回信的操作。 |
+| `feishu_paragraphs` | 核心和前端共用[段落样例](../../test/fixtures/feishu-paragraphs.json)，核对分段、代码示例、存量预览和原文绑定。Worker 另测提及证据与链接边界。 |
 | `personal_handling` | [批量学习](../../crates/vesivo-core/src/agent/learning_knowledge_tests.rs)和[手选总结](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)核对本人原句、重复来源、单条样本、确认和改写后的偏好范围。 |
 | `agent::tests::reaction_tests` | [已有回应](../../crates/vesivo-core/src/agent/reaction_tests.rs)只影响对应的来信。缺权、分页不完整、起草期间回应变化时停止自动发送。 |
 | `agent::tests::reaction_draft_tests` | [新增回应](../../crates/vesivo-core/src/agent/reaction_draft_tests.rs)需明确确认。核对历史表情来源、原消息变更和审批到期。结果未知时只能回读原操作。 |

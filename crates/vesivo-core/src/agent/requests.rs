@@ -781,6 +781,7 @@ impl Service {
             "请在委托详情中处理。",
         )?;
         let answering = action == "answer" && text(&t["question"], 1000);
+        let reconsider = answering && owner_decision::may_reconsider(&t);
         let human = human_handling::active(&t);
         let delegated =
             owner_decision::delegated(&t) && answering && t["status"] == "waiting_owner";
@@ -926,8 +927,18 @@ impl Service {
         inc(&mut t, "informationVersion", 1);
         remove(
             &mut t,
-            &["question", "questionKind", "suggestions", "autoRuleId"],
+            &[
+                "question",
+                "questionKind",
+                "suggestions",
+                "noReplyOption",
+                "decisionAnswerVersion",
+                "autoRuleId",
+            ],
         );
+        if reconsider {
+            t["decisionAnswerVersion"] = t["informationVersion"].clone();
+        }
         if !answering && !resume_edit {
             remove(&mut t, &["rewrite"]);
         }

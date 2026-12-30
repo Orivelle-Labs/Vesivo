@@ -1,6 +1,7 @@
 import type { AgentApproval, AgentPolicy, ConversationTask } from '../shared/agent';
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 import { feishuReady, configuredModelReady } from './external-state.ts';
+import { messageParagraphs } from './message-text.ts';
 
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts' | 'review-model'; chatId?: string }
@@ -143,7 +144,7 @@ export function handledConversations(tasks: ConversationTask[]) {
     const task = records[0];
     rows.push({
       key: 'done/' + chatId, chatId, task, records, time: task.updatedAtMs,
-      summary: [task.reason, task.incoming].filter(Boolean).join(' · '),
+      summary: [task.reason, task.incoming && messageParagraphs(task.incoming,true)].filter(Boolean).join(' · '),
     });
   }
   return rows.sort((a,b) => b.time - a.time);

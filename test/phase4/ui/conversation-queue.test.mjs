@@ -256,6 +256,13 @@ test('one handled row per chat retains all turns, even alongside a pending reply
   assert.equal(next.done[0].key,done[0].key);
 });
 
+test('handled list formats legacy paragraphs before adding the reason, without editing the source',()=>{
+  const incoming='<p>第一段</p><p>第二段</p>';
+  const {done}=conversationQueue([job('old','cancelled',{reason:'已忽略',incoming})],[]);
+  assert.equal(done[0].summary,'已忽略 · 第一段\n第二段');
+  assert.equal(done[0].records[0].incoming,incoming);
+});
+
 test('closed chats keep pending work and regain earlier records when a new result arrives',()=>{
   const archived=job('past','completed',{handledClosed:'batch'});
   const waiting=job('pending','waiting_owner');

@@ -72,7 +72,10 @@ struct Sources<'a> {
 impl Sources<'_> {
     fn flush(&mut self) {
         if !self.plain.is_empty() {
-            vesivo_core::cloud::extract(&self.plain, self.urls);
+            vesivo_core::cloud::extract(
+                &vesivo_core::feishu_paragraph_text(&self.plain),
+                self.urls,
+            );
             self.plain.clear();
         }
     }

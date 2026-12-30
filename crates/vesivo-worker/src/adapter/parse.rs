@@ -469,12 +469,15 @@ fn message(raw: &V, fallback: &V) -> Option<V> {
             let content: V = serde_json::from_str(body).ok()?;
             let text = content["text"].as_str()?;
             result["text"] = json!(text);
+            // Only treat genuine paragraph boundaries like whitespace. The
+            // exact Feishu text above remains the source for receipt checks.
+            let readable = vesivo_core::feishu_paragraph_text(text);
             if from_user {
-                vesivo_core::cloud::extract(text, &mut links);
+                vesivo_core::cloud::extract(&readable, &mut links);
             }
             // A Feishu placeholder can arrive without a mentions entry. It can
             // open a review, but text alone cannot authorize automatic delivery.
-            if result["mentionsAll"] != true && rich::all_placeholder(text) {
+            if result["mentionsAll"] != true && rich::all_placeholder(&readable) {
                 result["mentionsAll"] = json!(true);
                 result["unverifiedAll"] = json!(true);
             }

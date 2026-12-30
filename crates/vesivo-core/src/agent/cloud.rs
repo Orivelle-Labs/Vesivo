@@ -291,6 +291,7 @@ impl Service {
                     "question",
                     "questionKind",
                     "suggestions",
+                    "noReplyOption",
                 ],
             );
             inc(&mut t, "informationVersion", 1);
