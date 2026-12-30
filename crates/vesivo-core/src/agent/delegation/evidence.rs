@@ -38,6 +38,13 @@ fn same(e: &V, m: &V) -> bool {
 }
 
 impl Service {
+    pub(super) fn delegation_platform_id(&self, t: &V) -> Result<Option<V>> {
+        let ids = self.uncertain_ids(s(&t["taskId"]))?;
+        if ids.len() != 1 {
+            return Ok(None);
+        }
+        self.uncertain_message_id(&ids[0], s(&t["chatId"]))
+    }
     pub(super) fn delegation_source(&self, e: &V) -> Result<Option<V>> {
         let id = s(&e["chatId"]);
         let scopes = planning::scopes(self, &self.active_key()?)?;
@@ -79,12 +86,14 @@ impl Service {
         let p = self.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
         t["delegationState"]["target"] = binding(&p);
         t["delegationState"]["cursor"] = self.delegation_cursor(t)?;
+        t["delegationState"]["proposedAt"] = json!(self.now());
         Ok(())
     }
     pub(super) fn delegation_target_valid(&self, t: &V) -> Result<bool> {
         let target = &t["delegationState"]["target"];
         Ok(target["chatId"] == t["chatId"]
             && target["accountKey"] == t["accountKey"]
+            && self.delegation_origin_current(t)?
             && self.delegation_bindings_current(std::slice::from_ref(target))?
             && self.delegation_cursor(t)? == t["delegationState"]["cursor"])
     }
@@ -100,6 +109,72 @@ impl Service {
             && op["result"]["evidence"]["platformMessageId"] == e["messageId"]
             && text(&op["arguments"]["text"], 4000 + MARKER.len()))
         .then_some(op))
+    }
+
+    // A recalled source cannot be restored by asking for permission again.
+    // Remove it and its derived facts together. Keep the original goal,
+    // the accepted deadline and both operation ledgers intact.
+    pub(super) fn repair_delegation_sources(&self, t: &mut V) -> Result<bool> {
+        let mut removed = false;
+        for key in ["history", "pending", "clues"] {
+            let mut kept = vec![];
+            for e in items(&t["delegationState"][key]) {
+                let valid = if e["kind"] == "sent" {
+                    self.sent_operation(t, e)?.is_some()
+                        && !self
+                            .list_messages(s(&e["chatId"]), Some(&json!([e["messageId"]])))?
+                            .iter()
+                            .any(|m| {
+                                yes(&m["deleted"]) || yes(&m["bodyDeleted"]) || !topic::same(m, e)
+                            })
+                } else {
+                    self.delegation_source(e)?
+                        .is_some_and(|m| !planning::untrusted_instruction(vision::content(&m)))
+                };
+                if valid {
+                    kept.push(e.clone());
+                } else if key != "clues" {
+                    removed = true;
+                }
+            }
+            t["delegationState"][key] = json!(kept);
+        }
+        let mut contacts = t["delegationState"]["contacts"].clone();
+        for c in contacts
+            .as_array_mut()
+            .ok_or_else(|| safe_error("conflict"))?
+        {
+            if stable_id(&c["sentId"])
+                && !items(&t["delegationState"]["history"]).iter().any(|e| {
+                    e["kind"] == "sent"
+                        && e["messageId"] == c["sentId"]
+                        && e["chatId"] == c["chatId"]
+                })
+            {
+                remove(c, &["sentId", "sentAt"]);
+            }
+            if stable_id(&c["messageId"])
+                && self
+                    .delegation_source(c)?
+                    .is_none_or(|m| !topic::same(&m, c) || !yes(&m["eligibleForReply"]))
+            {
+                remove(c, &["messageId"]);
+                removed = true;
+            }
+        }
+        t["delegationState"]["contacts"] = contacts;
+        if removed {
+            remove(
+                &mut t["delegation"],
+                &["summary", "blocker", "estimate", "draft", "candidates"],
+            );
+            remove(
+                &mut t["delegationState"],
+                &["answer", "ownerDecision", "cursor", "basis", "refresh"],
+            );
+            t["dueAtMs"] = V::Null;
+        }
+        Ok(removed)
     }
 
     pub(super) fn delegation_history_valid(&self, t: &V) -> Result<bool> {
@@ -146,6 +221,24 @@ impl Service {
             return Ok(());
         }
         t["delegation"]["confirmed"] = json!(t["delegationState"]["confirmedAt"].is_i64());
+        if can_select_contact(t) {
+            t["delegation"]["canSelectContact"] = json!(true);
+        }
+        if detail
+            && yes(&t["delegation"]["confirmed"])
+            && t["status"] == "waiting_owner"
+            && one_of(&t["delegation"]["stage"], &["first", "follow", "expand"])
+            && (!self.delegation_target_valid(t).unwrap_or(false)
+                || !self.delegation_history_valid(t).unwrap_or(false))
+        {
+            t["delegation"]["needsRefresh"] = json!(true);
+        }
+        if t["status"] == "unknown"
+            && !self.active_key()?.is_empty()
+            && let Ok(id) = self.delegation_platform_id(t)
+        {
+            t["delegation"]["canRecheck"] = json!(id.is_some());
+        }
         if detail && !yes(&t["bodyDeleted"]) {
             let scopes = planning::scopes(self, s(&t["accountKey"]))?;
             let mut sources = Vec::new();

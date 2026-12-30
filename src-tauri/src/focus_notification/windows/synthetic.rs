@@ -5,7 +5,7 @@ use super::*;
 fn inspect() -> WinResult<bool> {
     let _apartment = Apartment::enter()?;
     let before = now();
-    let item = toast()?;
+    let item = toast(Event::Urgent)?;
     let xml = item.Content()?.GetXml()?.to_string_lossy();
     let deadline = item.ExpirationTime()?.Value()?.UniversalTime;
     Ok(xml.trim_end().ends_with(
@@ -20,6 +20,8 @@ fn inspect() -> WinResult<bool> {
 pub(crate) fn acceptance() -> bool {
     let enabled = Some(NotificationSetting::Enabled);
     can_show(Event::Urgent, true, enabled)
+        && can_show(Event::Delegation, true, enabled)
+        && !can_show(Event::Delegation, false, enabled)
         && !can_show(Event::Request, true, enabled)
         && !can_show(Event::Urgent, false, enabled)
         && !can_show(Event::Urgent, true, None)

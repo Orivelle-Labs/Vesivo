@@ -20,7 +20,14 @@ fn scope(t: &V, p: &V) -> String {
         t["completionCriteria"],
         selected(
             &t["delegation"],
-            &["kind", "originChatId", "plan", "originalDue"]
+            &[
+                "kind",
+                "originChatId",
+                "plan",
+                "originalDue",
+                "reminderLimit",
+                "reminderIntervalMinutes",
+            ]
         ),
         t["delegationState"]["key"],
         t["delegationState"]["confirmedAt"],
@@ -65,6 +72,47 @@ fn question(body: &str) -> bool {
 }
 
 impl Service {
+    // Inbox message IDs form a single turn. A focus item can cite unrelated
+    // messages as context, so only its explicit reply target owns that turn.
+    // Never dismiss or rewrite the owner's other draft on their behalf.
+    pub(super) fn check_delegation_origin_reply(&self, t: &V) -> Result<()> {
+        let mid = latest(t);
+        if !stable_id(mid) {
+            return Ok(());
+        }
+        for reply in self.agent_tasks(s(&t["accountKey"]), Some(s(&t["chatId"])))? {
+            if !is_reply_task(&reply) || !topic::same(t, &reply) {
+                continue;
+            }
+            let same_turn = if is_inbox(&reply) {
+                has(&reply["source"]["messageIds"], mid)
+            } else {
+                reply["focusDraft"]
+                    .get("target")
+                    .unwrap_or_else(|| latest(&reply))
+                    == mid
+            };
+            if !same_turn {
+                continue;
+            }
+            check(
+                reply["status"] != "unknown" && !self.uncertain(s(&reply["taskId"]))?,
+                "conflict",
+                "原消息已有待核对的回复，请先在会话中核对发送结果。",
+            )?;
+            check(
+                one_of(&reply["status"], &["completed", "cancelled"])
+                    || yes(&reply["bodyDeleted"])
+                    || yes(&reply["localOnly"])
+                    || yes(&reply["humanReplied"])
+                    || reply["status"] == "paused" && reply["pauseSource"] == "takeover",
+                "conflict",
+                "原消息仍有待处理的回复，请先在会话中处理或选择「无需回复」。",
+            )?;
+        }
+        Ok(())
+    }
+
     // A verified platform receipt is necessary but only a previous owner
     // approval for this same purpose is sufficient. Automatic messages cannot
     // grant further permissions. Deletion or policy changes fail closed.
@@ -258,11 +306,12 @@ impl Service {
             );
             self.save_task(&next)
         })?;
-        let mut permits = self.agent.delegation_deliveries.borrow_mut();
-        permits.remove(id);
-        if !confirm {
-            permits.insert(id.to_owned(), bound);
-        }
+        // The durable approval records what the owner confirmed. Dispatch
+        // also needs a live, one-use permit, retired on stop or sleep.
+        self.agent
+            .delegation_deliveries
+            .borrow_mut()
+            .insert(id.to_owned(), bound);
         *t = next;
         Ok(())
     }
@@ -337,22 +386,28 @@ impl Service {
     pub(in crate::agent) fn dispatch_delegation(&mut self, t: &mut V) -> Result<()> {
         let id = s(&t["taskId"]).to_owned();
         let current = self.agent_task(&id)?;
+        let bound = binding(t);
         allow(
             managed(t)
                 && current["status"] == "queued"
                 && t["status"] == "queued"
                 && t["delegation"]["stage"] == "sending"
-                && binding(t) == binding(&current)
+                && bound == binding(&current)
                 && !self.uncertain(&id)?,
             STALE,
         )?;
+        let permit = self.agent.delegation_deliveries.get_mut().remove(&id);
+        allow(permit.as_ref() == Some(&bound), STALE)?;
+        // An inbox or focus draft may have appeared after the owner clicked.
+        if t["delegationDelivery"]["kind"] == "first" {
+            self.check_delegation_origin_reply(t)?;
+        }
         let p = self.agent_base(t, None, true)?;
         let call = t["pendingCalls"][0].clone();
         allow(call["name"] == "messages_reply", STALE)?;
         t["status"] = json!("running");
         self.save_task(t)?;
-        let permit = self.agent.delegation_deliveries.borrow_mut().remove(&id);
-        self.agent.automatic_reply = permit;
+        self.agent.automatic_reply = t["autoRuleId"].is_string().then_some(bound);
         let dispatched = self.execute_tool(t, &p, &call);
         self.agent.automatic_reply = None;
         if self.uncertain(&id)? {
@@ -364,7 +419,7 @@ impl Service {
                 json!({"status":"unknown","reason":safe_reason("unknown")}),
             );
             self.save_task(t)?;
-            return self.changed();
+            return self.delegation_changed(t, false);
         }
         allow(
             dispatched? && t["status"] != "running" && t["delegation"]["stage"] != "sending",

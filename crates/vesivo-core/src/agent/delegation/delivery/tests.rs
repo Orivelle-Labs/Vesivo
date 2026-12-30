@@ -1,6 +1,9 @@
 //! All sends, platform reads, reactions and time changes use tests::Mock.
 use super::*;
 
+#[path = "origin_tests.rs"]
+mod origin_tests;
+
 const FIRST: &str = "支付改造这周五可以提测吗？";
 const FOLLOW: &str = "目前卡在哪里，预计什么时候能提测？";
 
@@ -59,6 +62,61 @@ fn confirmed(v: &mut Service) -> V {
     assert_eq!(t["status"], "waiting_information");
     stage(v, &mut t, "follow");
     t
+}
+
+fn interrupt_and_resume(v: &mut Service, sleep: bool) {
+    if sleep {
+        call(v, "runtime.sleep", json!({}));
+        call(v, "runtime.wake", json!({}));
+    } else {
+        call(v, "runtime.pause", json!({"paused":true}));
+        call(v, "runtime.pause", json!({"paused":false}));
+    }
+}
+
+#[test]
+fn pause_or_sleep_retires_even_a_fresh_owner_confirmation_before_dispatch() {
+    for sleep in [false, true] {
+        let (_dir, h, mut v) = setup();
+        rule(&mut v, "both", "auto");
+        h.push(answer(
+            &json!({"kind":"track","stage":"first","title":"支付改造提测",
+            "completionCriteria":"取得提测凭据","plan":"跟进直到提测","draft":FIRST,
+            "target":1,"candidates":[{"index":1,"reason":"由该会话负责提测。"}]})
+            .to_string(),
+        ));
+        let plan = call(
+            &mut v,
+            "tasks.delegate",
+            json!({
+            "action":"plan","instruction":"跟进支付改造直到提测。","chatId":PERSON}),
+        );
+        let id = s(&plan["taskChange"]["taskId"]);
+        let first = v.agent_task(id).unwrap();
+        let original = json!({"action":"confirm","taskId":id,
+            "version":first["informationVersion"],"text":FIRST});
+        call(&mut v, "tasks.delegate", original.clone());
+        assert_eq!(v.agent_task(id).unwrap()["status"], "queued");
+        interrupt_and_resume(&mut v, sleep);
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), 0, "sleep={sleep}");
+        assert!(v.known_ops(id).unwrap().is_empty());
+        let review = v.agent_task(id).unwrap();
+        assert_eq!(review["status"], "waiting_owner");
+        assert_eq!(review["delegation"]["stage"], "first");
+        assert_eq!(review["delegation"]["draft"], FIRST);
+        assert_eq!(request(&mut v, "tasks.delegate", original)["ok"], false);
+        let edit = "支付改造下周一能提测吗？";
+        call(
+            &mut v,
+            "tasks.delegate",
+            json!({"action":"confirm","taskId":id,
+            "version":review["informationVersion"],"text":edit}),
+        );
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), 1);
+        assert_eq!(no_marker(&h.sent.lock().unwrap()[0]["text"]), edit);
+    }
 }
 
 #[test]
@@ -156,6 +214,16 @@ fn changes_in_objective_recipient_policy_or_rule_can_never_promote_an_old_draft(
             "{field}"
         );
     }
+    for (field, value) in [("reminderLimit", 1), ("reminderIntervalMinutes", 720)] {
+        let mut changed = t.clone();
+        changed["delegation"][field] = json!(value);
+        v.save_task(&changed).unwrap();
+        assert!(
+            v.prepare_delegation_message(&mut changed, FOLLOW, None, "follow", false)
+                .is_err(),
+            "{field}"
+        );
+    }
     v.save_task(&t).unwrap();
     for text in [
         FIRST,
@@ -206,7 +274,8 @@ fn review_mode_allows_an_edited_follow_up_only_after_the_owner_decides() {
 #[test]
 fn handoff_draft_change_restart_or_expiration_blocks_prepared_sends() {
     for block in [
-        "takeover", "text", "expiry", "restart", "policy", "marker", "owner", "scope",
+        "takeover", "text", "expiry", "restart", "policy", "marker", "owner", "scope", "pause",
+        "sleep",
     ] {
         let (dir, h, mut v) = setup();
         rule(&mut v, "both", "auto");
@@ -214,6 +283,7 @@ fn handoff_draft_change_restart_or_expiration_blocks_prepared_sends() {
         v.prepare_delegation_message(&mut t, FOLLOW, None, "follow", false)
             .unwrap();
         match block {
+            "pause" | "sleep" => interrupt_and_resume(&mut v, block == "sleep"),
             "takeover" => {
                 call(
                     &mut v,

@@ -83,6 +83,8 @@ pub(crate) struct Agent {
     // automatic delivery. Only the currently checked, exact reply may do so.
     automatic_reply: Option<String>,
     delegation_deliveries: RefCell<HashMap<String, String>>,
+    delegation_resumed_at: i64,
+    delegation_alert: RefCell<Option<V>>,
     active: bool,
     last_read: String,
     deadline: Option<i64>,

@@ -47,7 +47,104 @@ impl Input {
             .position(|c| c["chatId"] == m["chatId"] && topic::same(c, m))
             .ok_or_else(|| safe_error("conflict"))?;
         let at = m["createTimeMs"].as_i64().unwrap_or(n(&m["atMs"]));
-        Ok(json!({"contact":index+1,"atMs":at,"text":short(body,900)}))
+        Ok(json!({"contact":index+1,"atMs":at,"text":body}))
+    }
+
+    // Never make an inference on a clipped reply: a follow-up condition,
+    // correction or request for the owner may come at the end.
+    pub(super) fn add_update(&mut self, m: V, quoted: bool) -> Result<()> {
+        check(
+            m["source"] == "peer"
+                && m["sender"]["type"] == "user"
+                && stable_id(&m["messageId"])
+                && stable_id(&m["sender"]["id"])
+                && !yes(&m["deleted"])
+                && !yes(&m["bodyDeleted"])
+                && !yes(&m["baseline"])
+                && self.routes.iter().any(|route| {
+                    route["binding"].is_object()
+                        && route["chatId"] == m["chatId"]
+                        && topic::same(route, &m)
+                }),
+            "conflict",
+            "进展消息已撤回或变更。",
+        )?;
+        let content = vision::content(&m);
+        allow(
+            !planning::untrusted_instruction(content),
+            "新消息涉及改变委托范围，请本人核对。",
+        )?;
+        let mut row = self.line(&m, &inbox::model_mentions(content, &m, &HashMap::new()))?;
+        row["index"] = json!(self.fresh.len() + 1);
+        row["quoted"] = json!(quoted);
+        let i = self
+            .fresh
+            .iter()
+            .position(|old| old["sender"] == m["sender"])
+            .unwrap_or(self.fresh.len());
+        row["member"] = json!(i + 1);
+        self.fresh.push(m);
+        push(&mut self.body["new"], row)
+    }
+
+    pub(super) fn fit_budget(&mut self) -> Result<()> {
+        // Drop the oldest history before considering any output. Never
+        // hide new evidence, the goal or an owner decision to fit a request.
+        while json!({"messages":[{"role":"system","content":PROGRESS_PROMPT},{"role":"user",
+            "content":self.body.to_string()}],"tools":[]})
+        .to_string()
+        .len()
+            > MODEL_BYTES
+        {
+            let history = self.body["history"]
+                .as_array_mut()
+                .ok_or_else(|| safe_error("conflict"))?;
+            if history.is_empty() {
+                return fail("permission", "待核对的记录过长，请本人处理。");
+            }
+            history.remove(0);
+        }
+        Ok(())
+    }
+
+    // Only look at new context in the proposed destination when the owner
+    // explicitly asks to re-check that proposal. It is not delivery proof.
+    fn add_refresh_context(&mut self, v: &Service, t: &V, refresh: &V) -> Result<()> {
+        self.body["refresh"] = json!(true);
+        let Some(index) = self
+            .routes
+            .iter()
+            .position(|r| r["chatId"] == refresh["chatId"] && topic::same(r, refresh))
+        else {
+            return fail("permission", "原联系对象或授权已变化。");
+        };
+        let id = s(&refresh["chatId"]);
+        let scopes = planning::scopes(v, s(&t["accountKey"]))?;
+        let scope = scopes.get(id).ok_or_else(|| safe_error("permission"))?;
+        let since = n(&refresh["since"]).max(n(&t["createdAtMs"]));
+        let mut rows = v.list_messages(id, None)?;
+        rows.retain(|m| {
+            scope.readable(m, v.now())
+                && topic::same(m, refresh)
+                && n(&m["createTimeMs"]).max(n(&m["firstSeenMs"])) >= since
+                && one_of(&m["source"], &["peer", "self_unattributed"])
+                && m["msgType"] == "text"
+        });
+        rows.sort_by_key(|m| n(&m["createTimeMs"]));
+        let mut latest = vec![];
+        for m in rows.iter().skip(rows.len().saturating_sub(10)) {
+            let content = vision::content(m);
+            allow(
+                !planning::untrusted_instruction(content),
+                "新消息涉及改变委托范围，请本人核对。",
+            )?;
+            latest.push(
+                json!({"atMs":m["createTimeMs"],"fromOwner":m["source"]=="self_unattributed",
+                "text":inbox::model_mentions(content,m,&HashMap::new())}),
+            );
+        }
+        self.body["latest"] = json!({"contact":index+1, "messages":latest});
+        Ok(())
     }
 
     pub fn build(v: &Service, t: &V) -> Result<Self> {
@@ -61,7 +158,7 @@ impl Input {
             policies: vec![],
             fresh: vec![],
             body: json!({"goal":t["instruction"],"completionCriteria":t["completionCriteria"],
-                "task":selected(&t["delegation"],&["kind","originalDue","estimate","blocker","summary","plan"]),
+                "task":selected(&t["delegation"],&["kind","originalDue","estimate","blocker","summary","plan","reminderLimit","reminderIntervalMinutes"]),
                 "now":now,"localTime":local,"ownerAnswer":state["answer"],
                 "due":n(&t["dueAtMs"])>0 && n(&t["dueAtMs"])<=now,
                 "reminders":n(&state["reminders"]),"contacts":[],"history":[],"new":[]}),
@@ -76,16 +173,6 @@ impl Input {
             input.add(c, &v.agent_chat(id)?, policy, true)?;
         }
         allow(!input.routes.is_empty(), "委托尚未确认。")?;
-        if one_of(&t["delegation"]["kind"], &["track", "coordinate"]) && input.routes.len() < 6 {
-            for (p, c) in v.delegation_directory(account)? {
-                if !topic::required(&c)
-                    && !has(&state["excluded"], &c["chatId"])
-                    && !input.routes.iter().any(|r| r["chatId"] == c["chatId"])
-                {
-                    input.add(&selected(&c, &["chatId"]), &c, p, false)?;
-                }
-            }
-        }
         let mut previous = vec![];
         for e in items(&state["history"]).iter().rev().take(8) {
             let (author, body) = if e["kind"] == "sent" {
@@ -100,9 +187,15 @@ impl Input {
                 let m = v
                     .delegation_source(e)?
                     .ok_or_else(|| safe_error("conflict"))?;
-                ("对方", vision::content(&m).to_owned())
+                (
+                    "对方",
+                    inbox::model_mentions(vision::content(&m), &m, &HashMap::new()),
+                )
             };
-            let mut row = input.line(e, &body)?;
+            let mut row = input.line(e, &short(&body, 900))?;
+            if body.len() > 900 {
+                row["truncated"] = json!(true);
+            }
             row["author"] = json!(author);
             previous.push(row);
         }
@@ -112,37 +205,39 @@ impl Input {
             let m = v
                 .delegation_source(e)?
                 .ok_or_else(|| safe_error("conflict"))?;
-            let content = vision::content(&m);
-            allow(
-                !planning::untrusted_instruction(content),
-                "新消息涉及改变委托范围，请本人核对。",
-            )?;
-            let mut row = input.line(&m, &inbox::model_mentions(content, &m, &HashMap::new()))?;
-            row["index"] = json!(input.fresh.len() + 1);
-            row["quoted"] = json!(e["match"] == 5);
-            let i = input
-                .fresh
-                .iter()
-                .position(|old| old["sender"] == m["sender"])
-                .unwrap_or(input.fresh.len());
-            row["member"] = json!(i + 1);
-            input.fresh.push(m);
-            push(&mut input.body["new"], row)?;
+            input.add_update(m, e["match"] == 5)?;
         }
-        // Drop the oldest context first. Never truncate the goal or hide a
-        // fresh contrary message to fit an inference into the transport budget.
-        while json!({"messages":[{"role":"system","content":PROGRESS_PROMPT},{"role":"user",
-            "content":input.body.to_string()}],"tools":[]})
-        .to_string()
-        .len()
-            > MODEL_BYTES
-        {
-            let history = input.body["history"].as_array_mut().unwrap();
-            if history.is_empty() {
-                return fail("permission", "待核对的记录过长，请本人处理。");
+        let mut context = Vec::new();
+        if state["answer"].is_string() || state["refresh"].is_object() {
+            let mut basis = vec![];
+            for e in items(&state["basis"]) {
+                let m = v
+                    .delegation_source(e)?
+                    .ok_or_else(|| safe_error("conflict"))?;
+                let text = inbox::model_mentions(vision::content(&m), &m, &HashMap::new());
+                basis.push(input.line(e, &text)?);
+                context.push(m);
             }
-            history.remove(0);
+            input.body["basis"] = json!(basis);
         }
+        if one_of(&t["delegation"]["kind"], &["track", "coordinate"]) && input.routes.len() < 6 {
+            context.extend_from_slice(&input.fresh);
+            for (p, c) in v.delegation_coordination_directory(account, t, &context)? {
+                input.add(&selected(&c, &["chatId"]), &c, p, false)?;
+            }
+        }
+        if state["refresh"].is_object() {
+            input.add_refresh_context(v, t, &state["refresh"])?;
+        }
+        if let Some(contact) = state["requestedContact"].as_str() {
+            let index = input
+                .routes
+                .iter()
+                .position(|r| r["chatId"] == contact && r["binding"].is_null())
+                .ok_or_else(|| safe_error("permission"))?;
+            input.body["requestedContact"] = json!(index + 1);
+        }
+        input.fit_budget()?;
         Ok(input)
     }
 }

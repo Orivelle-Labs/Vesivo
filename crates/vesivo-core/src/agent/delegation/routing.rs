@@ -19,6 +19,9 @@ fn relevance(t: &V, c: &V, m: &V, group: bool) -> u8 {
             0
         };
     }
+    if inbox_queue::starts_new_topic(m) {
+        return 0;
+    }
     let object = format!("{} {}", s(&t["title"]), s(&t["instruction"])).to_lowercase();
     let value = s(&m["text"]).to_lowercase();
     let subject = terms(&object);
@@ -69,12 +72,9 @@ fn relevance(t: &V, c: &V, m: &V, group: bool) -> u8 {
     });
     static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r"(?i)延期|推迟|要晚|赶不|来不及|没法|暂时|排期|卡在|阻塞|交付|还差|已发|完成|提测|验收|通过|批准|同意|没问题|收到|预计|本周|周[一二三四五六日]|进度|明天|今天|还没|delay|blocked|approved|done|deliver|ready|[0-9]%").unwrap()
+        r"(?i)延期|推迟|要晚|赶不|来不及|没法|暂时|排期|卡在|阻塞|交付|还差|已发|完成|提测|验收|通过|批准|同意|没问题|收到|预计|本周|周[一二三四五六日]|进度|明天|今天|还没|已恢复|已解决|^(?:好的?|行|可以|没问题|ok)[！。! ]*$|delay|blocked|approved|done|deliver|ready|[0-9]%").unwrap()
     });
-    if recent
-        && (!group && !value.ends_with(['?', '？'])
-            || UPDATE.is_match(&value) && (!group || familiar))
-    {
+    if recent && UPDATE.is_match(&value) && (!group || familiar) {
         2
     } else if recent && UPDATE.is_match(&value) {
         1
@@ -94,16 +94,35 @@ impl Service {
         p: &V,
         m: &V,
         group: bool,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, bool)> {
         let mut hits = Vec::new();
         let mut best = 0;
         for t in self.active_delegations(s(&p["accountKey"]))? {
-            let Some(c) = items(&t["delegationState"]["contacts"]).iter().find(|c| {
+            let mut uncertain_contact = V::Null;
+            if t["status"] == "unknown"
+                && t["chatId"] == p["chatId"]
+                && topic::same(&t, m)
+                && t["delegationState"]["target"] == binding(p)
+            {
+                // A reply can precede readback of the first or expanded send.
+                // Hold only source references. It grants no permission to send.
+                uncertain_contact = selected(&t, &["chatId", "threadId"]);
+                uncertain_contact["since"] = t["delegationDelivery"]["preparedAtMs"].clone();
+                uncertain_contact["sentId"] = self.delegation_platform_id(&t)?.unwrap_or_default();
+            }
+            let c = items(&t["delegationState"]["contacts"]).iter().find(|c| {
                 c["chatId"] == p["chatId"] && topic::same(c, m) && c["binding"] == binding(p)
-            }) else {
+            });
+            let score =
+                c.map_or(0, |c| relevance(&t, c, m, group))
+                    .max(if uncertain_contact.is_null() {
+                        0
+                    } else {
+                        relevance(&t, &uncertain_contact, m, group)
+                    });
+            if t["status"] == "paused" && score < 3 {
                 continue;
-            };
-            let score = relevance(&t, c, m, group);
+            }
             if score == 0 || score < best {
                 continue;
             }
@@ -114,16 +133,13 @@ impl Service {
             hits.push(t);
         }
         if hits.is_empty() {
-            return Ok(None);
+            return Ok((None, false));
         }
         let ambiguous = hits.len() != 1 || best == 1;
         let mut claimed = None;
         for mut t in hits {
             let id = s(&t["taskId"]).to_owned();
-            if t["status"] == "unknown" || self.uncertain(&id)? {
-                claimed = Some(id);
-                continue;
-            }
+            let uncertain = t["status"] == "unknown" || self.uncertain(&id)?;
             let mut e = evidence::reference(m);
             if ambiguous {
                 e["kind"] = json!("clue");
@@ -148,7 +164,9 @@ impl Service {
                     .iter()
                     .any(|row| row["messageId"] == e["messageId"])
                 {
-                    if items(pending).len() >= 12 {
+                    if items(pending).len() >= 12 && uncertain {
+                        t["delegationState"]["overflow"] = json!(true);
+                    } else if items(pending).len() >= 12 {
                         self.pause_delegation(
                             &mut t,
                             "待核对的进展较多，请先查看原会话。",
@@ -158,10 +176,12 @@ impl Service {
                         push(pending, e)?;
                     }
                 }
-                if !one_of(
-                    &t["delegation"]["stage"],
-                    &["paused", "manual", "decision", "failed"],
-                ) {
+                if !uncertain
+                    && !one_of(
+                        &t["delegation"]["stage"],
+                        &["paused", "manual", "decision", "failed"],
+                    )
+                {
                     if t["delegation"]["stage"] != "waiting" {
                         self.retire_delegation_send(&mut t)?;
                         t["delegationState"]["reviewOnly"] = json!(true);
@@ -172,11 +192,13 @@ impl Service {
             }
             bump(&mut t, self.now());
             self.save_task(&t)?;
-            if !ambiguous || best > 1 {
+            if !ambiguous {
                 claimed = Some(id);
             }
         }
-        Ok(claimed)
+        // A directed question that only weakly matches a task still belongs
+        // in the conversation inbox. Keep it out of automatic sending.
+        Ok((claimed, ambiguous))
     }
 
     pub(in crate::agent) fn delegation_takeover(&self, p: &V, m: Option<&V>) -> Result<()> {

@@ -246,6 +246,14 @@ impl Service {
             && grant["parametersSha256"] == op["digest"])
     }
 
+    pub(crate) fn uncertain_message_id(&self, id: &str, chat: &str) -> Result<Option<V>> {
+        Ok(self
+            .current_store()?
+            .operation(id)?
+            .filter(|op| op["chatId"] == chat && stable_id(&op["platformMessageId"]))
+            .map(|op| op["platformMessageId"].clone()))
+    }
+
     pub(crate) fn message_tool(&mut self, name: &str, args: &V, ctx: &V) -> Result<V> {
         if name == "messages_reconcile" {
             self.check_tool(ctx, None, &["im:message"])?;

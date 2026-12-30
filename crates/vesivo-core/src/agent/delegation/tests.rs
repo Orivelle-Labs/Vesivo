@@ -2,6 +2,12 @@
 //! The only host here is tests::Mock. Nothing connects to Feishu or a model.
 use super::*;
 use chrono::TimeZone;
+#[path = "tests/lifecycle.rs"]
+mod lifecycle;
+#[path = "tests/owner.rs"]
+mod owner;
+#[path = "tests/routing.rs"]
+mod routing;
 
 const INSTRUCTION: &str = "跟进支付改造，本周五提测，协调阻塞直到交付。";
 const DRAFT: &str = "支付改造本周五可以提测吗？";

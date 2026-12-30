@@ -34,8 +34,8 @@ export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonom
 export type DelegationRequest =
   | {action:'plan'; instruction:string; chatId?:string;messageId?:string;focusItemId?:string;sourceTaskId?:string;suggestionId?:string;taskId?:string;version?:number}
   | {action:'confirm';taskId:string;version:number;text?:string}
-  | {action:'decline'|'pause'|'resume'|'cancel'|'complete'|'recheck'|'personal';taskId:string;version:number}
-  | {action:'answer';taskId:string;version:number;note:string}
+  | {action:'decline'|'pause'|'resume'|'cancel'|'complete'|'recheck'|'personal'|'archive'|'refresh';taskId:string;version:number}
+  | {action:'answer';taskId:string;version:number;note:string;chatId?:string}
   | {action:'dismiss';suggestionId:string};
 export interface MessageContent {msgType:string;text?:string;richText?:string;deleted?:boolean;bodyDeleted?:boolean}
 export type MessageQuote = {unavailable:true;canRestore:boolean} | (MessageContent & {unavailable?:false;source?:string;senderName?:string});

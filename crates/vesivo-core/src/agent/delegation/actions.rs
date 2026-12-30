@@ -38,16 +38,19 @@ pub fn valid_delegation_request(p: &V) -> bool {
         "dismiss" => {
             fields(p, &["action", "suggestionId"], &[]).is_ok() && stable_id(&p["suggestionId"])
         }
-        "answer" => change(&["note"]) && text(&p["note"], 4000),
+        "answer" => {
+            change(&["note", "chatId"])
+                && text(&p["note"], 4000)
+                && p.get("chatId").is_none_or(chat_id)
+        }
         "confirm" => {
             change(&["text"])
                 && p.get("text").is_none_or(|x| {
                     text(x, 4000) && valid_reply_text(x) && !s(x).contains("（由 Vesivo 代回复）")
                 })
         }
-        "decline" | "pause" | "resume" | "cancel" | "complete" | "personal" | "recheck" => {
-            change(&[])
-        }
+        "decline" | "pause" | "resume" | "cancel" | "complete" | "personal" | "recheck"
+        | "archive" | "refresh" => change(&[]),
         _ => false,
     }
 }
@@ -95,7 +98,9 @@ impl Service {
             "recheck" => {
                 let t = self.delegation_current(p)?;
                 allow(
-                    t["status"] == "unknown" && self.uncertain(s(&t["taskId"]))?,
+                    t["status"] == "unknown"
+                        && self.uncertain(s(&t["taskId"]))?
+                        && self.delegation_platform_id(&t)?.is_some(),
                     INVALID,
                 )?;
                 self.reconcile_task(t)?;
@@ -114,10 +119,12 @@ impl Service {
         let mut request = p.clone();
         remove(&mut request, &["action", "taskId", "version"]);
         request["instruction"] = json!(s(&p["instruction"]).trim());
-        let hash = digest(&request);
         let edit = p.get("taskId").is_some();
         if edit {
             let t = self.delegation_current(p)?;
+            if request.as_object().is_some_and(|o| o.len() == 1) {
+                extend(&mut request, t["delegationState"]["source"].clone());
+            }
             allow(
                 t["delegationState"]["confirmedAt"].is_null()
                     && one_of(
@@ -128,6 +135,7 @@ impl Service {
                 INVALID,
             )?;
         }
+        let hash = digest(&request);
         if let Some(t) = self.agent_tasks(account, None)?.iter().rev().find(|t| {
             managed(t)
                 && !yes(&t["bodyDeleted"])
@@ -178,11 +186,24 @@ impl Service {
                     "candidates",
                     "draft",
                     "originalDue",
+                    "reminderLimit",
+                    "reminderIntervalMinutes",
                     "summary",
                 ],
             );
+            // Suggestions are consumed on adoption. Keep only their original
+            // message coordinates so an edit can revalidate that same source.
+            let mut source = selected(&request,&["chatId","messageId","focusItemId","sourceTaskId"]);
+            if let Some(id)=request["suggestionId"].as_str() {
+                let suggestion=self.delegation_suggestions(account)?.into_iter()
+                    .find(|row|row["suggestionId"]==id).ok_or_else(||safe_error("conflict"))?;
+                source=selected(&suggestion,&["chatId","messageId"]);
+            }
             t["delegationState"] =
-                json!({"key":hash,"history":[],"contacts":[],"pending":[],"excluded":[]});
+                json!({"key":hash,"source":source,"history":[],"contacts":[],"pending":[],"excluded":[]});
+            if request["focusItemId"].is_string() || request["sourceTaskId"].is_string() {
+                t["delegationState"]["sourceRevision"] = input.revision.clone();
+            }
             t["dueAtMs"] = plan["dueAtMs"].clone();
             extend(
                 &mut t,
@@ -195,6 +216,10 @@ impl Service {
             } else {
                 t["delegation"]["originChatId"] = plan["chatId"].clone();
                 self.bind_delegation_target(&mut t)?;
+                if stable_id(&plan["messageId"])
+                    && let Some(m) = self.delegation_source(&plan)? {
+                    record_peer(&mut t, &m)?;
+                }
                 for e in items(&plan["evidence"]) {
                     let m = self
                         .delegation_source(e)?
@@ -231,6 +256,27 @@ impl Service {
         let stage = t["delegation"]["stage"].clone();
         let started = t["delegationState"]["confirmedAt"].is_i64();
         let mut result = selected(&t, &["taskId"]);
+        if p["action"] == "archive" {
+            allow(
+                t["status"] == "unknown"
+                    && self.uncertain(s(&t["taskId"]))?
+                    && self.delegation_platform_id(&t)?.is_none(),
+                INVALID,
+            )?;
+            // Archive only the work item. Never manufacture delivery evidence
+            // or settle the original operation in either receipt ledger.
+            self.retire_delegation_send(&mut t)?;
+            finish(
+                &mut t,
+                "本人已自行核实并归档，平台发送结果仍未知。",
+                now,
+                "owner_archive",
+            );
+            t["delegationState"]["archived"] = json!(true);
+            bump(&mut t, now);
+            self.save_task(&t)?;
+            return Ok(result);
+        }
         allow(
             t["status"] != "unknown" && !self.uncertain(s(&t["taskId"]))?,
             "发送结果待核对，不能重复发送。",
@@ -249,9 +295,14 @@ impl Service {
                 check(
                     self.delegation_target_valid(&t)? && self.delegation_history_valid(&t)?,
                     "conflict",
-                    SOURCE_CHANGED,
+                    if started {
+                        "相关会话有变化，请重新核对后再发送。"
+                    } else {
+                        SOURCE_CHANGED
+                    },
                 )?;
                 if !started {
+                    self.check_delegation_origin_reply(&t)?;
                     t["delegationState"]["confirmedAt"] = json!(now);
                 }
                 if stage == "observe" {
@@ -279,9 +330,29 @@ impl Service {
                     return Ok(result);
                 }
             }
+            "refresh" => {
+                allow(
+                    started
+                        && t["status"] == "waiting_owner"
+                        && one_of(&stage, &["first", "follow", "expand"]),
+                    INVALID,
+                )?;
+                self.agent_owner()?;
+                self.refresh_delegation(&mut t)?;
+            }
             "decline" if stage == "expand" => {
                 let chat = t["chatId"].clone();
                 push(&mut t["delegationState"]["excluded"], chat)?;
+                remove(
+                    &mut t["delegationState"],
+                    &[
+                        "basis",
+                        "refresh",
+                        "proposedAt",
+                        "cursor",
+                        "requestedContact",
+                    ],
+                );
                 origin(&mut t)?;
                 remove(&mut t["delegation"], &["candidates"]);
                 waiting(&mut t, "暂不联系新增对象，继续跟进原事项。");
@@ -330,6 +401,22 @@ impl Service {
                     INVALID,
                 )?;
                 self.agent_owner()?;
+                remove(&mut t["delegationState"], &["requestedContact"]);
+                if let Some(chat) = p["chatId"].as_str() {
+                    allow(can_select_contact(&t), INVALID)?;
+                    // The owner may explicitly reconsider a previously declined
+                    // contact. It only nominates a candidate for a new draft.
+                    if let Some(excluded) = t["delegationState"]["excluded"].as_array_mut() {
+                        excluded.retain(|id| id != chat);
+                    }
+                    t["delegationState"]["requestedContact"] = json!(chat);
+                    allow(
+                        self.delegation_coordination_directory(s(&t["accountKey"]), &t, &[])?
+                            .iter()
+                            .any(|(_, row)| row["chatId"] == chat),
+                        "请核对会话、话题和文字发送权限。",
+                    )?;
+                }
                 t["delegationState"]["answer"] = p["note"].clone();
                 t["delegationState"]["ownerDecision"] = json!(true);
                 waiting(&mut t, "已收到你的决定，正在核对下一步。");

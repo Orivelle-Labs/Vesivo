@@ -1,5 +1,7 @@
 //! In-memory model answers and isolated inbox stores only.
 use super::*;
+#[path = "tests/coordination.rs"]
+mod coordination;
 use crate::agent::delegation::{
     discovery::DELEGATION_DISCOVERY_PROMPT, planning::DELEGATION_PLAN_PROMPT,
 };

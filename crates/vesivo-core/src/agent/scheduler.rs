@@ -47,7 +47,7 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
         .iter()
         .take(3)
         .map(|t| {
-            selected(
+            let mut row = selected(
                 t,
                 &[
                     "taskId",
@@ -58,7 +58,11 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
                     "status",
                     "updatedAtMs",
                 ],
-            )
+            );
+            if delegation::managed(t) {
+                row["delegated"] = json!(true);
+            }
+            row
         })
         .collect::<Vec<_>>();
     let mut notes = memories
@@ -323,6 +327,9 @@ impl Service {
             snapshot["memorySuggestions"] = V::Array(suggestions);
         }
         let proposed = self.delegation_suggestions(&account)?;
+        if let Some(alert) = self.agent.delegation_alert.borrow().as_ref() {
+            snapshot["delegationAlert"] = alert.clone();
+        }
         if !proposed.is_empty() {
             snapshot["delegationSuggestions"] = V::Array(proposed);
         }
@@ -357,6 +364,7 @@ impl Service {
     }
     pub(crate) fn agent_stop(&mut self) {
         self.agent.delegation_deliveries.get_mut().clear();
+        self.agent.delegation_resumed_at = 0;
         self.agent.organization = Default::default();
         self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
@@ -431,6 +439,9 @@ impl Service {
         result
     }
     fn agent_cycle(&mut self) -> Result<()> {
+        if self.agent.delegation_resumed_at == 0 {
+            self.agent.delegation_resumed_at = self.now();
+        }
         self.agent.requested = false;
         self.agent.next = None;
         let epoch = self.epoch;

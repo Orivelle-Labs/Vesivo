@@ -30,6 +30,14 @@ pub(super) fn origin(t: &mut V) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn can_select_contact(t: &V) -> bool {
+    t["delegation"]["stage"] == "decision"
+        && t["status"] == "waiting_owner"
+        && one_of(&t["delegation"]["kind"], &["track", "coordinate"])
+        && !items(&t["delegationState"]["basis"]).is_empty()
+        && items(&t["delegationState"]["contacts"]).len() < 6
+}
+
 pub(super) fn owner(t: &mut V, stage: &str, reason: &str) {
     t["status"] = json!("waiting_owner");
     t["reason"] = json!(reason);
@@ -58,7 +66,7 @@ pub(super) fn finish(t: &mut V, why: &str, now: i64, kind: &str) {
         &mut t["delegation"],
         json!({"stage":"completed","summary":why}),
     );
-    remove(&mut t["delegation"], &["draft"]);
+    remove(&mut t["delegation"], &["draft", "blocker"]);
     remove(
         &mut t["delegationState"],
         &[
@@ -66,15 +74,34 @@ pub(super) fn finish(t: &mut V, why: &str, now: i64, kind: &str) {
             "checkAt",
             "answer",
             "previous",
+            "basis",
+            "refresh",
+            "proposedAt",
+            "requestedContact",
             "ownerDecision",
             "cursor",
         ],
     );
 }
 
+pub(super) fn reminder_limit(t: &V) -> i64 {
+    t["delegation"]["reminderLimit"]
+        .as_i64()
+        .unwrap_or(2)
+        .clamp(0, 2)
+}
+
+pub(super) fn reminder_interval(t: &V) -> i64 {
+    n(&t["delegation"]["reminderIntervalMinutes"]).clamp(240, 365 * 24 * 60) * 60_000
+}
+
 pub(super) fn schedule(t: &mut V, now: i64) {
     if n(&t["dueAtMs"]) <= now {
         t["dueAtMs"] = json!(now + DAY);
+    }
+    let sent = n(&t["delegationState"]["lastSentAt"]);
+    if sent > 0 && n(&t["delegationState"]["reminders"]) < reminder_limit(t) {
+        t["dueAtMs"] = json!(n(&t["dueAtMs"]).max(sent + reminder_interval(t)));
     }
 }
 
@@ -170,14 +197,33 @@ impl Service {
         t["delegationState"]["lastDraft"] = json!(text_hash(&t["delegation"]["draft"]));
         remove(
             &mut t["delegationState"],
-            &["checkAt", "answer", "ownerDecision", "cursor", "reviewOnly"],
+            &[
+                "checkAt",
+                "answer",
+                "ownerDecision",
+                "cursor",
+                "reviewOnly",
+                "basis",
+                "refresh",
+                "proposedAt",
+                "requestedContact",
+            ],
         );
         remove(t, &["trigger", "pauseSource"]);
         bump(t, now);
         if t["delegation"]["kind"] == "notify" {
             finish(t, "已通知对方，发送结果已核对。", now, "platform_readback");
+        } else if yes(&t["delegationState"]["overflow"]) {
+            let question = "回执核对期间有较多新消息，请查看原会话后决定如何继续。";
+            t["question"] = json!(question);
+            remove(&mut t["delegation"], &["draft"]);
+            owner(t, "decision", question);
         } else {
             waiting(t, "消息已发送，等待对方回复。");
+            if !items(&t["delegationState"]["pending"]).is_empty() {
+                t["delegationState"]["checkAt"] = json!(now);
+                t["delegationState"]["reviewOnly"] = json!(true);
+            }
             schedule(t, now);
         }
         Ok(())

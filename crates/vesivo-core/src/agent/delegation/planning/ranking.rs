@@ -1,5 +1,6 @@
 use super::*;
 use std::{cmp::Reverse, collections::BTreeMap};
+mod coordination;
 
 const MAX_CHATS: usize = 12;
 const MAX_CANDIDATES: usize = 12;

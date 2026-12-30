@@ -718,7 +718,7 @@ impl Service {
             t["updatedAtMs"] = json!(self.now());
             self.save_task(t)
         })?;
-        self.changed()
+        self.delegation_changed(t, false)
     }
     pub(super) fn reconcile_task(&mut self, mut task: V) -> Result<()> {
         let entry = selected(&task, &["status", "reason"]);

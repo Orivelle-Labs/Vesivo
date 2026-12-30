@@ -284,7 +284,9 @@ impl Service {
                 dirty = recover_self_update(&mut t, &ctx, now);
             }
             let unknown = self.uncertain(&id)?;
-            if delegation::managed(&t) && (unknown || one_of(&t["status"], &["queued", "running"]))
+            if delegation::managed(&t)
+                && !yes(&t["delegationState"]["archived"])
+                && (unknown || one_of(&t["status"], &["queued", "running"]))
             {
                 if unknown {
                     extend(

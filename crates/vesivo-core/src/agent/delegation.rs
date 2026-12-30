@@ -20,3 +20,22 @@ use state::*;
 pub(super) fn managed(t: &V) -> bool {
     t["delegation"].is_object() && s(&t["businessKey"]).starts_with("delegate:")
 }
+
+impl Service {
+    // One state event only, with no contact names, model text or body. Polls,
+    // ordinary checks and subsequent snapshots cannot replay a notification.
+    pub(in crate::agent) fn delegation_changed(&self, t: &V, progress: bool) -> Result<()> {
+        let kind = match s(&t["status"]) {
+            "completed" => "done",
+            "waiting_owner" | "paused" | "unknown" | "failed" => "attention",
+            _ if progress => "progress",
+            _ => return self.changed(),
+        };
+        self.agent
+            .delegation_alert
+            .replace(Some(json!({"taskId":t["taskId"],"kind":kind})));
+        let result = self.changed();
+        self.agent.delegation_alert.take();
+        result
+    }
+}
