@@ -1,19 +1,39 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { AgentTask } from '../../shared/agent';
-import type { LocalTaskChange, PersonalTaskFields, ReviewDecision } from '../../shared/ipc';
+import type { AgentTask, DelegationSuggestion } from '../../shared/agent';
+import type { DelegationRequest, LocalTaskChange, PersonalTaskFields, ReviewDecision } from '../../shared/ipc';
 import { useClientStore } from '../stores/client';
 import { useLocalPage } from '../composables/useLocalPage';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
+import { delegationLabels, type DelegationSeed } from '../delegation';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import TaskDetails from '../components/TaskDetails.vue';
+import DelegationComposer from '../components/DelegationComposer.vue';
 
 const client = useClientStore(), route = useRoute();
+const DelegationDetails=defineAsyncComponent({
+  loader:()=>import('../components/DelegationDetails.vue'),
+  onError(_error,_retry,fail) {
+    client.notify('无法加载委托详情，请重新打开任务页。');
+    fail();
+  },
+});
 const {items:tasks,loaded,loading,load,latestItems} = useLocalPage<AgentTask>('tasks.work','tasks','workCount',100);
 const tab = ref<TaskTab>('todo'), search = ref(''), activeId = ref(''), mobile = ref(false);
+const composer=shallowRef<DelegationSeed|undefined>(client.delegationSeed);
+const planning=ref(false);
+client.delegationSeed=undefined;
+const suggestions=computed(()=>client.snapshot?.agent.delegationSuggestions ?? []);
+const staleSeed=computed(()=>{
+  const from=composer.value?.source;
+  if (from?.taskId) return !tasks.value.some(t=>t.taskId===from.taskId && !t.bodyDeleted && t.informationVersion===from.version);
+  if (from?.suggestionId) return !suggestions.value.some(s=>s.suggestionId===from.suggestionId);
+  if (from?.sourceTaskId) return !tasks.value.some(t=>t.taskId===from.sourceTaskId && t.localOnly && !t.bodyDeleted && !['completed','cancelled'].includes(t.status));
+  return false;
+});
 const tabbar = useSelectionIndicator(tab);
 const searchBox = ref<HTMLInputElement>(), feed = ref<HTMLElement>();
 const today = computed(()=>localDay(client.now));
@@ -73,8 +93,8 @@ function notify(text:string,changeId?:string,before?:ReturnType<typeof view>) {
   notice.value={text,changeId,before};
   timeout=setTimeout(clearNotice,changeId ? 12000 : 4000);
 }
-function closeDialogs() { form.value=undefined; confirm.value=undefined; reviewOpen.value=false; }
-let epoch = 0, lastChangeRevision = 0;
+function closeDialogs() { form.value=undefined; confirm.value=undefined; reviewOpen.value=false; composer.value=undefined; }
+let epoch = 0, lastChangeRevision = 0, navigation = 0;
 function reset() { epoch++; lastChangeRevision=0; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; tab.value='todo'; }
 watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),reset);
 watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{ if (n!=null && prev!=null && n<prev) reset(); });
@@ -84,15 +104,19 @@ function shortcut(e:KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f') {
     e.preventDefault(); searchBox.value?.focus(); searchBox.value?.select();
   } else if (e.key==='Escape' && !search.value) {
-    if (notice.value) clearNotice(); else mobile.value=false;
+    if (notice.value) clearNotice(); else if (composer.value) composer.value=undefined; else mobile.value=false;
   }
 }
 onMounted(()=>window.addEventListener('keydown',shortcut));
 function switchTab(value:TaskTab) {
+  navigation++;
+  composer.value=undefined;
   tab.value=value; activeId.value=''; mobile.value=false;
   if (feed.value) feed.value.scrollTop=0;
 }
 function filter() {
+  navigation++;
+  composer.value=undefined;
   mobile.value=false;
   if (feed.value) feed.value.scrollTop=0;
 }
@@ -103,6 +127,8 @@ function select(id:string,detail=true) {
   const match = tasks.value.find(t=>t.taskId===id);
   const target = match && taskTab(match,pending.value);
   if (!target) return;
+  navigation++;
+  composer.value=undefined;
   tab.value=target; activeId.value=id; mobile.value=detail; reveal();
 }
 let initial = true;
@@ -110,9 +136,19 @@ watch([()=>route.query.task,tasks,loaded],([id,,ready],prev)=>{
   if (id!==prev[0]) initial=true;
   if (!ready || !initial) return;
   initial=false;
+  if (composer.value) return;
   if (typeof id==='string') select(id);
   else if (!lists.value.todo.length && lists.value.confirm.length) switchTab('confirm');
 },{immediate:true});
+// A planned task can move to 待确认 or 已完成 on a later worker snapshot.
+// Keep that exact task open without pulling the user out of another draft.
+watch(tasks,rows=>{
+  if (composer.value || search.value.trim()) return;
+  const current=rows.find(t=>t.taskId===activeId.value);
+  if (!current?.delegation) return;
+  const to=taskTab(current,pending.value);
+  if (to && to!==tab.value) { tab.value=to; reveal(); }
+});
 watch(()=>selected.value?.task.taskId,id=>{
   if (id) activeId.value=id;
   else if (!loading.value) {activeId.value='';mobile.value=false;}
@@ -161,6 +197,42 @@ async function savedDelegation(id:string) {
   await latestItems();
   if (version===epoch) { search.value=''; select(id); }
 }
+function adopt(item:DelegationSuggestion) {
+  composer.value={source:{suggestionId:item.suggestionId},context:item.title+' · '+item.reason,instruction:item.instruction};
+}
+function fromTodo(task:AgentTask) {
+  composer.value={source:{sourceTaskId:task.taskId},context:taskTitle(task)};
+}
+function editPlan(task:AgentTask) {
+  composer.value={source:{taskId:task.taskId,version:task.informationVersion},instruction:task.instruction};
+}
+async function delegate(request:DelegationRequest) {
+  const plan=request.action==='plan';
+  if (plan && (planning.value || staleSeed.value || client.busyFor('create'))) return;
+  const id='taskId' in request ? request.taskId : undefined;
+  const task=id ? tasks.value.find(t=>t.taskId===id) : undefined;
+  if (id && (!task || taskLocked(task) || !('version' in request) || request.version==null || request.version!==task.informationVersion)) return;
+  const generation=epoch, draft=composer.value, page=navigation, confirmation=confirm.value;
+  if (plan) planning.value=true;
+  const result=await client.call('tasks.delegate',request,{taskChatId:task?.chatId}) as {taskChange?:{taskId?:string;existing?:boolean}}|undefined;
+  if (plan) planning.value=false;
+  if (!result || generation!==epoch) return;
+  if (confirmation && confirm.value===confirmation) confirm.value=undefined;
+  if (request.action==='dismiss') return;
+  const rows=await latestItems();
+  // A conversion removes the old row before the receipt can select the new
+  // local task. Only an explicit navigation should suppress that selection.
+  if (generation!==epoch || composer.value!==draft || navigation!==page) return;
+  const target=result.taskChange?.taskId || id;
+  if (request.action==='plan') composer.value=undefined;
+  if (rows && target && request.action!=='cancel') {
+    search.value='';
+    select(target);
+  }
+  if (request.action==='cancel') {mobile.value=false;notify('已取消委托');}
+  if (request.action==='personal') notify('已转为本机待办');
+  if (result.taskChange?.existing) notify('已找到相同的委托');
+}
 function review(entries:ReviewDecision[]) {
   const removed = entries.filter(e=>e.choice==='remove').length;
   void saveLocal({action:'review',entries},'已移出 '+removed+' 条，保留 '+(entries.length-removed)+' 条');
@@ -170,6 +242,9 @@ async function action(task:AgentTask,name:Action,confirmed=false) {
   if (taskLocked(task) || changed(task)) return;
   if (!confirmed && (name==='remove' || (name==='complete' && !task.localVersion))) {
     confirm.value={task,action:name};return;
+  }
+  if (task.delegation && (name==='remove' || name==='complete') && task.informationVersion!=null) {
+    return delegate({taskId:task.taskId,version:task.informationVersion,action:name==='remove'?'cancel':'complete'});
   }
   if (task.localOnly && task.localVersion) {
     const message = {pause:'已暂停跟进',resume:'已恢复跟进',remove:task.chatId?'已移出待办，会话原文已保留':'已移出待办',
@@ -186,6 +261,7 @@ async function action(task:AgentTask,name:Action,confirmed=false) {
 }
 function caption(t:AgentTask) {
   if (tab.value==='done') return '';
+  if (t.delegation) return delegationLabels[t.delegation.stage];
   if (t.status==='unknown') return '待核对结果';
   if (t.status==='failed') return '未完成';
   if (tab.value==='confirm') return '等你确认';
@@ -196,12 +272,13 @@ function caption(t:AgentTask) {
 
 <template>
   <div class="vt">
-    <div class="head">
-      <h1>任务</h1><span class="grow"></span>
+    <div class="head" data-tauri-drag-region>
+      <h1 data-tauri-drag-region>任务</h1><span class="grow" data-tauri-drag-region></span>
       <label class="search"><Icon name="search"/><input ref="searchBox" v-model="search" type="search" aria-label="搜索任务和会话" placeholder="搜索任务或会话" autocomplete="off" @input="filter"></label>
-      <button type="button" class="btn primary" :disabled="!client.snapshot?.connection.accountAlias || client.busyFor('create')" @click="form={}"><Icon name="plus"/>新建任务</button>
+      <button type="button" class="btn" :disabled="!client.snapshot?.connection.accountAlias || client.busyFor('create')" @click="form={}"><Icon name="plus"/>新建待办</button>
+      <button type="button" class="btn primary" :disabled="!client.snapshot?.connection.accountAlias || client.busyFor('create')" @click="composer ??= {}"><Icon name="spark"/>交给青雀</button>
     </div>
-    <section class="board" :class="{split:mobile && selected}" aria-label="任务列表及详情">
+    <section class="board" :class="{split:composer || mobile && selected}" aria-label="任务列表及详情">
       <div class="left">
         <div ref="tabbar" class="tabbar" role="group" aria-label="任务类型">
           <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key" @click="switchTab(key)">
@@ -210,9 +287,18 @@ function caption(t:AgentTask) {
         </div>
         <div :key="tab" ref="feed" class="feed" :aria-busy="loading">
           <button v-if="!loaded && !loading && groups.length" type="button" class="textbtn" @click="load()">加载未完成，点击重试</button>
+          <details v-if="suggestions.length && tab==='todo' && !search.trim()" class="delegate-suggestions" :open="!groups.length">
+            <summary>青雀建议跟进 · {{suggestions.length}}</summary>
+            <article v-for="item in suggestions" :key="item.suggestionId">
+              <h4>{{item.title}}</h4>
+              <p>{{names.get(item.chatId) || '来自会话'}} · {{item.reason}}</p>
+              <button type="button" class="textbtn" :disabled="locked" @click="adopt(item)">采纳建议</button>
+              <button type="button" class="textbtn sub" :disabled="locked" @click="delegate({action:'dismiss',suggestionId:item.suggestionId})">忽略</button>
+            </article>
+          </details>
           <section v-for="group in groups" :key="group.day" :aria-label="group.label">
             <h3 class="group" :class="{overdue:group.overdue}">{{group.label}}<b>{{group.rows.length}}</b></h3>
-            <div v-for="{task,room,time} in group.rows" :key="task.taskId" class="vs-task-choice task" :aria-current="task.taskId===selected?.task.taskId">
+            <div v-for="{task,room,time} in group.rows" :key="task.taskId" class="vs-task-choice task" :aria-current="!composer && task.taskId===selected?.task.taskId">
               <button type="button" class="hit" :aria-label="'查看 '+taskTitle(task)" @click="select(task.taskId)"></button>
               <button v-if="tab==='todo' && task.localOnly" type="button" class="mark" :aria-label="'标记完成 '+taskTitle(task)" title="标记完成" :disabled="taskLocked(task)" @click="action(task,'complete')"><Icon name="check"/></button>
               <span v-else class="mark" :class="tab==='todo'?'agent':tab"><Icon :name="tab==='done'?'check':tab==='confirm'?'decision':'spark'"/></span>
@@ -226,7 +312,7 @@ function caption(t:AgentTask) {
               </span>
             </div>
           </section>
-          <div v-if="!groups.length" class="blank">
+          <div v-if="!groups.length && !(tab==='todo' && suggestions.length && !search.trim())" class="blank">
             <Icon name="inbox"/><strong>{{empty}}</strong>
             <button v-if="search.trim()" type="button" class="textbtn" @click="search='';filter()">清除搜索</button>
             <button v-else-if="!loaded && !loading && client.snapshot?.connection.accountAlias" class="textbtn" type="button" @click="load()">重新加载</button>
@@ -236,8 +322,13 @@ function caption(t:AgentTask) {
           <button class="review-open" type="button" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务<span class="grow"></span><b>{{legacy.length}} 条</b><Icon name="right"/></button>
         </div>
       </div>
-      <TaskDetails v-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="taskLocked(selected.task)"
-        @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)"/>
+      <DelegationComposer v-if="composer" :key="JSON.stringify(composer.source)" :seed="composer" :stale="staleSeed"
+        :locked="locked" :planning="planning" @close="composer=undefined" @plan="delegate"/>
+      <DelegationDetails v-else-if="selected?.task.delegation" :key="client.reviewKey(selected.task.taskId)" :task="selected.task"
+        :delegation="selected.task.delegation" :locked="taskLocked(selected.task)" :planning="planning" :today="today"
+        @back="navigation++;mobile=false;reveal()" @edit="editPlan(selected.task)" @apply="delegate" @action="action(selected.task,$event)"/>
+      <TaskDetails v-else-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="taskLocked(selected.task)"
+        @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)" @delegate="fromTodo(selected.task)"/>
       <div v-else class="blank">
         <Icon name="tasks"/><strong>{{search.trim()?'试试其他关键词':'没有待查看的任务'}}</strong>
         <button v-if="legacy.length && tab==='todo'" type="button" class="textbtn" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务</button>
@@ -249,7 +340,7 @@ function caption(t:AgentTask) {
       <button class="sqr" type="button" aria-label="关闭提示" @click="clearNotice"><Icon name="x"/></button>
     </div>
   </div>
-  <TaskComposer v-if="form" :task="form.task" :stale="changed(form.task)" :locked="form.task ? taskLocked(form.task) : client.busyFor('create')" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @created="savedDelegation" @personal="savePersonal"/>
+  <TaskComposer v-if="form" :task="form.task" :stale="changed(form.task)" :locked="form.task ? taskLocked(form.task) : client.busyFor('create')" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @saved="savedDelegation" @personal="savePersonal"/>
   <TaskReview v-if="reviewOpen" :tasks="legacy" :locked="locked" @close="reviewOpen=false" @apply="review"/>
   <Modal v-if="confirm" :open="true"
     :title="confirm.action==='complete' ? '确认任务已完成' : confirm.task.localOnly ? '移出待办？' : '取消这项任务？'"

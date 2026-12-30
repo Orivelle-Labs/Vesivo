@@ -12,6 +12,7 @@ import './overview.css';
 import './surfaces.css';
 import './topics.css';
 import './tasks.css';
+import './delegation.css';
 import './memory.css';
 import './settings.css';
 import './diagnostics.css';

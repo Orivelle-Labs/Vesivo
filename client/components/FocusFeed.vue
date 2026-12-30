@@ -14,7 +14,7 @@ import MessageText from './MessageText.vue';
 import Icon from './Icon.vue';
 
 const props=defineProps<{chatId:string}>();
-const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string]}>();
+const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string];delegate:[item:FocusItem]}>();
 const client=useClientStore();
 const busy = computed(() => client.busyFor('focus', {chatId:props.chatId}));
 const focus=computed(()=>client.snapshot?.agent.focus);
@@ -174,6 +174,9 @@ async function capture(x:FocusItem){
                   </DropdownMenuItem>
                   <DropdownMenuItem :disabled="busy||client.busyFor('chat',x)" @select="capture(x)">
                     <Icon name="addTask"/>加入任务
+                  </DropdownMenuItem>
+                  <DropdownMenuItem :disabled="busy||client.busyFor('chat',x)" @select="emit('delegate',x)">
+                    <Icon name="spark"/>交给青雀
                   </DropdownMenuItem>
                   <DropdownMenuSeparator/>
                   <DropdownMenuRadioGroup :model-value="x.feedback??''" aria-label="反馈">

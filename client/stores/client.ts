@@ -12,6 +12,7 @@ import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-sta
 import * as external from '../external-state';
 import { isWindows } from '../platform';
 import { blocks, operationFor, type Operation, type OperationTarget } from '../operations';
+import type { DelegationSeed } from '../delegation';
 
 const errorMessages: Record<ErrorKind, string> = {
   validation: '请检查输入和配置。',
@@ -86,8 +87,11 @@ export const useClientStore = defineStore('client', () => {
     connectionOpen.value = true;
   }
   const diagnostics = ref<{id?:string} | null>(null);
+  // A one-shot source for the task page. Keep message text out of URLs and history.
+  const delegationSeed = shallowRef<DelegationSeed>();
   watch([() => snapshot.value?.connection.accountAlias, () => snapshot.value?.connection.sessionId,
-    () => snapshot.value?.connection.identityState], () => { diagnostics.value = null; }, {flush:'sync'});
+    () => snapshot.value?.connection.identityState], () => { diagnostics.value = null; delegationSeed.value=undefined; }, {flush:'sync'});
+  watch(()=>snapshot.value?.data?.bodyCount,(n,old)=>{ if ((n??0)<(old??0)) delegationSeed.value=undefined; },{flush:'sync'});
   const conversationPanel = ref<ConversationPanel | null>(null);
   const conversationTarget = ref<'待处理' | '未读' | '列表' | null>(null);
   const now = ref(Date.now());
@@ -293,6 +297,7 @@ export const useClientStore = defineStore('client', () => {
     onMemoryError?: (message: string) => void;
     backgroundDiscovery?: boolean;
     focusChatId?: string;
+    taskChatId?: string;
     retried?: boolean;
     memoryRetryOf?: string;
   } = {}): Promise<unknown | undefined> {
@@ -343,7 +348,7 @@ export const useClientStore = defineStore('client', () => {
     const background = (readsOnly && (method !== 'snapshot' || !!before)) || method === 'chats.markRead' || !!discovery;
     // A pre-registration retry is still the same click. Keep its original
     // reservation until the outer call settles, including the refresh.
-    const operation = background || options.retried ? null : operationFor({method,params} as Mutation, before, options.focusChatId);
+    const operation = background || options.retried ? null : operationFor({method,params} as Mutation, before, options.focusChatId ?? options.taskChatId);
     if (operation) {
       // Cancelling an in-flight login must remain possible.
       if (method === 'connection.cancel' ? isPending(method) : busyFor(operation.area, operation)) return;
@@ -421,6 +426,11 @@ export const useClientStore = defineStore('client', () => {
             : conflictReason(method,reply.error.message) ?? errorMessages.conflict;
           reportError(message,'conflict');
           return undefined;
+        }
+        if (method==='tasks.delegate' && ['validation','permission','protocol'].includes(reply.error.kind)) {
+          // Only display exact local guidance, never model output or service diagnostics.
+          const reason=conflictReason(method,reply.error.message);
+          if (reason) { reportError(reason,reply.error.kind); return undefined; }
         }
         if (isWindows && (method === 'data.clearConfiguration' || method === 'data.eraseAll')
             && (reply.error.kind === 'unsupported' || reply.error.kind === 'storage')) {
@@ -636,7 +646,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
+  return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, delegationSeed, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
     canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions, showSearchPermission,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending };
 });

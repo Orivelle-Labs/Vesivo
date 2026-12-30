@@ -56,5 +56,13 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
     || method === 'agent.takeover' && p.takenOver === false;
   if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。';
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;
+  if (method === 'tasks.delegate') {
+    if (p.action==='recheck') return feishuReady(snapshot) ? null : connection;
+    if (['plan','confirm','answer','resume'].includes(String(p.action))) {
+      if (!canRunAgent(snapshot)) return '请先检查飞书和模型连接。';
+      if (!snapshot?.agent.enabled || snapshot.runtime.paused || snapshot.runtime.sleeping) return '请先恢复青雀和后台活动。';
+      if (p.action==='confirm' && 'text' in p && !snapshot.connection.sendAvailable) return '请先在飞书连接中补充发送权限。';
+    }
+  }
   return null;
 }

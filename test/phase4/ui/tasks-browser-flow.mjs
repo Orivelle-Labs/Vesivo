@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
+import { delegationFlow, delegationMutation } from './delegation-browser-flow.mjs';
 
 const out=resolve(process.env.VESIVO_TASK_SHOTS || '.local/task-browser');
 mkdirSync(out,{recursive:true});
@@ -50,8 +51,13 @@ let work=[
 state.agent.approvals=[{approvalId:'draft-id',callId:'send-notice',taskId:'notice',chatId:'oc_4',toolName:'messages_reply',arguments:{chatId:'oc_4',text:draft,sourceDocumentIds:[]},
   policyVersion:1,digest:'first',expiresAtMs:now+3600000,status:'pending',reason:'请核对并确认这条回复。'}];
 state.data.bodyCount=8;
+function listProjection(t) {
+  if (!t.delegation) return t;
+  const {sourceMessages,delegation:{events,...delegation},...task}=t;
+  return {...task,delegation};
+}
 function snapshot() {
-  state.agent.tasks=work.slice(0,100);
+  state.agent.tasks=work.slice(0,100).map(listProjection);
   state.data.workCount=work.length;
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
   return structuredClone(state);
@@ -62,12 +68,18 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   const revision=state.revision;
   const result=data=>({ok:true,requestId,revision:state.revision,data});
   if (method==='snapshot') return result(snapshot());
+  if (method==='data.messages') return result({messages:[{chatId:p.chatId,messageId:'om-source',createTimeMs:at(10),source:'peer',
+    msgType:'text',senderName:'周航',text:'周五提测暂时有风险，请和我核对。'}],total:1});
+  if (method==='agent.focusList') return result({items:[{itemId:'focus-source',version:1,chatId:'oc_0',sources:['om-source'],
+    title:'评审亟需跟进',summary:'评审缺席',reason:'可能延迟',suggestion:'找负责人',level:'important',status:'open',
+    seen:true,ignored:false,tracking:false,at:at(10)}],more:false,days:[]});
   if (method==='tasks.work') {
     reads.push(p.offset);
-    return result({tasks:work.slice(p.offset,p.offset+p.limit),total:work.length,workVersion:state.agent.workVersion});
+    return result({tasks:work.slice(p.offset,p.offset+p.limit).map(listProjection),total:work.length,workVersion:state.agent.workVersion});
   }
   const t=work.find(t=>t.taskId===p.taskId);
   if (method==='tasks.get') {
+    if (t.delegation) return result(t);
     if (held && p.taskId==='meeting') { changed(); await held.promise; }
     const msg={messageId:'om_'+t.taskId,chatId:t.chatId,createTimeMs:at(10,25),source:'self_unattributed',text:t.instruction};
     const peer={messageId:'om_peer',chatId:t.chatId,createTimeMs:at(10,23),source:'peer',senderName:'林悦',text:'今天下班前能把本周的进展和下周计划发到群里吗？'};
@@ -107,9 +119,8 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
         if (p.action==='reopen') t.result=null;
       }
     }
-  } else if (method==='tasks.create') {
-    receipt.taskId='delegation-'+ ++next;
-    work.push(task(receipt.taskId,p.title,0,p.instruction,p.dueAtMs,{...agent,...p,status:'waiting_information'}));
+  } else if (method==='tasks.delegate') {
+    delegationMutation({state,work,task,agent,request:p,receipt});
   } else if (method==='tasks.update') {
     assert.equal(t.localOnly,false);
     Object.assign(t,p);
@@ -142,7 +153,7 @@ try {
   await browser.route('**/*',route=>{
     const url=new URL(route.request().url());
     if (url.origin!=='https://vesivo.test' || !/^\/(assets\/[\w.-]+\.(js|css|svg|webp))?$/.test(url.pathname)) return route.abort();
-    return route.fulfill({path:join(resolve('dist'),url.pathname==='/'?'index.html':url.pathname)});
+    return route.fulfill({path:join(resolve(process.env.VESIVO_TASK_DIST || 'dist'),url.pathname==='/'?'index.html':url.pathname)});
   });
   await page.exposeFunction('callService',async r=>{try{return await invoke(r);}catch(e){faults.push(e.message);throw e;}});
   await page.addInitScript(()=>{
@@ -174,6 +185,8 @@ try {
   };
   await page.goto('https://vesivo.test/#/tasks');
   await page.getByText('林悦',{exact:true}).waitFor();
+  assert.equal(await el('.vs-toolbar,.vs-breadcrumb').count(),0);
+  assert.equal(await el('.vt .head[data-tauri-drag-region] h1').innerText(),'任务');
   const mark=el('.vs-brand-mark');
   await mark.evaluate(host=>{
     window.nods=0;
@@ -309,7 +322,7 @@ try {
   try {
     assert.ok(await finishReport.isDisabled());
     assert.ok(await button('标记完成 核对会议室预订信息').isEnabled());
-    await click('新建任务',el('.head'));
+    await click('新建待办',el('.head'));
     await dialog.getByLabel('任务标题').fill('尚未提交的新任务');
   } finally { completing.resolve(); completing=undefined; }
   await el('.snack').getByText(/已标记完成/).waitFor();
@@ -331,14 +344,15 @@ try {
   await click('移出待办',dialog);
   await el('.snack').getByText(/已移出待办/).waitFor();
   await undoLast();
-  await click('新建任务',el('.head'));
+  await click('新建待办',el('.head'));
   await shot('new');
   assert.equal(await dialog.getByLabel('具体要求').count(),0);
+  assert.equal(await button('交给青雀',dialog).count(),0);
   await dialog.getByLabel('任务标题').fill('周五整理测试结果');
   await dialog.getByLabel('备注').fill('补充各端的验证数据');
   await click('明天',dialog);
   await dialog.locator('input[type=time]').fill('16:15');
-  await click('新建任务',dialog);
+  await click('新建待办',dialog);
   await heading('周五整理测试结果');
   assert.equal(mutations.at(-1).action,'create');
   assert.equal(mutations.at(-1).dueAtMs,at(16,15,1));
@@ -358,18 +372,13 @@ try {
   await click('暂停跟进');await click('恢复跟进');
   await button('暂停跟进').waitFor();
   assert.deepEqual(mutations.slice(-2).map(m=>m.action),['pause','resume']);
-  await click('新建任务',el('.head'));
-  await click('交给青雀',dialog);
-  await dialog.getByLabel('具体要求').waitFor();
-  await shot('delegate');
-  await dialog.getByLabel('任务标题').fill('核对排期表');
-  await dialog.getByLabel('具体要求').fill('和群里上周的排期比对一下');
-  assert.ok(await button('创建委托',dialog).isDisabled());
-  await dialog.getByLabel('完成条件').fill('列出变化');
-  await click('创建委托',dialog);
+  // Existing single-chat delegations remain editable after creation moves
+  // to a distinct plan/confirm workflow.
+  work.push(task('legacy-delegation','核对排期表',0,'和群里上周的排期比对一下',null,
+    {...agent,status:'waiting_information',completionCriteria:'列出变化'}));
+  state.agent.workVersion++;await push();
+  await click('查看 核对排期表');
   await heading('核对排期表');
-  assert.deepEqual(mutations.at(-1),{method:'tasks.create',title:'核对排期表',instruction:'和群里上周的排期比对一下',
-    dueAtMs:null,completionCriteria:'列出变化',chatId:'oc_0'});
   await button('暂停跟进',el('.foot')).waitFor();
   await button('继续跟进').waitFor();
   await click('编辑任务');
@@ -454,6 +463,7 @@ try {
   await click('提交并继续跟进');
   await factInput.waitFor({state:'hidden'});
   assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:9,note:'没见到'});
+  await delegationFlow({page,state,work,mutations,push,at,el,button,click,tab,shot,dialog});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));

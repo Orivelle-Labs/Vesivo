@@ -166,6 +166,14 @@ const captureConflicts = [
   '这条消息对应的待办已变化，请到任务页核对。',
 ];
 const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
+  'tasks.delegate': [
+    '委托已更新，请查看最新内容。', '请先确认会话授权和模型设置。', '相关会话或消息已变化，请重新生成计划。',
+    '当前步骤不支持此操作。', '委托参数无效。', '原会话、消息或待办已变化，请从最新内容重新发起。',
+    '原话题内没有可引用的对方消息，请改选该话题内的一条有效回复。',
+    '没有符合当前读取与模型授权的会话或话题，请先检查授权和原消息。',
+    '委托计划与当前的候选、依据或阶段不一致，请重新生成。', '请核对会话、话题和文字发送权限。',
+    '请核对消息正文。', '发送结果待核对，不能重复发送。',
+  ],
   'tasks.create': ['相同的委托已取消。请调整标题或要求后再创建。', '已有同内容的委托记录，正文已清除。请先核对处理结果。'],
   'tasks.capture': captureConflicts,
   'approvals.decide': ['原来信已变化或无法核对，请查看最新消息后重新起草。'],
@@ -200,6 +208,7 @@ export function revisionMessage(method:ProductMethod,params:MethodMap[ProductMet
   if (method==='agent.learning') return '学习设置或授权已更新，本次修改未保存。';
   if (method==='agent.learnNow') return '学习范围已更新，请重新核对要学习的内容。';
   if (method==='approvals.decide') return '待确认的操作已更新，请核对最新内容后再决定。';
+  if (method==='tasks.delegate') return '委托或授权已更新，请核对最新内容后再操作。';
   if (method==='tasks.inbox' || method==='tasks.handled' || method==='agent.takeover')
     return '会话已更新，请查看最新消息后再操作。';
   if (method.startsWith('tasks.')) return '任务已更新，请查看最新进展后再操作。';

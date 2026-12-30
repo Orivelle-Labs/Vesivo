@@ -1,13 +1,15 @@
 import type { AgentTask, TaskMessage } from '../shared/agent';
 import { needsAttention } from './agent.ts';
+import { delegationTab } from './delegation.ts';
 
 export const taskTabs = {todo:'待办', confirm:'待确认', done:'已完成'} as const;
 export type TaskTab = keyof typeof taskTabs;
 export const taskTitle = (t:AgentTask) => t.bodyDeleted ? '任务正文已删除' : t.title || '待整理任务';
-export const taskRoom = (t:AgentTask, names:Map<string,string>) => t.chatId ? names.get(t.chatId) || '关联会话' : '手动创建';
+export const taskRoom = (t:AgentTask, names:Map<string,string>) => t.chatId ? names.get(t.chatId) || '关联会话' : t.delegation ? '青雀委托' : '手动创建';
 export function taskTab(t:AgentTask, pending:Set<string>):TaskTab | null {
   if (t.legacyCandidate || t.status==='cancelled' || (t.bodyDeleted && t.status!=='unknown')) return null;
   if (t.status==='completed') return 'done';
+  if (t.delegation) return delegationTab(t.delegation.stage);
   return needsAttention(t.status) || pending.has(t.taskId) ? 'confirm' : 'todo';
 }
 
@@ -55,7 +57,9 @@ export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:S
     const tab = taskTab(task,pending);
     if (!tab) continue;
     const room = taskRoom(task,names);
-    if (q && ![taskTitle(task),room,task.instruction,task.note,task.completionCriteria,task.lastProgress].some(s=>s?.toLowerCase().includes(q))) continue;
+    if (q && ![taskTitle(task),room,task.instruction,task.note,task.completionCriteria,task.lastProgress,
+      task.delegation?.summary,task.delegation?.blocker,...(task.delegation?.contacts ?? []).map(c=>names.get(c.chatId))]
+      .some(s=>s?.toLowerCase().includes(q))) continue;
     results[tab].push({task,room,...timing(task)});
   }
   return results;
