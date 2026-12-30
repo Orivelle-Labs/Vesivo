@@ -120,9 +120,14 @@ impl Service {
     }
     #[cfg(test)]
     pub(crate) fn agent_snapshot(&self) -> Result<V> {
-        self.agent_snapshot_with_count().map(|(view, _)| view)
+        self.agent_snapshot_with_count(&self.chats()?, &self.grants()?)
+            .map(|(view, _)| view)
     }
-    pub(crate) fn agent_snapshot_with_count(&self) -> Result<(V, usize)> {
+    pub(crate) fn agent_snapshot_with_count(
+        &self,
+        chats: &[V],
+        grants: &[V],
+    ) -> Result<(V, usize)> {
         let account = self.active_key()?;
         let mut policies = self.policies(&account)?;
         let now = self.now();
@@ -324,7 +329,7 @@ impl Service {
             "idle"
         };
         let rule = self.reply_settings(&account)?;
-        let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
+        let mut snapshot = json!({"focus":self.focus_view(&policies, chats, grants)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
         if !suggestions.is_empty() {

@@ -62,6 +62,21 @@ test('topic group modes, simultaneous turns and temporary owner pauses keep each
   assert.equal(conversationQueue([oldTask],[oldReply],[{...chat,chatMode:'group',groupMessageType:'thread'}],[policy],200).replies.length,0);
 });
 
+test('conversation badge counts each pending or unseen focus chat once without adding a pending decision', () => {
+  const rules = [{chatId:'oc_shared',count:2}, {chatId:'oc_focus',count:3}, {chatId:'oc_seen',count:0}];
+  const pending = [job('question','waiting_information',{question:'哪天？'})];
+  const queue = tasks => conversationQueue(tasks, [], [], [], 100, {agent:{focus:{rules}}});
+  assert.equal(queue([]).badgeCount, 2);
+  assert.equal(queue(pending).badgeCount, 2);
+  assert.equal(queue(pending).count, 1);
+  assert.equal(queue([]).all.length, 0);
+  rules[1].count = 0;
+  assert.equal(queue(pending).badgeCount, 1);
+  rules[0].count = 0;
+  assert.equal(queue([]).badgeCount, 0);
+  assert.equal(conversationQueue(pending, []).badgeCount, 1);
+});
+
 test('group pending drafts and owner decisions without counting work, removed bodies or the same approval twice', () => {
   const tasks = [
     job('reply','waiting_owner'), job('action','waiting_owner'), job('question','waiting_information',{question:'哪天？'}),

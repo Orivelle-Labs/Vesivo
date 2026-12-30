@@ -438,11 +438,11 @@ async function checkMenubar(browser, main, origin, out, errors) {
     }
   };
   const actual = await main.evaluate(()=>globalThis.__summary);
-  assert.deepEqual(actual,{dark:false,paused:true,sleeping:false,pending:0,replies:0,decisions:0,unread:0,due:0,collection:'已暂停',agent:'已暂停'});
+  assert.deepEqual(actual,{dark:false,paused:true,sleeping:false,badge:0,pending:0,replies:0,decisions:0,unread:0,due:0,collection:'已暂停',agent:'已暂停'});
   await update(actual);
   await menu.getByText('已全部停止').waitFor();
   await press('继续活动','resume');
-  const demo={...actual,paused:false,pending:2,replies:2,decisions:1,unread:12,due:2,collection:'收信中',agent:'发送前逐条确认'};
+  const demo={...actual,paused:false,badge:3,pending:2,replies:2,decisions:1,unread:12,due:2,collection:'收信中',agent:'发送前逐条确认'};
   for (const theme of ['light','dark']) {
     await update({...demo,dark:theme==='dark'});
     await menu.getByText('12 条未读').waitFor();

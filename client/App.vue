@@ -80,7 +80,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
         <nav class="vs-nav" aria-label="主导航">
           <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"
-            @click.exact="conversations && item.name==='conversations' && (client.conversationTarget='列表')"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.count" class="vs-nav-count">{{ client.queue.count }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
+            @click.exact="conversations && item.name==='conversations' && (client.conversationTarget='列表')"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.badgeCount" class="vs-nav-count">{{ client.queue.badgeCount }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
         </nav>
         <div class="vs-side-bottom">
           <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }"

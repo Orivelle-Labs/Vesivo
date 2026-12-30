@@ -14,7 +14,7 @@ export function menuSummary(client: Client, dark: boolean) {
   if (!snapshot) return null;
   return {
     dark, paused: snapshot.runtime.paused, sleeping: !!snapshot.runtime.sleeping,
-    pending: client.queue.count, replies: client.queue.replies.length, decisions: client.queue.decisions.length,
+    badge: client.queue.badgeCount, pending: client.queue.count, replies: client.queue.replies.length, decisions: client.queue.decisions.length,
     unread: client.unread, due: snapshot.agent.overview?.dueToday ?? 0,
     collection: client.collectionState === '运行中' ? '收信中' : client.collectionState,
     agent: client.agentState === '运行中'

@@ -84,7 +84,7 @@ const counts = computed<Record<ConversationTab,number>>(() => ({
 const badge = (count:number) => count > 99 ? '99+' : count;
 const tabHint: Partial<Record<ConversationTab,string>> = {
   '待处理':'按会话汇总未完成事项。其他未读与新会话单独列出，不计入待处理。',
-  '关注':'你关注的群聊进展',
+  '关注':'你关注的群聊进展，数字为尚未标为知悉的动态条数。',
 };
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
@@ -396,13 +396,15 @@ async function saveTask() {
         </button>
       </div>
       <div v-if="tab==='关注'" class="vc-rows focus-groups">
-        <button class="row focus-all" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''">
+        <button class="row focus-all" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''"
+          aria-label="全部关注" :aria-description="counts.关注 ? counts.关注+' 条未知悉动态' : undefined">
           <Icon name="messages"/><span class="row-name">全部关注</span>
+          <span v-if="counts.关注" class="vs-nav-count">{{badge(counts.关注)}}</span>
         </button>
         <button v-for="r in watched" :key="r.chatId" class="row" :class="{chosen:r.chatId===focusGroup}" :aria-pressed="r.chatId===focusGroup" @click="focusGroup=r.chatId">
           <ConversationAvatar :seed="r.chatId" group :size="40"/>
           <span class="row-main">
-            <span class="row-top"><span class="row-name ellipsis">{{names.get(r.chatId)?.name}}</span><b v-if="r.count" class="vs-nav-count">{{r.count}}</b></span>
+            <span class="row-top"><span class="row-name ellipsis">{{names.get(r.chatId)?.name}}</span><span v-if="r.count" class="vs-nav-count" :aria-label="r.count+' 条未知悉动态'">{{badge(r.count)}}</span></span>
             <span class="row-summary ellipsis">
               <span v-if="r.failed" class="focus-warning"><Icon name="warning"/>分析中断</span>
               <template v-else-if="r.until && r.until<=client.now">已到期</template>
