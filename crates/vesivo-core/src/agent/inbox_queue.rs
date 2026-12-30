@@ -445,7 +445,25 @@ impl Service {
                     let addressed = routable
                         && includes_chat(s(&rule["scope"]), chat)
                         && (!group || mentioned(m, &owner));
+                    if fresh
+                        && routable
+                        && m["source"] == "peer"
+                        && m["sender"]["type"] == "user"
+                        && m["msgType"] == "text"
+                        && !s(&m["text"]).trim().is_empty()
+                        && !yes(&g["collectionPaused"])
+                        && m["sender"]["id"] != owner
+                    {
+                        task_id = self.route_delegation(&p, m, group)?;
+                        if task_id.is_some() {
+                            queued = true;
+                            disposition = "delegation";
+                        } else if addressed && at > spoken {
+                            queued |= self.delegation_signal(&p, m)?;
+                        }
+                    }
                     let peer = fresh
+                        && task_id.is_none()
                         && addressed
                         && (at > spoken || !yes(&p["draftOnly"]))
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
@@ -458,6 +476,7 @@ impl Service {
                     if fresh
                         && at > spoken
                         && group
+                        && task_id.is_none()
                         && routable
                         && !addressed
                         && !topic::taken_over(&p, m)
@@ -683,6 +702,7 @@ impl Service {
                 !awaiting_choice
                     && !yes(&p["draftOnly"])
                     && is_work(t)
+                    && !delegation::managed(t)
                     && !yes(&t["localOnly"])
                     && t["status"] == "waiting_information"
                     && (!group

@@ -303,6 +303,7 @@ impl Service {
                     }))
                 })?;
             }
+            "tasks.delegate" => return self.delegation_request(p),
             "tasks.local" => {
                 let receipt = self.change_local_tasks(p)?;
                 self.changed()?;
@@ -366,7 +367,7 @@ impl Service {
                 let id = s(&p["taskId"]);
                 let mut t = self.current_task(id)?;
                 allow(
-                    is_work(&t) && t["learning"].is_null(),
+                    is_work(&t) && t["learning"].is_null() && !delegation::managed(&t),
                     "请从任务列表选择待办。",
                 )?;
                 valid(
@@ -400,7 +401,13 @@ impl Service {
                 valid(stable_id(&p["taskId"]), "任务标识无效。")?;
                 let mut task = self.current_task(s(&p["taskId"]))?;
                 rewrite::present_rewrite(&mut task);
-                if is_work(&task) && !yes(&task["bodyDeleted"]) {
+                allow(
+                    task["delegationAnalysis"].is_null(),
+                    "请从任务列表选择待办。",
+                )?;
+                if delegation::managed(&task) {
+                    self.present_delegation(&mut task, true)?;
+                } else if is_work(&task) && !yes(&task["bodyDeleted"]) {
                     self.present_task_sources(&mut task)?;
                 }
                 return Ok(task);
@@ -605,6 +612,7 @@ impl Service {
             )?;
             for t in &mut tasks {
                 rewrite::present_rewrite(t);
+                self.present_delegation(t, false)?;
                 self.count_missing(t, "task")?;
             }
             self.present_incoming(tasks.iter_mut())?;
@@ -651,6 +659,7 @@ impl Service {
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
         for t in page.iter_mut() {
+            self.present_delegation(t, false)?;
             if yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) {
                 t["localVersion"] = json!(digest(t));
                 if legacy_candidate(t) {
@@ -669,6 +678,10 @@ impl Service {
         )?;
         let id = s(&p["taskId"]);
         let mut t = self.current_task(id)?;
+        allow(
+            !delegation::managed(&t) && t["delegationAnalysis"].is_null(),
+            "请在委托详情中处理。",
+        )?;
         allow(
             t["focusAnalysis"].is_null()
                 && (t["focusDraft"].is_null()
@@ -763,6 +776,10 @@ impl Service {
         )?;
         self.local_owner()?;
         let mut t = self.current_task(id)?;
+        allow(
+            !delegation::managed(&t) && t["delegationAnalysis"].is_null(),
+            "请在委托详情中处理。",
+        )?;
         let answering = action == "answer" && text(&t["question"], 1000);
         let human = human_handling::active(&t);
         let delegated =

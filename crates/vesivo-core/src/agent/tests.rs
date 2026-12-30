@@ -1,6 +1,12 @@
 //! Isolated client → queue → model → Policy → platform → readback fixtures.
 //! No CLI, login, network, Keychain or paid provider is invoked.
 use super::*;
+#[path = "delegation/delivery/tests.rs"]
+mod delegation_delivery_tests;
+#[path = "delegation/planning/tests.rs"]
+mod delegation_planning_tests;
+#[path = "delegation/tests.rs"]
+mod delegation_tests;
 use std::{
     collections::VecDeque,
     fs,

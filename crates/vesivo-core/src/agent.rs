@@ -26,6 +26,8 @@ mod storage;
 use reply::*;
 pub(crate) use reply::{VERIFICATION_GUIDANCE, excerpt, structured_score, terms};
 mod approvals;
+mod delegation;
+pub use delegation::{is_delegation_prompt, valid_delegation_request};
 mod execution;
 mod extraction;
 pub use extraction::TASK_EXTRACTION_PROMPT;
@@ -80,6 +82,7 @@ pub(crate) struct Agent {
     // A stored plan (including one from an older version) cannot authorize
     // automatic delivery. Only the currently checked, exact reply may do so.
     automatic_reply: Option<String>,
+    delegation_deliveries: RefCell<HashMap<String, String>>,
     active: bool,
     last_read: String,
     deadline: Option<i64>,
@@ -191,7 +194,8 @@ fn reply_draft(t: &V, p: &V) -> bool {
             || is_inbox(t) && draft_for_review(t))
 }
 fn is_work(t: &V) -> bool {
-    t["extraction"].is_null()
+    t["delegationAnalysis"].is_null()
+        && t["extraction"].is_null()
         && t["focusAnalysis"].is_null()
         && t["focusDraft"].is_null()
         && t["review"].is_null()

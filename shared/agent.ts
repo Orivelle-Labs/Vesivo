@@ -20,7 +20,23 @@ export interface HumanHandling {
   summary: string;
   reason: string;
 }
+export type DelegationStage = 'planning'|'first'|'clarify'|'observe'|'expand'|'follow'|'waiting'|'decision'|'manual'|'sending'|'completed'|'paused'|'unknown'|'failed';
+export interface DelegationCandidate { chatId:string; reason:string; threadId?:string; messageId?:string }
+export interface DelegationEvent { chatId:string; messageId?:string; threadId?:string; atMs:number; author:string; text:string; clue?:boolean }
+export interface Delegation {
+  confirmed?:boolean;
+  stage:DelegationStage;
+  kind?:'notify'|'ask'|'track'|'coordinate';
+  plan?:string; draft?:string; candidates?:DelegationCandidate[];
+  originalDue?:string; estimate?:string; blocker?:string; summary?:string;
+  events?:DelegationEvent[]; originChatId?:string; contacts?:{chatId:string;threadId?:string}[];
+}
+export interface DelegationSuggestion {
+  suggestionId:string;chatId:string;messageId:string;title:string;reason:string;instruction:string;atMs:number
+}
+export interface AgentSnapshot {delegationSuggestions?:DelegationSuggestion[]}
 export interface AgentTask {
+  delegation?:Delegation;
   threadId?:string;
   rewriting?:boolean;
   humanHandling?:HumanHandling;

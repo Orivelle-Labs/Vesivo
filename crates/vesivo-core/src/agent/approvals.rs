@@ -13,7 +13,7 @@ pub(super) fn reply_sources(t: &V) -> V {
     json!(ids)
 }
 
-fn reply_source_version(messages: &[V]) -> V {
+pub(super) fn reply_source_version(messages: &[V]) -> V {
     let sources: Vec<_> = messages
         .iter()
         .map(|m| {
@@ -179,6 +179,9 @@ impl Service {
             self.grants()?.iter().any(|g| {
                 g["grantId"] == p["readGrantId"]
                     && g["decision"] == "allowed"
+                    && (readback
+                        || !delegation::managed(t)
+                        || !yes(&g["collectionPaused"]) && self.local_read_start_ms(&c, g).is_ok())
                     && read_deadline(g) > self.now()
                     && contains(&g["chatIds"], chat)
             }),
@@ -215,8 +218,32 @@ impl Service {
             })
             .unwrap_or_default())
     }
+    // A generic task must not offer an approval to edit a separate,
+    // owner-managed delegation. Check again for existing saved approvals.
+    fn check_update_target(&self, name: &str, args: &V) -> Result<()> {
+        if name == "tasks_update" {
+            let target = self.current_task(s(&args["taskId"]))?;
+            allow(!delegation::managed(&target), "请在原委托中更新进度。")?;
+        }
+        Ok(())
+    }
     pub(super) fn authorize_tool(&self, t: &V, name: &str, args: &V, expected: &V) -> Result<V> {
         let p = self.agent_base(t, Some(expected), false)?;
+        self.check_update_target(name, args)?;
+        let delegated = delegation::managed(t);
+        if delegated {
+            // An owner-confirmed work item may have one bounded outbound
+            // message. Its presence must not unlock generic agent tools.
+            allow(
+                name == "messages_reply"
+                    && args["sourceDocumentIds"] == json!([])
+                    && t["cloudGeneration"].is_null()
+                    && t["documentEvidence"]
+                        .as_object()
+                        .is_none_or(|d| d.is_empty()),
+                "委托只能发送本次已核对范围内的文字。",
+            )?;
+        }
         allow(
             !human_handling::active(t)
                 || yes(&t["humanAssistance"])
@@ -302,8 +329,13 @@ impl Service {
                     "回复不能发送到任务原会话之外。",
                 )?;
                 let chat = s(&t["chatId"]);
-                let messages = self.list_messages(chat, None)?;
                 let parent = &args["parentMessageId"];
+                let messages = if delegated && parent.is_null() {
+                    Vec::new()
+                } else {
+                    let ids = delegated.then(|| json!([parent]));
+                    self.list_messages(chat, ids.as_ref())?
+                };
                 let rule = self.reply_settings(s(&t["accountKey"]))?;
                 let mut confirmed_recipient = true;
                 if is_inbox(t) && self.agent_chat(chat)?["chatType"] == "group" {
@@ -386,14 +418,16 @@ impl Service {
                         "回复中包含无法核对的文档来源链接。",
                     )?;
                 }
-                if t["trigger"] == "due" {
+                if t["trigger"] == "due" && !delegated {
                     need!(
                         contains(&p["actions"], "follow_up"),
                         "此策略未涵盖主动跟进，请本人审阅。"
                     );
                 }
                 let can_reply = contains(&p["actions"], "reply");
-                if a.is_null()
+                if delegated {
+                    automatic = self.delegation_message_grant(t, &p, args, &a, &rule, &c)?;
+                } else if a.is_null()
                     && is_inbox(t)
                     && t["trigger"] == "message"
                     && rule["delivery"] == "auto"
@@ -476,6 +510,12 @@ impl Service {
             return Ok(json!({"policy":pol}));
         }
         let grant = self.authorize_tool(t, name, args, p)?;
+        if delegation::managed(t) {
+            allow(
+                grant["approval"] == ctx["approval"] && grant["automatic"] == ctx["automatic"],
+                "委托发送授权已变化，请重新确认。",
+            )?;
+        }
         allow(
             grant["needsApproval"].is_null(),
             "代理授权版本已变化，请重新审阅待执行计划。",
@@ -523,9 +563,17 @@ impl Service {
                 } else {
                     &args["parentMessageId"]
                 };
-                let sources = is_reply_task(t).then(|| reply_sources(t));
+                let sources = if delegation::managed(t) {
+                    Some(if mid.is_null() {
+                        json!([])
+                    } else {
+                        json!([mid])
+                    })
+                } else {
+                    is_reply_task(t).then(|| reply_sources(t))
+                };
                 let messages = self.list_messages(s(&t["chatId"]), sources.as_ref())?;
-                if sources.is_some() {
+                if is_reply_task(t) {
                     a["sourceVersion"] = reply_source_version(&messages);
                 }
                 if let Some(m) = messages.iter().find(|m| {
@@ -588,7 +636,10 @@ impl Service {
                 }),
             "原来信已不可用，未发送。",
         )?;
-        if let Some(version) = ctx["approval"].get("sourceVersion") {
+        if let Some(version) = ctx["approval"]
+            .get("sourceVersion")
+            .or_else(|| t["delegationDelivery"].get("sourceVersion"))
+        {
             check(
                 *version == reply_source_version(&messages),
                 "conflict",
@@ -737,6 +788,10 @@ impl Service {
             "此项审批已失效或不属于当前账号。",
         )?;
         let mut t = self.current_task(s(&a["taskId"]))?;
+        allow(
+            !delegation::managed(&t),
+            "请在原委托中核对目标、收件人和发送正文。",
+        )?;
         let p = self.policy(&account, s(&a["chatId"]))?;
         allow(
             !yes(&p["readBlocked"])
@@ -754,6 +809,9 @@ impl Service {
             "任务或授权范围已变化，旧审批不能继续使用。",
         )?;
         let approved = params["decision"] == "approve";
+        if approved {
+            self.check_update_target(s(&a["toolName"]), &a["arguments"])?;
+        }
         let send = approved && a["toolName"] == "messages_reply";
         let reaction = a["toolName"] == "messages_react";
         valid(

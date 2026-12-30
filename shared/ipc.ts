@@ -30,7 +30,13 @@ export interface MentionInbox {
   enabled:boolean;granted:boolean;chatIds:string[];lastCheckMs:number|null;
   status:'off'|'needs_authorization'|'paused'|'empty'|'ready'|'collecting'|'error';error?:string|null;
 }
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{mentionInbox?:MentionInbox;inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun}
+export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{mentionInbox?:MentionInbox;inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun;taskChange?:{taskId?:string;existing?:boolean;changeId?:string}}
+export type DelegationRequest =
+  | {action:'plan'; instruction:string; chatId?:string;messageId?:string;focusItemId?:string;sourceTaskId?:string;suggestionId?:string;taskId?:string;version?:number}
+  | {action:'confirm';taskId:string;version:number;text?:string}
+  | {action:'decline'|'pause'|'resume'|'cancel'|'complete'|'recheck'|'personal';taskId:string;version:number}
+  | {action:'answer';taskId:string;version:number;note:string}
+  | {action:'dismiss';suggestionId:string};
 export interface MessageContent {msgType:string;text?:string;richText?:string;deleted?:boolean;bodyDeleted?:boolean}
 export type MessageQuote = {unavailable:true;canRestore:boolean} | (MessageContent & {unavailable?:false;source?:string;senderName?:string});
 export interface MessageView extends MessageContent {mentionBackfill?:boolean;threadId?:string;rootId?:string;threadTitle?:string;cloudLinks?:string[];senderName?:string;mentionedMe?:boolean;mentionsAll?:boolean;messageId:string;parentId?:string;quote?:MessageQuote;chatId:string;createTimeMs:number;canRestore?:boolean;baseline:boolean;source:string;eligibleForReply:boolean}
@@ -136,6 +142,7 @@ export interface MethodMap {
   'agent.policy.revoke': {policyId:string};
   'agent.takeover': {chatId:string;takenOver:true;draft?:never} | {chatId:string;takenOver:false;draft?:{taskId:string;version:number}};
   'tasks.local': LocalTaskChange;
+  'tasks.delegate': DelegationRequest;
   'tasks.create': {chatId:string;title:string;instruction:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.update': {taskId:string;title:string;dueAtMs:number|null;completionCriteria:string};
   'tasks.control': {taskId:string;action:'pause'|'resume'|'cancel'|'complete'};

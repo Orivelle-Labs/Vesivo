@@ -14,7 +14,7 @@ pub fn protective_control(method: &str, params: &V) -> bool {
         "runtime.pause" | "reading.pause" => params["paused"] == true,
         "agent.configure" | "reading.mentions" => params["enabled"] == false,
         "agent.takeover" => params["takenOver"] == true,
-        "tasks.control" => matches!(s(&params["action"]), "pause" | "cancel"),
+        "tasks.control" | "tasks.delegate" => matches!(s(&params["action"]), "pause" | "cancel"),
         "reading.revoke" | "agent.policy.revoke" => true,
         _ => false,
     }
@@ -46,6 +46,10 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         "agent.learnNow" => ManualPreview,
         "chats.update" if matches!(s(&params["decision"]), "denied" | "revoked") => Collector,
         "tasks.control" if action == "complete" => Collector,
+        "tasks.delegate" => match action {
+            "plan" | "dismiss" | "pause" | "cancel" | "decline" => Collector,
+            _ => Exact,
+        },
         "agent.focusManage" if action == "remove" => Collector,
         "runtime.pause"
         | "reading.pause"
@@ -459,7 +463,7 @@ impl Service {
                 let mut v = self.agent_handle(m, p)?;
                 if !read_only(m) {
                     let mut snapshot = self.snapshot()?;
-                    if m == "tasks.local" || m == "tasks.create" {
+                    if matches!(m, "tasks.local" | "tasks.create" | "tasks.delegate") {
                         snapshot["taskChange"] = v;
                     } else if m == "memory.organize" {
                         snapshot["memoryOrganization"] = v;

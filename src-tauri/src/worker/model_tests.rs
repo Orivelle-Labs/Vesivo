@@ -58,6 +58,7 @@ impl Host for Mock {
                 vesivo_core::items(&outward["agent"]["tasks"])
                     .iter()
                     .all(|t| t["extraction"].is_null()
+                        && t["delegationAnalysis"].is_null()
                         && !t["businessKey"]
                             .as_str()
                             .is_some_and(|key| key.starts_with("extract:")))
@@ -217,6 +218,33 @@ impl Host for Mock {
                     "modelFingerprint":request.model_fingerprint,
                     "message":{"role":"assistant","content":content},
                     "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}));
+            }
+            if request.is_delegation_analysis() {
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Task)
+                );
+                assert!(request.tools.is_empty() && request.images.is_empty());
+                assert!(self.worker.model_allowed(&request));
+                let mut other = request.clone();
+                other.messages[1].content = Some("changed".into());
+                assert!(!self.worker.model_allowed(&other));
+                let mut different = request.clone();
+                different.messages[0].content = Some(vesivo_core::TASK_EXTRACTION_PROMPT.into());
+                assert!(!self.worker.model_allowed(&different));
+                let mut revoked = context.clone();
+                revoked["readGrants"][0]["decision"] = json!("revoked");
+                *self.worker.model_context.lock().unwrap() = revoked;
+                assert!(!self.worker.model_allowed(&request));
+                *self.worker.model_context.lock().unwrap() = context;
+                let plan = json!({"stage":"first","kind":"ask","title":"确认进展","target":1,
+                    "candidates":[{"index":1,"reason":"本人已指定该会话。"}],
+                    "plan":"询问当前进展。","completionCriteria":"取得明确答复。","draft":"目前进展如何？"});
+                return Ok(
+                    json!({"ok":true,"callId":request.call_id,"modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":plan.to_string()},
+                    "usage":{"promptTokens":19,"completionTokens":5,"totalTokens":24}}),
+                );
             }
             if request.is_task_extraction() {
                 assert_eq!(
@@ -1078,6 +1106,29 @@ fn real_core_focus_analysis_retries_and_draft_require_current_authority() {
     assert_eq!(approvals[0]["status"], "pending");
     assert_eq!(approvals[0]["arguments"]["parentMessageId"], "om_focus");
     assert_eq!(approvals[0]["arguments"]["text"], "我来核对发布时间。");
+}
+#[test]
+fn delegation_plan_routes_through_native_without_tools_or_dispatch() {
+    let mut h = Harness::new();
+    h.prepare_inbox(true);
+    let out = h.send(
+        "tasks.delegate",
+        json!({"action":"plan","chatId":CHAT,"instruction":"帮我确认当前进展"}),
+    );
+    let id = &out["taskChange"]["taskId"];
+    assert!(id.is_string());
+    assert!(
+        vesivo_core::items(&out["agent"]["tasks"])
+            .iter()
+            .all(|t| t["delegationAnalysis"].is_null() && t["delegationState"].is_null())
+    );
+    let t = h.send("tasks.get", json!({"taskId":id}));
+    assert_eq!(t["status"], "waiting_owner");
+    assert_eq!(t["delegation"]["stage"], "first");
+    assert_eq!(t["delegation"]["draft"], "目前进展如何？");
+    assert_eq!(t["delegation"]["confirmed"], false);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(h.send("tasks.work", json!({}))["total"], 1);
 }
 #[test]
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {

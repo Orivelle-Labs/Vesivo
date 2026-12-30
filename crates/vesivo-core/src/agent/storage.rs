@@ -251,6 +251,7 @@ impl Service {
     fn recover_agent_jobs(&self, now: i64) -> Result<()> {
         // No model transfer can be resumed from a transient analysis snapshot.
         self.db.execute("DELETE FROM agent_tasks WHERE business_key GLOB 'extract:*' AND json_type(task_json,'$.extraction')='object'", [])?;
+        self.db.execute("DELETE FROM agent_tasks WHERE business_key GLOB 'delegate-analysis:*' AND json_type(task_json,'$.delegationAnalysis')='object'", [])?;
         let mut stmt = self
             .db
             .prepare("SELECT task_id,account_key,chat_id,task_json FROM agent_tasks")?;
@@ -283,10 +284,25 @@ impl Service {
                 dirty = recover_self_update(&mut t, &ctx, now);
             }
             let unknown = self.uncertain(&id)?;
+            if delegation::managed(&t) && (unknown || one_of(&t["status"], &["queued", "running"]))
+            {
+                if unknown {
+                    extend(
+                        &mut t,
+                        json!({"status":"unknown","reason":"上次发送结果待核对，不会重复发送。"}),
+                    );
+                    t["delegation"]["stage"] = json!("unknown");
+                } else {
+                    self.pause_delegation(&mut t, "上次发送已中断，请重新核对。", "restart")?;
+                    inc(&mut t, "informationVersion", 1);
+                }
+                dirty = true;
+            }
             // Earlier versions paused delegated work along with replies.
             // Wait for its next due date or new evidence. Never replay the
             // old tool plan or undo a pause the owner chose for the task.
             if t["status"] == "paused"
+                && !delegation::managed(&t)
                 && t["pauseSource"] == "takeover"
                 && !unknown
                 && !yes(&t["bodyDeleted"])
@@ -433,7 +449,7 @@ impl Service {
         } else {
             t
         };
-        self.db.execute("INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,task_json=excluded.task_json",params![s(&t["taskId"]),s(&t["accountKey"]),s(&t["chatId"]),s(&t["businessKey"]),s(&t["status"]),t.to_string()])?;
+        self.db.execute("INSERT INTO agent_tasks VALUES (?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET chat_id=excluded.chat_id,status=excluded.status,task_json=excluded.task_json",params![s(&t["taskId"]),s(&t["accountKey"]),s(&t["chatId"]),s(&t["businessKey"]),s(&t["status"]),t.to_string()])?;
         if is_work(t) {
             self.bump_work_version();
         }
