@@ -7,7 +7,7 @@ import { useClientStore } from '../stores/client';
 import { useLocalPage } from '../composables/useLocalPage';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
-import { delegationLabels, type DelegationSeed } from '../delegation';
+import { delegationArchived, delegationLabels, type DelegationSeed } from '../delegation';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import TaskDetails from '../components/TaskDetails.vue';
@@ -24,7 +24,7 @@ const DelegationDetails=defineAsyncComponent({
 const {items:tasks,loaded,loading,load,latestItems} = useLocalPage<AgentTask>('tasks.work','tasks','workCount',100);
 const tab = ref<TaskTab>('todo'), search = ref(''), activeId = ref(''), mobile = ref(false);
 const composer=shallowRef<DelegationSeed|undefined>(client.delegationSeed);
-const planning=ref(false);
+const planning=ref(false), reviewEpoch=ref(0);
 client.delegationSeed=undefined;
 const suggestions=computed(()=>client.snapshot?.agent.delegationSuggestions ?? []);
 const staleSeed=computed(()=>{
@@ -66,7 +66,7 @@ const TaskReview = defineAsyncComponent({
     fail();
   },
 });
-const form = shallowRef<{task?:AgentTask}>();
+const form = shallowRef<{task?:AgentTask;resources?:true}>();
 const TaskComposer = defineAsyncComponent({
   loader: () => import('../components/TaskComposer.vue'),
   onError(_error, _retry, fail) {
@@ -77,7 +77,22 @@ const TaskComposer = defineAsyncComponent({
     fail();
   },
 });
-const confirm = shallowRef<{task:AgentTask; action:'remove'|'complete'}>();
+const confirm = shallowRef<{task:AgentTask; action:'remove'|'complete'|'archive'}>();
+const dialog=computed(()=>{
+  const item=confirm.value;
+  if (!item) return;
+  if (item.action==='archive') return {
+    title:'已在原会话核实？', description:'归档后停止跟进，保留未知回执。青雀不会将消息记为已送达，也不会补发。', button:'确认归档',
+  };
+  if (item.action==='complete') return {
+    title:'确认任务已完成', description:'请核对完成条件。确认后将记录为本人验收。', button:'确认完成',
+  };
+  return item.task.localOnly ? {
+    title:'移出待办？', description:item.task.chatId?'会话中的原消息将保留，可以撤销。':'移出后可以撤销。', button:'移出待办',
+  } : {
+    title:'取消这项任务？', description:'青雀将停止后续跟进，已发出的消息、日程和通知可能无法撤回。', button:'确认取消任务',
+  };
+});
 function changed(task?:AgentTask) {
   if (!task) return false;
   const latest=tasks.value.find(t=>t.taskId===task.taskId);
@@ -226,10 +241,14 @@ async function delegate(request:DelegationRequest) {
   const target=result.taskChange?.taskId || id;
   if (request.action==='plan') composer.value=undefined;
   if (rows && target && request.action!=='cancel') {
+    // A synchronous replan or owner decision can replace one review directly
+    // with another. Reset the editor only on a matching successful receipt.
+    if (target===id && (plan || request.action==='answer' || request.action==='refresh')) reviewEpoch.value++;
     search.value='';
     select(target);
   }
   if (request.action==='cancel') {mobile.value=false;notify('已取消委托');}
+  if (request.action==='archive') notify('委托已归档，保留未知回执');
   if (request.action==='personal') notify('已转为本机待办');
   if (result.taskChange?.existing) notify('已找到相同的委托');
 }
@@ -237,11 +256,16 @@ function review(entries:ReviewDecision[]) {
   const removed = entries.filter(e=>e.choice==='remove').length;
   void saveLocal({action:'review',entries},'已移出 '+removed+' 条，保留 '+(entries.length-removed)+' 条');
 }
-type Action = 'pause'|'resume'|'remove'|'reopen'|'complete';
+type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive';
 async function action(task:AgentTask,name:Action,confirmed=false) {
   if (taskLocked(task) || changed(task)) return;
-  if (!confirmed && (name==='remove' || (name==='complete' && !task.localVersion))) {
+  if (!confirmed && (name==='remove' || name==='archive' || (name==='complete' && !task.localVersion))) {
     confirm.value={task,action:name};return;
+  }
+  if (name==='archive') {
+    if (task.delegation?.stage==='unknown' && task.delegation.canRecheck===false && task.informationVersion!=null)
+      return delegate({taskId:task.taskId,version:task.informationVersion,action:'archive'});
+    return;
   }
   if (task.delegation && (name==='remove' || name==='complete') && task.informationVersion!=null) {
     return delegate({taskId:task.taskId,version:task.informationVersion,action:name==='remove'?'cancel':'complete'});
@@ -260,7 +284,9 @@ async function action(task:AgentTask,name:Action,confirmed=false) {
   client.notify({pause:'任务已暂停，已发出的操作仍可能完成。',resume:task.status==='unknown'?'已申请核对结果。':'已申请恢复，待核对会话策略。',remove:'任务已取消，已发消息和日程保留。',complete:'已确认完成。'}[name]);
 }
 function caption(t:AgentTask) {
+  if (delegationArchived(t)) return '已归档';
   if (tab.value==='done') return '';
+  if (t.delegation?.stage==='clarify' && !t.delegation.candidates?.length) return '待补充信息';
   if (t.delegation) return delegationLabels[t.delegation.stage];
   if (t.status==='unknown') return '待核对结果';
   if (t.status==='failed') return '未完成';
@@ -323,8 +349,8 @@ function caption(t:AgentTask) {
         </div>
       </div>
       <DelegationComposer v-if="composer" :key="JSON.stringify(composer.source)" :seed="composer" :stale="staleSeed"
-        :locked="locked" :planning="planning" @close="composer=undefined" @plan="delegate"/>
-      <DelegationDetails v-else-if="selected?.task.delegation" :key="client.reviewKey(selected.task.taskId)" :task="selected.task"
+        :locked="locked" :planning="planning" @close="composer=undefined" @plan="delegate" @resources="form={resources:true}"/>
+      <DelegationDetails v-else-if="selected?.task.delegation" :key="client.reviewKey(selected.task.taskId)+reviewEpoch" :task="selected.task"
         :delegation="selected.task.delegation" :locked="taskLocked(selected.task)" :planning="planning" :today="today"
         @back="navigation++;mobile=false;reveal()" @edit="editPlan(selected.task)" @apply="delegate" @action="action(selected.task,$event)"/>
       <TaskDetails v-else-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="taskLocked(selected.task)"
@@ -340,18 +366,16 @@ function caption(t:AgentTask) {
       <button class="sqr" type="button" aria-label="关闭提示" @click="clearNotice"><Icon name="x"/></button>
     </div>
   </div>
-  <TaskComposer v-if="form" :task="form.task" :stale="changed(form.task)" :locked="form.task ? taskLocked(form.task) : client.busyFor('create')" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @saved="savedDelegation" @personal="savePersonal"/>
+  <TaskComposer v-if="form" :task="form.task" :resources="form.resources" :stale="changed(form.task)" :locked="form.task ? taskLocked(form.task) : client.busyFor('create')" @close="form=undefined" @pause="form.task && action(form.task,'pause')" @saved="savedDelegation" @personal="savePersonal"/>
   <TaskReview v-if="reviewOpen" :tasks="legacy" :locked="locked" @close="reviewOpen=false" @apply="review"/>
-  <Modal v-if="confirm" :open="true"
-    :title="confirm.action==='complete' ? '确认任务已完成' : confirm.task.localOnly ? '移出待办？' : '取消这项任务？'"
-    :description="confirm.action==='complete' ? '请核对完成条件。确认后将记录为本人验收。' : confirm.task.localOnly ? (confirm.task.chatId ? '会话中的原消息将保留，可以撤销。' : '移出后可以撤销。') : '青雀将停止后续跟进，已发出的消息、日程和通知可能无法撤回。'"
+  <Modal v-if="confirm && dialog" :open="true" :title="dialog.title" :description="dialog.description"
     @update:open="confirm=undefined">
     <p class="vt-confirm">{{confirm.task.title}}</p>
     <p v-if="confirm.action==='complete'">{{confirm.task.completionCriteria}}</p>
     <p v-if="changed(confirm.task) || client.error" role="alert">{{changed(confirm.task)?'任务已变化，请重新核对。':client.error}}</p>
     <div class="vs-form-actions">
       <button type="button" class="vs-button" @click="confirm=undefined">返回</button>
-      <button type="button" class="vs-button vs-primary" :disabled="taskLocked(confirm.task) || changed(confirm.task)" @click="action(confirm.task,confirm.action,true)">{{confirm.action==='complete'?'确认完成':confirm.task.localOnly?'移出待办':'确认取消任务'}}</button>
+      <button type="button" class="vs-button vs-primary" :disabled="taskLocked(confirm.task) || changed(confirm.task)" @click="action(confirm.task,confirm.action,true)">{{dialog.button}}</button>
     </div>
   </Modal>
 </template>

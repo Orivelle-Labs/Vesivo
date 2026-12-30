@@ -48,7 +48,7 @@ const reviewGlobal = computed(() => client.snapshot?.agent.enabled && !client.sn
   && expanded.value?.review?.recovery?.target!=='review-model' && needsGlobalModelReview(client.snapshot,client.now));
 const noReply = computed(() => client.quickNoReply(expanded.value));
 const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
-const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
+const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value && !t.delegated));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
 // Never transfer an open editor or a completion action to a replacement row.
 watch(review, r => { if (!r) reviewKey.value=''; });
@@ -108,7 +108,12 @@ function reviewAction(row:ConversationItem) {
   return '查看详情';
 }
 function canComplete(t:UpcomingTask) {
-  return !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
+  return !t.delegated && !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
+}
+function taskTiming(t:UpcomingTask) {
+  if (t.delegated && t.status==='waiting_owner') return '待确认';
+  if (t.delegated && t.status==='unknown') return '待核对';
+  return dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进');
 }
 async function complete() {
   const t = task.value;
@@ -194,10 +199,11 @@ async function complete() {
         </div>
         <div class="upcoming">
           <div v-for="t in tasks" :key="t.taskId" class="job">
-            <button class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
-            <RouterLink class="jobinfo" :to="{name:'tasks',query:{task:t.taskId}}">
-              <div><strong>{{t.title}}</strong><small class="source">{{chatName(t.chatId)}}</small></div>
-              <span :class="{today:dueLabel(t,client.now).startsWith('今天')}">{{dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进')}}</span>
+            <button v-if="!t.delegated" class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
+            <RouterLink class="jobinfo" :class="{delegated:t.delegated}" :to="{name:'tasks',query:{task:t.taskId}}">
+              <Icon v-if="t.delegated" name="spark"/>
+              <div><strong>{{t.title}}</strong><small class="source">{{t.delegated && !t.chatId?'青雀委托':chatName(t.chatId)}}</small></div>
+              <span :class="{today:taskTiming(t).startsWith('今天')}">{{taskTiming(t)}}</span>
             </RouterLink>
           </div>
           <div v-if="!tasks.length" class="empty"><Icon name="tasks"/>暂无待办任务</div>

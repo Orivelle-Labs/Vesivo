@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { planIssue, type DelegationPlan, type DelegationSeed } from '../delegation';
+import { planIssue, resourceTaskOptions, type DelegationPlan, type DelegationSeed } from '../delegation';
 import { withinTextLimit } from '../agent';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 
 const props=defineProps<{seed:DelegationSeed; locked:boolean; stale:boolean; planning:boolean}>();
-const emit=defineEmits<{close:[];plan:[plan:DelegationPlan]}>();
+const emit=defineEmits<{close:[];plan:[plan:DelegationPlan];resources:[]}>();
 const client=useClientStore();
 const {source}=props.seed;
 const instruction=ref(props.seed.instruction || ''), field=ref<HTMLTextAreaElement>();
 const room=computed(()=>client.snapshot?.chats.find(c=>c.chatId===source?.chatId)?.name);
+const canUseResources=computed(()=>!source && !props.seed.context && !instruction.value.trim()
+  && resourceTaskOptions(client.snapshot,client.now).length>0);
 const examples=[
   '帮我跟王总请个假，明天下午有点私事。',
   '帮我盯一下退款对账，周五要提测。如果有变化，问清原因和新的时间。',
@@ -49,6 +51,8 @@ onMounted(()=>field.value?.focus());
         <button v-for="example in examples" :key="example" type="button" :disabled="locked"
           @click="instruction=example; field?.focus()"><Icon name="messageText"/><span>{{example}}</span></button>
       </div>
+      <button v-if="canUseResources" type="button" class="textbtn sub delegate-tools" :disabled="locked || planning"
+        aria-haspopup="dialog" @click="emit('resources')">查资料或安排日程<Icon name="right"/></button>
     </div>
     <div class="foot">
       <p class="delegate-hint" :role="issue?'alert':undefined">{{issue || '先核对收件人和首条消息，确认后才会发送。'}}</p>

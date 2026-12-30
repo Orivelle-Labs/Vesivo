@@ -600,8 +600,18 @@ export const useClientStore = defineStore('client', () => {
     }, 60_000);
     try {
       unlisten = await listen<unknown>(STATE_EVENT, event => {
-        if (isSnapshot(event.payload)) acceptSnapshot(event.payload);
-        else void refresh();
+        const next=event.payload;
+        if (!isSnapshot(next)) {void refresh();return;}
+        const previous=snapshot.value;
+        acceptSnapshot(next);
+        // Only a newer push for the same verified account can announce a
+        // change. Keep personal instructions and contact names out of banners.
+        const alert=next.agent.delegationAlert;
+        if (!alert || !previous || previous.revision>=next.revision || next.connection.identityState!=='verified'
+          || !sameLogin(previous.connection,next.connection)) return;
+        if (alert.kind==='attention') notify('有委托需要你确认，请查看任务。');
+        if (alert.kind==='progress') notify('委托有新进展，请查看任务。');
+        if (alert.kind==='done') notify('有委托已完成，请在任务中查看结果。');
       });
     } catch {
       error.value = '无法接收本机状态更新。';

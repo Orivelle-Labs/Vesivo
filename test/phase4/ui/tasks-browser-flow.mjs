@@ -53,7 +53,7 @@ state.agent.approvals=[{approvalId:'draft-id',callId:'send-notice',taskId:'notic
 state.data.bodyCount=8;
 function listProjection(t) {
   if (!t.delegation) return t;
-  const {sourceMessages,delegation:{events,...delegation},...task}=t;
+  const {sourceMessages,delegation:{events,needsRefresh,...delegation},...task}=t;
   return {...task,delegation};
 }
 function snapshot() {
@@ -62,7 +62,7 @@ function snapshot() {
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
   return structuredClone(state);
 }
-let undo, held, changed, completing, next=0;
+let undo, held, changed, completing, conflictingTask, next=0;
 const mutations=[], reads=[], faults=[];
 async function invoke({method,requestId,params:p,expectedRevision}) {
   const revision=state.revision;
@@ -120,7 +120,14 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
       }
     }
   } else if (method==='tasks.delegate') {
+    if (p.action==='confirm' && p.taskId===conflictingTask) {
+      conflictingTask=undefined;
+      return {ok:false,requestId,revision,error:{kind:'conflict',message:'相关会话有变化，请重新核对后再发送。'}};
+    }
     delegationMutation({state,work,task,agent,request:p,receipt});
+  } else if (method==='tasks.create') {
+    receipt.taskId='resources-'+ ++next;
+    work.push(task(receipt.taskId,p.title,0,p.instruction,p.dueAtMs,{...agent,...p,status:'queued'}));
   } else if (method==='tasks.update') {
     assert.equal(t.localOnly,false);
     Object.assign(t,p);
@@ -463,7 +470,8 @@ try {
   await click('提交并继续跟进');
   await factInput.waitFor({state:'hidden'});
   assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:9,note:'没见到'});
-  await delegationFlow({page,state,work,mutations,push,at,el,button,click,tab,shot,dialog});
+  await delegationFlow({page,state,work,mutations,push,at,el,button,click,tab,shot,dialog,
+    rejectNextConfirmation:id=>{conflictingTask=id;}});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));
