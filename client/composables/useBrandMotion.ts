@@ -1,8 +1,12 @@
-import { onBeforeUnmount, ref, watch, type Ref } from 'vue';
-import { useClientStore } from '../stores/client';
+import { onBeforeUnmount, ref, watch } from 'vue';
 
-export function useBrandMotion(launching: Readonly<Ref<boolean>>) {
-  const client = useClientStore();
+export interface BrandMotionOptions {
+  disabled?: boolean;
+  opening?: number;
+  observeCompletions?: (done: () => void) => () => void;
+}
+
+export function useBrandMotion(options: BrandMotionOptions) {
   const mark = ref<HTMLElement>();
   // A shallow ref in a multi-source watch would force cleanup on every
   // snapshot, even when the sleeping flag did not change.
@@ -11,6 +15,7 @@ export function useBrandMotion(launching: Readonly<Ref<boolean>>) {
   const events = new AbortController();
   const { signal } = events;
   const active = ref(false);
+  let lastOpening = 0;
 
   function sync() {
     const field = document.activeElement;
@@ -32,14 +37,27 @@ export function useBrandMotion(launching: Readonly<Ref<boolean>>) {
 
   // The image remains the layout anchor throughout launch. A new foreground
   // session starts with a fresh delay and no callbacks from the previous one.
-  watch([mark, launching, active, () => client.snapshot?.runtime.sleeping === true, renderer],
-    ([host, starting, enabled, sleeping, animate], _, cleanup) => {
-      if (!host || starting || !enabled || sleeping) return;
-      if (animate) cleanup(animate(host, client));
-      else void import('../brand-mark').then(module => {
-        renderer.value = module.animateMark;
-      }).catch(() => {
-        // The original image still works if the optional animation cannot load.
+  watch([mark, active, () => options.disabled === true, () => options.opening, renderer],
+    ([host, enabled, disabled, opening, animate], _, cleanup) => {
+      if (!host || !enabled || disabled || opening === 0) return;
+      if (!animate) {
+        void import('../brand-mark').then(module => {
+          renderer.value = module.animateMark;
+        }).catch(() => {
+          // The original image still works if the optional animation cannot load.
+        });
+        return;
+      }
+      const motion = animate(host);
+      const disconnect = options.observeCompletions?.(motion.nod);
+      // A preloaded popover is reused. Its open event can precede focus or the renderer.
+      if (opening && opening !== lastOpening) {
+        lastOpening = opening;
+        motion.wing();
+      }
+      cleanup(() => {
+        disconnect?.();
+        motion.stop();
       });
     }, {flush:'sync'});
   return mark;

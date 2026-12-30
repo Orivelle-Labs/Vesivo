@@ -18,6 +18,9 @@ impl Service {
         Ok(t)
     }
     pub(crate) fn agent_handle(&mut self, m: &str, p: &V) -> Result<V> {
+        if m.starts_with("communication.") {
+            return self.communication_request(m, p);
+        }
         if m.starts_with("agent.focus") {
             return self.focus_request(m, p);
         }

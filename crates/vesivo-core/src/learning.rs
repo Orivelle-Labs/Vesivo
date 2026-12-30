@@ -5,6 +5,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeDelta, TimeZone};
 use std::collections::{HashMap, HashSet};
 
 mod batches;
+mod communication;
 pub(crate) mod conversation;
 mod dedup;
 mod events;
@@ -367,10 +368,11 @@ impl Service {
         at: i64,
         related: Option<&str>,
     ) -> Result<()> {
+        let id = self.learning_sample_id(p, source, reference, at)?;
         self.db.execute(
             "INSERT OR IGNORE INTO agent_samples VALUES(?,?,?,?,?,?,?,'ready',?)",
             params![
-                self.id(),
+                id,
                 s(&p["accountKey"]),
                 s(&p["chatId"]),
                 source,
@@ -695,20 +697,41 @@ impl Service {
             && inbox::read_deadline(g) > self.now()
             && items(&g["chatIds"]).iter().any(|x| x == c)
     }
+    fn learning_session(&self, cfg: &V) -> bool {
+        self.verified_connection()
+            && !self.paused
+            && !self.maintenance
+            && !self.sleeping
+            && !self.stopping
+            && yes(&cfg["enabled"])
+            && cfg["modelFingerprint"] == self.model["fingerprint"]
+    }
+    fn manual_learning_policy(
+        &self,
+        account: &str,
+        chat: &V,
+        grant: &str,
+    ) -> Result<Option<(V, bool)>> {
+        let p = self.policy(account, s(&chat["chatId"]))?;
+        let active = !p.is_null() && self.learning_active(&p, self.now())?;
+        if !p.is_null()
+            && (!policy_ok(&p, grant)
+                || p["source"] != "owner_gui"
+                || p["chatRevision"] != n(&chat["permissionRevision"])
+                || !active && !yes(&p["inherited"]))
+        {
+            return Ok(None);
+        }
+        Ok(Some((p, active)))
+    }
     pub(crate) fn learning_manual_scope(&self, c: &str, info: &V) -> Result<V> {
         if let Some(selection) = info.get("selection") {
             return self.conversation_scope(c, info, selection);
         }
         let a = self.active_key()?;
         let cfg = self.learning_config(&a)?;
-        if !self.verified_connection()
-            || self.paused
-            || self.maintenance
-            || self.sleeping
-            || self.stopping
-            || !yes(&cfg["enabled"])
+        if !self.learning_session(&cfg)
             || cfg["generation"] != info["generation"]
-            || cfg["modelFingerprint"] != self.model["fingerprint"]
             || cfg["modelFingerprint"] != info["modelFingerprint"]
         {
             return Ok(V::Null);
@@ -727,17 +750,10 @@ impl Service {
         {
             return Ok(V::Null);
         }
-        let p = self.policy(&a, c)?;
-        let rev = n(&chat["permissionRevision"]);
-        let active = !p.is_null() && self.learning_active(&p, self.now())?;
-        if !p.is_null()
-            && (!policy_ok(&p, s(&info["grantId"]))
-                || p["source"] != "owner_gui"
-                || p["chatRevision"] != rev
-                || !active && !yes(&p["inherited"]))
-        {
+        let Some((p, active)) = self.manual_learning_policy(&a, &chat, s(&info["grantId"]))? else {
             return Ok(V::Null);
-        }
+        };
+        let rev = n(&chat["permissionRevision"]);
         let mut payload = json!({"account":a,"session":self.connection["sessionId"],"epoch":self.epoch,"chatId":c,"rev":rev,"active":active,"model":info["modelFingerprint"],"generation":info["generation"],"grant":info["grantId"],"samples":info["samples"]});
         if !p.is_null() {
             payload["policy"] = p["policyId"].clone();
@@ -1084,7 +1100,6 @@ impl Service {
         Ok(echoes)
     }
     fn sample_items(&self, c: &str, cfg: &V, rows: &[V], through: i64) -> Result<Vec<V>> {
-        let a = self.active_key()?;
         let Some(first) = rows.first() else {
             return Ok(vec![]);
         };
@@ -1102,7 +1117,22 @@ impl Service {
         else {
             return Ok(vec![]);
         };
-        let Ok(start) = self.local_read_start_ms(&chat, &grant) else {
+        self.checked_samples(&chat, &grant, cfg, rows, through, None)
+    }
+    // Local salutation review uses the same live grants, owner, send receipts
+    // and deletion checks. It exits before building any model examples.
+    fn checked_samples(
+        &self,
+        chat: &V,
+        grant: &V,
+        cfg: &V,
+        rows: &[V],
+        through: i64,
+        recipient: Option<&communication::Recipient<'_>>,
+    ) -> Result<Vec<V>> {
+        let a = self.active_key()?;
+        let c = s(&chat["chatId"]);
+        let Ok(start) = self.local_read_start_ms(chat, grant) else {
             return Ok(vec![]);
         };
         let since = n(&cfg["since"]).max(start);
@@ -1160,13 +1190,15 @@ impl Service {
                 }
             }
         }
-        self.learning_parents(c, &mut known, since, through)?;
+        if recipient.is_none() {
+            self.learning_parents(c, &mut known, since, through)?;
+        }
         let echoes = self.possible_reply_echoes(&a, c, known.values())?;
-        let approvals: Vec<_> = self
-            .approvals(&a)?
-            .into_iter()
-            .filter(|x| x["chatId"] == c && n(&x["createdAtMs"]) >= since)
-            .collect();
+        let mut approvals = match recipient {
+            Some(r) => r.approvals.to_vec(),
+            None => self.approvals(&a)?,
+        };
+        approvals.retain(|x| x["chatId"] == c && n(&x["createdAtMs"]) >= since);
         let mut result = vec![];
         let mut turns = Vec::new();
         let mut group_peers = None;
@@ -1195,8 +1227,12 @@ impl Service {
                     if actual.is_empty() || echoes.contains(reference) {
                         continue;
                     }
-                    let mut sample = json!({"actual":experience::sample_text(actual,400)});
                     let mut peer = known.get(s(&r["related"])).filter(|x| context(m, x, cfg));
+                    if let Some(target) = recipient {
+                        result.extend(target.manual(r, m, peer, &approvals));
+                        continue;
+                    }
+                    let mut sample = json!({"actual":experience::sample_text(actual,400)});
                     // Older queues chose the last speaker. Delayed messages
                     // can also change attribution. Recheck the same window
                     // once per group batch and never substitute a new source.
@@ -1269,8 +1305,7 @@ impl Service {
                     {
                         continue;
                     }
-                    let mut sample = json!({"actual":experience::sample_text(&sent.text,400),"draft":experience::sample_text(body(&x["draft"]),300)});
-                    if x["incoming"].is_string() {
+                    let peer = if x["incoming"].is_string() {
                         let Some(peer) = self.learning_reply_target(op, x)?.filter(|m| {
                             usable(m, since)
                                 && n(&m["createTimeMs"]) <= sent.at
@@ -1278,17 +1313,27 @@ impl Service {
                         }) else {
                             continue;
                         };
-                        if let Some(text) = events::text(cfg, &peer) {
-                            request_id = peer["messageId"].clone();
-                            sample["incoming"] = json!(experience::sample_text(text, 300));
-                            turns.push(experience::Turn::new(
-                                result.len(),
-                                &sent.id,
-                                &peer["messageId"],
-                                sent.at,
-                            ));
-                            known.insert(s(&peer["messageId"]).to_owned(), peer);
-                        }
+                        Some(peer)
+                    } else {
+                        None
+                    };
+                    if let Some(target) = recipient {
+                        result.extend(target.edited(r, sent, peer.as_ref(), x));
+                        continue;
+                    }
+                    let mut sample = json!({"actual":experience::sample_text(&sent.text,400),"draft":experience::sample_text(body(&x["draft"]),300)});
+                    if let Some(peer) = peer
+                        && let Some(text) = events::text(cfg, &peer)
+                    {
+                        request_id = peer["messageId"].clone();
+                        sample["incoming"] = json!(experience::sample_text(text, 300));
+                        turns.push(experience::Turn::new(
+                            result.len(),
+                            &sent.id,
+                            &peer["messageId"],
+                            sent.at,
+                        ));
+                        known.insert(s(&peer["messageId"]).to_owned(), peer);
                     }
                     if sample.get("incoming").is_none() {
                         sample["preferenceOnly"] = json!(true);
@@ -1364,6 +1409,9 @@ impl Service {
                 ));
             }
             result.push(row);
+        }
+        if recipient.is_some() {
+            return Ok(result);
         }
         let context = events::Context {
             cfg,

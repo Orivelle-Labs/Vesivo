@@ -97,11 +97,18 @@ impl Service {
     ) -> Result<(Option<String>, bool)> {
         let mut hits = Vec::new();
         let mut best = 0;
+        let recipient = if group {
+            V::Null
+        } else {
+            evidence::recipient_stamp(s(&p["accountKey"]), s(&p["chatId"]), s(&m["sender"]["id"]))
+        };
+        let same_person = |c: &V| c.get("recipient") == Some(&recipient);
         for t in self.active_delegations(s(&p["accountKey"]))? {
             let mut uncertain_contact = V::Null;
             if t["status"] == "unknown"
                 && t["chatId"] == p["chatId"]
                 && topic::same(&t, m)
+                && same_person(&t["delegationState"])
                 && t["delegationState"]["target"] == binding(p)
             {
                 // A reply can precede readback of the first or expanded send.
@@ -111,7 +118,10 @@ impl Service {
                 uncertain_contact["sentId"] = self.delegation_platform_id(&t)?.unwrap_or_default();
             }
             let c = items(&t["delegationState"]["contacts"]).iter().find(|c| {
-                c["chatId"] == p["chatId"] && topic::same(c, m) && c["binding"] == binding(p)
+                c["chatId"] == p["chatId"]
+                    && topic::same(c, m)
+                    && same_person(c)
+                    && c["binding"] == binding(p)
             });
             let score =
                 c.map_or(0, |c| relevance(&t, c, m, group))

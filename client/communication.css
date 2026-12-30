@@ -1,0 +1,145 @@
+/* Shared contact editor in the conversation directory, including task links. */
+#vesivo-ui .vs-manager, #vesivo-ui .vs-dialog:has(.contact-review) {--contact-edge:#d8e0e9;--contact-wash:#f7f9fc}
+:root[data-vs-theme=dark] #vesivo-ui :is(.vs-manager,.vs-dialog:has(.contact-review)) {--contact-edge:#424c59;--contact-wash:#272e37}
+#vesivo-ui .contact-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 21px}
+#vesivo-ui .contact-full {grid-column:1/-1}
+#vesivo-ui .contact-field {position:relative;min-width:0;display:grid;grid-template-rows:19px 37px;gap:7px;font-size:13px}
+#vesivo-ui .contact-field>span,#vesivo-ui .contact-field>label,#vesivo-ui .contact-caption {font-weight:540;color:var(--ink)}
+#vesivo-ui .contact-caption {display:flex;align-items:center;justify-content:space-between}
+#vesivo-ui .contact-field label small {font-size:11.5px;color:var(--muted);font-weight:400;margin-left:3px}
+#vesivo-ui .contact-link {display:inline-flex;align-items:center;white-space:nowrap;gap:4px;color:var(--blue);font-size:13px;font-weight:500}
+#vesivo-ui .contact-link:enabled:hover {text-decoration:underline;text-underline-offset:3px}
+#vesivo-ui .contact-caption .contact-link {font-size:12px;font-weight:400}
+#vesivo-ui .contact-field .vs-choice .choose,#vesivo-ui .contact-control,#vesivo-ui .contact-combo {
+  min-width:0;width:100%;height:37px;display:flex;align-items:center;color:var(--ink);border:1px solid var(--contact-edge);
+  background:var(--paper);border-radius:8px;padding:0 11px;font-size:13.5px;line-height:1.5;box-shadow:0 1px 2px #18253705;
+}
+#vesivo-ui .communication-editor input::placeholder {color:var(--muted);opacity:.82}
+#vesivo-ui .contact-combo {padding-right:0}
+#vesivo-ui .contact-combo input {min-width:0;flex:1}
+#vesivo-ui .contact-combo input:focus-visible {outline:none}
+#vesivo-ui .contact-combo:focus-within,#vesivo-ui .contact-control:focus-visible {outline:2px solid var(--tint);outline-offset:0;border-color:var(--vs-blue)}
+#vesivo-ui .contact-combo button {height:100%;width:38px;display:grid;place-items:center;color:var(--secondary)}
+#vesivo-ui .contact-combo button:hover {color:var(--blue);background:var(--soft);border-radius:0 7px 7px 0}
+#vesivo-ui .contact-combo svg,#vesivo-ui .contact-link svg {width:15px;height:15px}
+#vesivo-ui .vc .contact-pronouns button {flex:1;font-size:13px;padding:4px}
+#vesivo-ui .contact-menu {
+  position:absolute;z-index:6;top:68px;left:0;width:max(100%,248px);max-width:calc(100vw - 54px);padding:11px 12px;
+  background:var(--paper);border-radius:11px;border:1px solid var(--contact-edge);box-shadow:0 8px 28px #14233b25;
+}
+#vesivo-ui .contact-menu small {color:var(--muted);font-size:12px}
+#vesivo-ui .contact-choices {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:9px 0 12px}
+#vesivo-ui .contact-choices button {font-size:12px;padding:5px 1px;color:var(--secondary);border-radius:6px;background:var(--soft);overflow-wrap:anywhere}
+#vesivo-ui .contact-choices button:is(:hover,[aria-pressed=true]) {color:var(--strong);background:var(--tint);box-shadow:inset 0 0 0 1px var(--vs-blue)}
+#vesivo-ui .contact-menu .contact-never {
+  display:flex;align-items:center;justify-content:center;gap:7px;width:100%;border-top:1px solid var(--line);padding-top:12px;color:var(--blue);font-size:12.5px;
+}
+#vesivo-ui .contact-example {border-top:1px solid var(--line);margin-top:21px;padding-top:16px}
+#vesivo-ui .contact-bar,#vesivo-ui .contact-bar b {display:flex;align-items:center;gap:7px}
+#vesivo-ui .contact-bar {justify-content:space-between;height:23px}
+#vesivo-ui .contact-bar b {font-weight:570;font-size:14px;flex:none}
+#vesivo-ui .contact-bar b svg {color:var(--blue);height:16px;width:16px}
+#vesivo-ui .contact-bar small {color:var(--muted);font-size:12.5px}
+#vesivo-ui .contact-bar .contact-scene .choose {border:none;box-shadow:none;padding:0;height:25px;color:var(--blue);font-size:12.5px;gap:5px}
+#vesivo-ui .contact-bar .contact-scene .choose:focus-visible {outline:2px solid var(--vs-blue)}
+#vesivo-ui .contact-bar .contact-scene .choose svg.ic {color:inherit;width:14px;height:14px}
+#vesivo-ui .contact-history {margin-top:15px;display:grid;gap:10px}
+#vesivo-ui .vc .contact-history .msg {align-items:center;gap:9px}
+#vesivo-ui .vc .contact-history .bubble {font-size:13.5px;line-height:1.6;padding:8px 13px;max-width:85%;border-radius:4px 11px 11px 11px}
+#vesivo-ui .vc .contact-history .mine .bubble {border-radius:11px 4px 11px 11px}
+#vesivo-ui .contact-group-intro {display:grid;gap:6px;padding:2px 0 15px}
+#vesivo-ui .contact-group-intro b {font-size:14.5px;font-weight:590}
+#vesivo-ui .contact-group-intro small {font-size:13px;line-height:1.6;color:var(--secondary)}
+#vesivo-ui .contact-members {border:1px solid var(--line);border-radius:11px;padding-inline:15px;max-height:253px;overflow:auto;scrollbar-width:thin}
+#vesivo-ui .contact-member {display:flex;align-items:center;gap:10px;padding:11px 0}
+#vesivo-ui .contact-member+.contact-member {border-top:1px solid var(--line)}
+#vesivo-ui .contact-member b {flex:1;font-size:13.5px;font-weight:520;min-width:62px}
+#vesivo-ui .contact-member input {height:34px;width:45%;font-size:13px}
+#vesivo-ui .contact-member .contact-link {min-width:54px;justify-content:flex-end}
+#vesivo-ui .contact-member .contact-link[aria-pressed=true] {font-size:12.5px;color:var(--muted);text-decoration:none}
+#vesivo-ui .contact-example.group-example {border:0;padding:0;margin-top:25px}
+#vesivo-ui .vc .contact-actions {padding:14px 27px}
+#vesivo-ui .vc .contact-actions .plain {padding-inline:0;color:var(--muted)}
+#vesivo-ui .vc .contact-actions :is(.btn,.primary) {min-width:72px;height:35px;font-size:13.5px}
+#vesivo-ui .vc .contact-actions [role=alert] {font-size:12px;overflow-wrap:anywhere;color:var(--focus-warning)}
+
+/* Keep the existing memory review action and the new suggestion count separate. */
+#vesivo-ui .vx .group header:has(.contact-suggestions) {flex-wrap:wrap}
+#vesivo-ui .vx .group .review-toggle+.contact-suggestions {margin-left:0}
+#vesivo-ui .vs-dialog:has(.contact-review) {width:min(548px,100vw - 36px);max-width:none;padding:0;border-radius:16px}
+#vesivo-ui .vs-dialog:has(.contact-review) .vs-modal-title {display:flex;align-items:center;height:62px;margin:0;padding:0 27px;font-size:18px;letter-spacing:0;border-bottom:1px solid var(--line)}
+#vesivo-ui .vs-dialog:has(.contact-review) .vs-dialog-close {right:18px;top:15px;width:32px;height:32px}
+#vesivo-ui .vs-dialog:has(.contact-review) .vs-dialog-close svg {height:18px;width:18px}
+#vesivo-ui .contact-review article {padding:22px 27px 20px;overflow-wrap:anywhere}
+#vesivo-ui .contact-review-person {display:flex;align-items:center;gap:12px}
+#vesivo-ui .contact-review-person b {font-size:16px;line-height:1.4;font-weight:600}
+#vesivo-ui .contact-review-person small {display:block;color:var(--muted);font-size:12px}
+#vesivo-ui .contact-pages {display:flex;gap:10px;font-size:12px;color:var(--secondary);align-items:center;white-space:nowrap;margin-left:auto}
+#vesivo-ui .contact-pages button {display:grid;place-items:center;width:28px;height:28px;border-radius:8px}
+#vesivo-ui .contact-pages button:enabled:hover {background:var(--soft)}
+#vesivo-ui .contact-review article p {font-size:14.5px;line-height:1.75;color:var(--ink);margin:16px 0}
+#vesivo-ui .contact-review [role=alert] {display:block;color:var(--focus-warning);margin-top:7px;font-size:12.5px}
+#vesivo-ui .contact-change {display:flex;gap:20px;align-items:center;padding:14px 18px;background:var(--contact-wash);border-radius:11px}
+#vesivo-ui .contact-change>div {display:grid;gap:5px;min-width:0;flex:1}
+#vesivo-ui .contact-change>div:nth-child(3) {flex:1.3}
+#vesivo-ui .contact-change small {color:var(--secondary);font-size:12.5px}
+#vesivo-ui .contact-change strong {font-weight:550;font-size:16px;line-height:1.55;overflow-wrap:anywhere}
+#vesivo-ui .contact-change>div:nth-child(3) strong {color:var(--blue);font-weight:620}
+#vesivo-ui .contact-change>svg {transform:rotate(90deg);color:var(--muted);width:20px;height:20px}
+#vesivo-ui .contact-change input {border:1px solid var(--contact-edge);border-radius:5px;background:var(--paper);padding:4px 7px;min-width:0;font-size:14px;color:var(--ink)}
+#vesivo-ui .contact-proof {margin-top:22px}
+#vesivo-ui .contact-proof summary {list-style:none;display:flex;align-items:center;justify-content:space-between;font-size:13.5px;font-weight:560;line-height:1.65;margin-bottom:5px}
+#vesivo-ui .contact-proof summary svg {color:var(--secondary)}
+#vesivo-ui .contact-proof:not([open]) summary svg {transform:rotate(-90deg)}
+#vesivo-ui .contact-proof>div {display:flex;gap:12px;padding:10px 0;align-items:center;font-size:13.5px}
+#vesivo-ui .contact-proof>div+div {border-top:1px solid var(--line)}
+#vesivo-ui .contact-proof em {color:var(--strong);background:var(--tint);border-radius:4px;padding:2px 3px;font-style:normal;font-weight:560}
+#vesivo-ui .contact-proof time {min-width:79px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+#vesivo-ui .contact-restrict {display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--secondary);margin-top:14px}
+#vesivo-ui .contact-restrict svg {width:15px;height:15px}
+#vesivo-ui .contact-review footer {border-top:1px solid var(--line);display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:15px 27px;min-height:66px;flex-wrap:wrap}
+#vesivo-ui .contact-review footer .vs-button {min-width:72px;padding:0 17px;height:35px;font-size:13.5px;font-weight:500;border-radius:8px}
+#vesivo-ui .contact-review footer .vs-primary {background:var(--button);color:#fff}
+
+@media (max-height:710px) {
+  #vesivo-ui .vc .dir-detail .who {padding-block:14px 13px}
+  #vesivo-ui .contact-fields {row-gap:11px}
+  #vesivo-ui .contact-example {margin-top:15px;padding-top:10px}
+  #vesivo-ui .contact-history {margin-top:10px;gap:8px}
+  #vesivo-ui .vc .contact-history .bubble {padding-block:6px}
+  #vesivo-ui .contact-group-intro {padding-bottom:10px}
+  #vesivo-ui .contact-example.group-example {margin-top:15px}
+}
+@media (max-height:685px) {
+  #vesivo-ui .contact-field {gap:5px}
+  #vesivo-ui .vc .contact-actions {padding-block:11px}
+}
+@media (max-width:815px) {
+  #vesivo-ui .vc .dir {grid-template-columns:210px minmax(0,1fr)}
+  #vesivo-ui .vc .dir-detail .who,#vesivo-ui .vc .conf-body,#vesivo-ui .vc .actions {padding-inline:18px}
+  #vesivo-ui .contact-fields {column-gap:12px}
+  #vesivo-ui .vc .contact-actions {flex-wrap:wrap}
+  #vesivo-ui .vc .contact-actions [role=alert] {order:-1;flex:1 0 100%}
+}
+@media (max-width:675px) {
+  #vesivo-ui .vs-reka-dialog.vs-manager {width:calc(100vw - 24px)}
+  #vesivo-ui .vc .dir {grid-template-columns:185px minmax(0,1fr)}
+  #vesivo-ui .vc .directory button {padding-inline:5px;gap:7px}
+  #vesivo-ui .vc .dir-detail .who {flex-wrap:wrap;padding-block:14px}
+  #vesivo-ui .vc .dir-detail .contact-sections button {padding-inline:8px}
+  #vesivo-ui .contact-member input {width:35%}
+}
+@media (max-width:570px) {
+  #vesivo-ui .vc .dir {grid-template-columns:1fr;grid-template-rows:160px minmax(0,1fr)}
+  #vesivo-ui .vc .dir-left {padding-top:4px;border:0;border-bottom:1px solid var(--line)}
+  #vesivo-ui .vc .dir-left .tabs {height:28px;margin-block:2px}
+  #vesivo-ui .vc .dir-left .directory-sync {margin-top:0;height:29px}
+  #vesivo-ui .vc .dir-detail .who {padding:8px 12px}
+  #vesivo-ui .vc .dir-detail .identity {min-width:70px}
+  #vesivo-ui .vc .contact-actions {padding:9px 12px}
+  #vesivo-ui .vc .contact-actions :is(.btn,.primary) {min-width:60px}
+  #vesivo-ui .contact-fields {grid-template-columns:1fr}
+  #vesivo-ui .contact-review article {padding-inline:16px}
+  #vesivo-ui .contact-change {gap:10px;padding-inline:10px}
+  #vesivo-ui .contact-review footer {padding-inline:15px}
+}

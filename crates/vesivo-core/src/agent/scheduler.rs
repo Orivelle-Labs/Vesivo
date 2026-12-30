@@ -377,6 +377,7 @@ impl Service {
         self.agent.delegation_resumed_at = 0;
         self.agent.organization = Default::default();
         self.agent.memory_change.take();
+        self.agent.communication_change = None;
         self.agent.images.get_mut().clear();
         self.agent.reaction_cursor.clear();
         self.agent.image_request.take();

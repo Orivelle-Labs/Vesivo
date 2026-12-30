@@ -59,6 +59,11 @@ try {
       invoke:async(command,args)=>{
         if(command==='plugin:event|listen'){listeners[args.event]=callbacks[args.handler];return args.handler;}
         if(command==='plugin:event|unlisten')return;
+        if (location.pathname === '/menubar.html') {
+          if (command !== 'menubar_action' || args.action !== 'ready') throw Error('Unexpected tray command');
+          window.cardEvent = (name, payload) => listeners['vesivo://menubar-' + name]({payload});
+          return;
+        }
         if (command==='vesivo_transition') {
           calls.push({method:command,args});
           if (args.action==='open') throw Error('offline');

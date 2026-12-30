@@ -57,7 +57,7 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
     case 'reading.pause': case 'reading.inbox': case 'reading.mentions': case 'reading.revoke':
     case 'agent.configure': case 'agent.drafts': case 'agent.replies':
       return {method, area:'controls'};
-    case 'chats.update': case 'agent.policy.save': case 'agent.policy.inherit':
+    case 'chats.update': case 'agent.policy.save': case 'agent.policy.inherit': case 'communication.save':
       return {method, area:'policies', chatId:params.chatId};
     case 'agent.policy.revoke':
       return {method, area:'policies', chatId:snapshot?.agent.policies.find(p=>p.policyId===params.policyId)?.chatId};
@@ -69,6 +69,9 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
       return {method, area:'focus'};
     case 'agent.focusManage': case 'agent.focusSave':
       return {method, area:'focus'};
+    // The worker resolves a suggestion by ID. Its chat is kept only for a
+    // local operation lock, never supplied as part of the review request.
+    case 'communication.resolve': return {method,area:'memory',chatId:pageChatId};
     case 'agent.learnNow': case 'agent.learning': case 'memory.manage':
     case 'memory.save': case 'memory.resolve': case 'memory.delete': case 'memory.organize':
       return {method, area:'memory'};

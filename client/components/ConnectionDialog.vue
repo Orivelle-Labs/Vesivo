@@ -52,14 +52,18 @@ const toolChoices: { key:typeof toolCapabilities.value[number]; label:string; ef
   { key: 'calendar_create', label: '创建日程', effect: '写入你指定的日历。' },
   { key: 'calendar_invite', label: '邀请参会人并通知', effect: '指定的参会人可能收到通知。' },
 ];
-const documentChoices = toolChoices.filter(item => item.document).map(item => item.key);
-const visibleTools = computed(()=>searchPermissionOnly.value ? toolChoices.filter(c=>c.key==='message_search') : toolChoices);
-const allDocuments = computed(() => documentChoices.every(key => toolCapabilities.value.includes(key)));
-function toggleDocuments() {
-  const rest = toolCapabilities.value.filter(key => !documentChoices.includes(key));
-  toolCapabilities.value = allDocuments.value ? rest : [...documentChoices, ...rest];
-}
 const connection = computed(() => client.snapshot?.connection);
+const grantedTools = computed(() => new Set<string>(connection.value?.grantedCapabilities ?? []));
+const documentChoices = toolChoices.filter(item => item.document).map(item => item.key);
+const missingDocuments = computed(() => documentChoices.filter(key => !grantedTools.value.has(key)));
+const visibleTools = computed(()=>searchPermissionOnly.value ? toolChoices.filter(c=>c.key==='message_search') : toolChoices);
+const missingTools = computed(() => visibleTools.value.filter(choice => !grantedTools.value.has(choice.key)).map(choice => choice.key));
+const allDocuments = computed(() => missingDocuments.value.every(key => toolCapabilities.value.includes(key)));
+function toggleDocuments() {
+  if (blocked.value || searchPermissionOnly.value || !missingDocuments.value.length) return;
+  const rest = toolCapabilities.value.filter(key => !documentChoices.includes(key));
+  toolCapabilities.value = allDocuments.value ? rest : [...missingDocuments.value, ...rest];
+}
 const tokenType = computed(() => {
   switch (connection.value?.refresh?.tokenType?.toLowerCase()) {
     case 'dpop': return 'DPoP';
@@ -77,6 +81,9 @@ const preparationDone = computed(() => client.ownedFeishuProfile && connection.v
 const identityDone = computed(() => preparationDone.value && connection.value?.identityState === 'verified');
 const needsReactions = computed(() => client.missingFeishuPermissions?.reactions);
 const restoring = computed(() => connection.value?.identityState === 'restoring');
+// Only an interrupted grant enters polling while rechecking the original login.
+// A normal startup restore keeps its prior OAuth state and can still be cancelled.
+const checkingOriginal = computed(() => restoring.value && connection.value?.oauthState === 'polling');
 const dpopFailure = computed(() => {
   const c = connection.value;
   if (!preparationDone.value || c?.configState !== 'ready' || c.oauthState !== 'needs_authorization'
@@ -88,7 +95,10 @@ const bearerRecovery = computed(() => dpopFailure.value === 'issuance' && !repla
   ? connection.value?.bearerRecovery : undefined);
 // The worker selects the login policy. Only a pinned connection needs app recovery.
 const compatibleRetry = computed(() => !!bearerRecovery.value && !connection.value?.dpopPinned);
-const canReplace = computed(() => connection.value?.dpopPinned && ['single', 'same', 'failed'].includes(bearerRecovery.value ?? ''));
+const canRestoreOriginal = computed(() => !!bearerRecovery.value && !!connection.value?.dpopPinned
+  && !!connection.value.accountAlias && connection.value.canRestoreOriginal === true);
+const canReplace = computed(() => !canRestoreOriginal.value && connection.value?.dpopPinned
+  && ['single', 'same', 'failed'].includes(bearerRecovery.value ?? ''));
 const blocked = computed(() => preparing.value || client.busy || !client.nativeAvailable
   || !client.externalProfileReady || connection.value?.assetState !== 'verified');
 const dpopRecheck = computed(()=>connection.value?.canRecheckDpop===true && connection.value.configState==='ready'
@@ -104,7 +114,12 @@ const canRestoreLogin = computed(() => {
     && !!(c.accountAlias || c.refresh?.status === 'reported' || c.refresh?.status === 'local_metadata');
 });
 const activeFlow = computed(() => client.ownedFeishuProfile && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
-const cancellableFlow = computed(() => canCancelFeishuConnection(client.snapshot) && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
+const canAuthorizeTools = computed(() => client.connectionOpen && panel.value === 'tools' && identityDone.value
+  && !blocked.value && !replacing.value && connection.value?.configState === 'ready'
+  && ['complete', 'partial'].includes(connection.value.oauthState) && toolsConsent.value
+  && toolCapabilities.value.length > 0 && toolCapabilities.value.every(key => missingTools.value.includes(key)));
+const cancellableFlow = computed(() => !checkingOriginal.value && canCancelFeishuConnection(client.snapshot)
+  && (['waiting_browser', 'polling'].includes(connection.value?.oauthState ?? '') || connection.value?.configState === 'preparing'));
 const archivablePreparation = computed(() => {
   const current = connection.value;
   return !replacing.value && current?.profile === 'vesivo-owned-v1' && current.independentStorageAccepted === true
@@ -116,11 +131,16 @@ watch(() => JSON.stringify([connection.value?.attemptId, connection.value?.sessi
   connection.value?.independentStorageAccepted, connection.value?.configState, connection.value?.oauthState,
   connection.value?.identityState, connection.value?.assetState, client.externalProfileReady, client.nativeAvailable,
   client.connectionOpen]), () => { archiveConsent.value = false; }, { flush: 'sync' });
-watch(() => client.externalProfileReady, () => { toolsConsent.value = false; });
-watch([() => connection.value?.profile, () => connection.value?.independentStorageAccepted, () => connection.value?.sessionId], () => { toolsConsent.value = false; toolCapabilities.value = []; });
-watch(() => toolCapabilities.value.join(','), () => { toolsConsent.value = false; });
-watch(() => client.snapshot?.connection.accountAlias, () => { toolsConsent.value = false; toolCapabilities.value = []; });
-watch(() => client.connectionOpen, open => { if (!open) { toolsConsent.value = false; toolCapabilities.value = []; } });
+watch([connectionContext, identityDone, replacing, () => connection.value?.accountAlias, () => connection.value?.configState,
+  () => connection.value?.oauthState, () => client.connectionOpen, () => client.nativeAvailable], () => {
+  toolsConsent.value = false;
+  toolCapabilities.value = [];
+}, { flush: 'sync' });
+watch(() => connection.value?.grantedCapabilities?.join(','), () => {
+  toolsConsent.value = false;
+  toolCapabilities.value = toolCapabilities.value.filter(key => missingTools.value.includes(key));
+}, { flush: 'sync' });
+watch([() => toolCapabilities.value.join(','), needsReactions], () => { toolsConsent.value = false; }, { flush: 'sync' });
 const oauthLabels: Record<string, string> = {
   disconnected: '等待授权', waiting_browser: '请在飞书确认授权',
   polling: '正在连接…', complete: '授权已保存', partial: '部分权限未获批',
@@ -136,11 +156,9 @@ const mismatch = computed(()=>connection.value?.identityState==='mismatch');
 const recovery = computed(()=>['remote_created_local_pending','recovery_required'].includes(connection.value?.configState??''));
 const stage = computed(()=>restoring.value||activeFlow.value?'wait':pending.value?'confirm':canRestoreLogin.value||recovery.value||mismatch.value?'restore':'start');
 const alias = computed(()=>connection.value?.accountAlias?.replace(/^account-/,'').slice(-6).toUpperCase());
-const heading = computed(()=>restoring.value?'正在登录飞书':stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
- compatibleRetry.value?'飞书授权未完成':
+const heading = computed(()=>checkingOriginal.value?'正在核对原飞书账号':restoring.value?'正在登录飞书':stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
+ compatibleRetry.value||canRestoreOriginal.value?'飞书授权未完成':
  bearerRecovery.value==='same'?'选中了原飞书应用':bearerRecovery.value==='failed'?'未能切换飞书应用':
- bearerRecovery.value==='multiple'?'飞书未能完成设备绑定':
- bearerRecovery.value==='single'?'当前飞书应用未能完成安全登录':
  replacing.value?'继续切换飞书应用':
  dpopFailure.value==='issuance'?'飞书授权未完成':dpopFailure.value==='readback'?'未能验证本机登录':dpopFailure.value?'飞书登录需要更新':
  mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'重新连接飞书':'连接飞书');
@@ -150,15 +168,17 @@ const note = computed(()=>{
    ? '飞书专用服务未就绪。请重启青雀，若仍无法连接，请使用安装程序修复。'
    : '独立环境未就绪，暂时无法连接。';
  if(connection.value?.assetState!=='verified')return '连接组件校验失败，请重新安装。';
+ if(checkingOriginal.value)return '正在尝试恢复原连接。关闭此窗口后，核对会在后台继续。';
  if(restoring.value)return '正在核对已保存的飞书账号。';
  if(activeFlow.value)return '请在飞书窗口中完成授权，随后会自动返回。';
  if(pending.value&&replacing.value)return '飞书账号 · ID '+(alias.value||'待确认')+'\n切换后，收信、发送和代理权限需重新设置。';
  if(pending.value)return (connection.value?.reason?'检测到不同账号，请核对':'飞书账号')+' · ID '+(alias.value||'待确认');
  if(compatibleRetry.value)return '请重新授权以连接飞书。';
- if(bearerRecovery.value==='single')return '飞书本次返回的登录凭据未绑定这台设备。\n你可以重新选择飞书应用，建议为青雀创建一个专用应用。';
- if(bearerRecovery.value==='same')return '这次选择的应用与原应用相同。\n你可以选择其他应用，或使用原应用重试。';
- if(bearerRecovery.value==='multiple')return '两个不同的应用都未能完成设备绑定。\n无需再创建应用，请联系飞书支持核对凭据签发情况。';
- if(bearerRecovery.value==='failed')return '新应用登录未完成，已返回原应用。\n你可以重新选择应用，或使用原应用重试。';
+ if(canRestoreOriginal.value)return '上次授权返回的凭据未绑定这台设备。\n可先核对原账号，尝试恢复原连接。';
+ if(bearerRecovery.value==='single')return '请使用原应用重新授权，无需新建应用。';
+ if(bearerRecovery.value==='same')return '你选中了原应用，可以直接重新授权。';
+ if(bearerRecovery.value==='multiple')return '两个应用都未完成授权。\n可以用原应用重新授权，无需再创建应用。';
+ if(bearerRecovery.value==='failed')return '新应用登录未完成，已返回原应用。\n可以用原应用重新授权。';
  if(replacing.value)return recovery.value?'请恢复本次选择，或返回原应用。':'请继续完成飞书授权，核对账号后再切换。';
  if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
  if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
@@ -171,13 +191,13 @@ const note = computed(()=>{
  return '使用本人的飞书账号登录，连接后再开启收信。';
 });
 const primary = computed(()=>dpopFailure.value?'重新授权飞书':mismatch.value?'重新核对':recovery.value?'恢复本次连接':dpopRecheck.value?'重新核对连接':canRestoreLogin.value?'重新连接':'前往飞书授权');
-const startMode = computed(() => dpopFailure.value ? 'reauthorize' : stage.value==='restore' ? 'restore' : 'create');
+const startMode = computed(() => canRestoreOriginal.value ? 'restore' : dpopFailure.value ? 'reauthorize' : stage.value==='restore' ? 'restore' : 'create');
 const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
 watch([() => client.connectionOpen, connectionContext], ([open]) => {
   panel.value = open && (client.showDocumentPermissions || client.showSearchPermission) && identityDone.value ? 'tools' : 'main';
   searchPermissionOnly.value=panel.value==='tools' && !!client.showSearchPermission;
   if (client.showSearchPermission) {
-    if (panel.value==='tools') toolCapabilities.value=['message_search'];
+    if (panel.value==='tools' && !grantedTools.value.has('message_search')) toolCapabilities.value=['message_search'];
     toolsConsent.value=false;
     client.showSearchPermission=false;
   }
@@ -185,15 +205,20 @@ watch([() => client.connectionOpen, connectionContext], ([open]) => {
 });
 function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];searchPermissionOnly.value=false;}
 function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
+function cancelLogin() {
+  if (!client.connectionOpen || checkingOriginal.value || !(restoring.value || cancellableFlow.value || replacing.value)) return;
+  return client.call('connection.cancel', {});
+}
 async function close(open: boolean) {
   if (!open && (cancellableFlow.value || replacing.value)) {
-    const result = await client.call('connection.cancel', {});
+    const result = await cancelLogin();
     if (!result && replacing.value) return;
   }
   client.connectionOpen = open;
 }
 async function start(mode:MethodMap['connection.start']['mode']){
   if(blocked.value||!client.connectionOpen)return;
+  if(mode==='restore'&&startMode.value!=='restore')return;
   if(mode==='reauthorize'&&!dpopFailure.value)return;
   if(mode==='replaceApp'&&!canReplace.value)return;
   preparing.value=true;
@@ -205,7 +230,7 @@ async function start(mode:MethodMap['connection.start']['mode']){
       if(canRestoreLogin.value||recovery.value)return;
     }
     const result=await client.call('connection.start', {mode});
-    if(mode==='restore'&&result&&client.feishuReady&&!needsReactions.value&&client.connectionOpen){
+    if(mode==='restore'&&result&&client.feishuReady&&!needsReactions.value&&!connection.value?.extensionNotice&&client.connectionOpen){
       client.connectionOpen=false;client.notify('飞书已连接。');
     }
   }finally{preparing.value=false;}
@@ -214,11 +239,17 @@ async function authorizeReactions() {
   if (!client.connectionOpen || blocked.value || !needsReactions.value) return;
   await client.call('connection.authorizeTools', { capabilities: ['reactions'], confirm: true });
 }
+const searchHint = '请在飞书确认「搜索消息」权限。';
+const toolsHint = '请在飞书确认所选权限。授权后仍需设置会话策略。';
+watch([activeFlow, restoring], ([active, checking]) => {
+  if ((!active || checking) && (client.notice === searchHint || client.notice === toolsHint)) client.notice = null;
+});
 async function authorizeTools() {
-  if (!identityDone.value || !toolsConsent.value || !toolCapabilities.value.length || activeFlow.value) return;
+  if (!canAuthorizeTools.value) return;
   const search=toolCapabilities.value.length===1 && toolCapabilities.value[0]==='message_search';
+  toolsConsent.value = false;
   const result = await client.call('connection.authorizeTools', { capabilities: [...toolCapabilities.value], confirm: true });
-  if (result) { toolsConsent.value = false; client.notify(search?'请在飞书确认「搜索消息」权限。':'请在飞书确认所选权限。授权后仍需设置会话策略。'); }
+  if (result && activeFlow.value && !restoring.value && client.connectionOpen) client.notify(search ? searchHint : toolsHint);
 }
 async function archivePreparation() {
   const attemptId = connection.value?.attemptId;
@@ -230,7 +261,7 @@ async function archivePreparation() {
 async function confirmAccount() {
   const session = connection.value?.sessionId;
   const result = await client.call('connection.confirmIdentity', {});
-  if (result && client.connectionOpen && client.feishuReady && !needsReactions.value && connection.value?.sessionId === session) {
+  if (result && client.connectionOpen && client.feishuReady && !needsReactions.value && !connection.value?.extensionNotice && connection.value?.sessionId === session) {
     client.connectionOpen=false;client.notify('飞书已连接。');void router.push('/overview');
   }
 }
@@ -253,16 +284,16 @@ function formatCredentialTime(value: string | null | undefined) {
         <p v-else-if="connection?.reason && !activeFlow && !pending && !canRestoreLogin && !dpopFailure && connection.oauthState!=='expired'" class="vs-inline-notice" role="status">{{connection.reason}}</p>
         <p v-else-if="!activeFlow&&!pending&&!canRestoreLogin&&connection&&['organization_blocked','network_error','security_confirmation_required','capability_limited'].includes(connection.oauthState)" role="status">{{oauthLabels[connection.oauthState]}}</p>
         <template v-if="restoring">
-          <button class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">取消登录</button>
+          <button v-if="!checkingOriginal" class="text stop" :disabled="client.isPending('connection.cancel')" @click="cancelLogin">取消登录</button>
         </template>
         <template v-else-if="activeFlow">
           <button class="btn primary broad" :disabled="client.busy||!connection?.canOpenBrowser" @click="client.openFeishuWindow()">重新打开授权窗口 <Icon name="external"/></button>
-          <button v-if="cancellableFlow" class="text stop" :disabled="client.isPending('connection.cancel')" @click="client.call('connection.cancel',{})">{{replacing?'返回原应用':'取消连接'}}</button>
+          <button v-if="cancellableFlow" class="text stop" :disabled="client.isPending('connection.cancel')" @click="cancelLogin">{{replacing?'返回原应用':'取消连接'}}</button>
         </template>
         <template v-else-if="pending">
           <small v-if="bearer&&replacing" class="private">新应用使用普通凭据（Bearer），未绑定设备</small>
           <button class="btn primary broad" :disabled="client.busy||!preparationDone" @click="confirmAccount">{{replacing?'确认并切换':'确认并连接'}}</button>
-          <button v-if="replacing" class="text stop" :disabled="client.busy" @click="client.call('connection.cancel',{})">返回原应用</button>
+          <button v-if="replacing" class="text stop" :disabled="client.busy" @click="cancelLogin">返回原应用</button>
           <button v-else class="text stop" :disabled="client.busy||!preparationDone" @click="start('create')">切换账号</button>
         </template>
         <template v-else>
@@ -278,11 +309,12 @@ function formatCredentialTime(value: string | null | undefined) {
             </div>
           </template>
           <template v-else-if="bearerRecovery">
-            <button v-if="canReplace" class="btn primary broad" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用 <Icon name="external"/></button>
-            <button v-else class="btn primary broad" @click="close(false)">稍后处理</button>
+            <button v-if="canRestoreOriginal" class="btn primary broad" :disabled="blocked" @click="start('restore')">恢复原连接</button>
+            <button v-else class="btn primary broad" :disabled="blocked" @click="start('reauthorize')">使用原应用重试 <Icon name="external"/></button>
             <div class="connection-links">
-              <button class="text" :disabled="blocked" @click="start('reauthorize')">使用原应用重试</button>
-              <button v-if="canReplace" class="text" @click="close(false)">稍后处理</button>
+              <button v-if="canRestoreOriginal" class="text" :disabled="blocked" @click="start('reauthorize')">使用原应用重试</button>
+              <button v-else-if="canReplace" class="text" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用</button>
+              <button class="text" @click="close(false)">稍后处理</button>
             </div>
           </template>
           <template v-else-if="dpopFailure==='issuance'">
@@ -293,9 +325,9 @@ function formatCredentialTime(value: string | null | undefined) {
           </template>
           <button v-else class="btn primary broad" :disabled="blocked"
             @click="start(startMode)">{{primary}}<Icon v-if="stage==='start'" name="external"/></button>
-          <button v-if="replacing" class="text stop" :disabled="client.busy" @click="client.call('connection.cancel',{})">返回原应用</button>
+          <button v-if="replacing" class="text stop" :disabled="client.busy" @click="cancelLogin">返回原应用</button>
           <button v-else-if="connection?.configState==='ready'&&(mismatch||(canRestoreLogin&&!alias))" class="text stop" :disabled="blocked" @click="start('create')">重新授权</button>
-          <button v-if="cancellableFlow" class="text stop" @click="client.call('connection.cancel',{})">取消连接</button>
+          <button v-if="cancellableFlow" class="text stop" @click="cancelLogin">取消连接</button>
           <small v-if="stage==='start'&&!dpopFailure&&!replacing" class="private"><Icon name="lock"/>继续即同意在本机独立保存飞书登录凭据</small>
           <details v-if="archivablePreparation" class="vs-storage-details">
             <summary>归档这次未完成的本地准备</summary>
@@ -314,6 +346,7 @@ function formatCredentialTime(value: string | null | undefined) {
         <button class="cross" aria-label="关闭" @click="close(false)"><Icon name="x"/></button>
       </header>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
+      <p v-if="connection?.extensionNotice" class="vs-inline-notice" role="status">{{connection.extensionNotice}}</p>
       <template v-if="panel==='main'">
         <div class="person">
           <ConversationAvatar seed="owner" :size="50"/>
@@ -361,18 +394,20 @@ function formatCredentialTime(value: string | null | undefined) {
         <div class="pad rights">
           <div v-if="searchPermissionOnly" class="permission-group"><strong>@我专项收信</strong></div>
           <div v-else class="permission-group"><strong>云文档</strong>
-            <button class="text" type="button" :disabled="client.busy" @click="toggleDocuments">{{ allDocuments ? '取消全选' : '全选文档权限' }}</button>
+            <button v-if="missingDocuments.length" class="text" type="button" :disabled="blocked" @click="toggleDocuments">{{ allDocuments ? '取消全选' : '全选文档权限' }}</button>
           </div>
           <div class="permission-list">
           <label v-for="choice in visibleTools" :key="choice.key" class="vs-consent" :class="{ 'other-permissions': !searchPermissionOnly && choice.key === 'message_search' }">
-            <input v-model="toolCapabilities" type="checkbox" :value="choice.key" :disabled="client.busy"/>
+            <input v-if="grantedTools.has(choice.key)" type="checkbox" :value="choice.key" checked disabled/>
+            <input v-else v-model="toolCapabilities" type="checkbox" :value="choice.key" :disabled="blocked"/>
             <span>{{choice.label}}<small v-if="toolCapabilities.includes(choice.key)">{{choice.effect}}</small></span>
+            <small v-if="grantedTools.has(choice.key)" class="permission-granted">已授权</small>
           </label>
           </div>
-          <p>{{needsReactions ? '会同时申请读取表情回应，不会开启自主代理。' : '只申请勾选的权限，不会开启自主代理。'}}</p>
-          <label v-if="toolCapabilities.length" class="vs-consent"><input v-model="toolsConsent" type="checkbox" :disabled="client.busy"/>我同意为当前账号申请所选权限</label>
+          <p v-if="missingTools.length">{{needsReactions ? '会同时申请读取表情回应，不会开启自主代理。' : '飞书可能会一并显示已有权限，授权不会开启自主代理。'}}</p>
+          <label v-if="toolCapabilities.length" class="vs-consent"><input v-model="toolsConsent" type="checkbox" :disabled="blocked"/>我同意为当前账号申请所选权限</label>
         </div>
-        <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="!toolsConsent||!toolCapabilities.length||client.busy" @click="authorizeTools">前往飞书授权<Icon name="external"/></button></div>
+        <div class="actions"><button class="btn" @click="back">返回</button><button v-if="missingTools.length" class="btn primary" :disabled="!canAuthorizeTools" @click="authorizeTools">前往飞书授权<Icon name="external"/></button></div>
       </template>
       <template v-else-if="connection">
         <div class="pad">

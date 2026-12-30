@@ -1,7 +1,7 @@
 use super::*;
 
 const ACTIONS: [&str; 4] = ["read_context", "search_documents", "reply", "create_tasks"];
-fn supported(c: &V) -> bool {
+pub(crate) fn supported(c: &V) -> bool {
     c["chatType"] == "group" && matches!(s(&c["chatMode"]), "group" | "topic")
         || c["chatType"] == "p2p"
             && c["chatMode"] == "p2p"
@@ -99,6 +99,9 @@ impl Service {
     }
 
     pub(crate) fn chats(&self) -> Result<Vec<V>> {
+        self.chat_rows(false)
+    }
+    pub(crate) fn chat_rows(&self, include_binding: bool) -> Result<Vec<V>> {
         let key = self.active_key()?;
         if key.is_empty() {
             return Ok(vec![]);
@@ -106,7 +109,7 @@ impl Service {
         let now = self.now();
         let global = read_deadline(&self.global_read()?) > now;
         let mut q=self.db.prepare("SELECT d.chat_json,p.permission_json FROM discovered d LEFT JOIN permissions p ON p.account_key=d.account_key AND p.chat_id=d.chat_id WHERE d.account_key=? ORDER BY d.chat_id")?;
-        let mut rows = q.query([key])?;
+        let mut rows = q.query([&key])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             let item = parse(&row.get::<_, String>(0)?)?;
@@ -115,13 +118,25 @@ impl Service {
                 .as_deref()
                 .map(parse)
                 .transpose()?;
-            out.push(chat_view(
+            let mut view = chat_view(
                 &item,
                 permission.as_ref(),
                 global,
                 yes(&self.preferences["defaultMarker"]),
                 now,
-            )?);
+            )?;
+            // Only the verified owner UI needs a change signal. Do not pass
+            // raw open IDs, or couple identity to a name or preference edit.
+            if include_binding && self.chat_allowed(&view) {
+                view["communicationBinding"] = json!(digest(&json!([
+                    "communication-binding",
+                    key,
+                    item["chatId"],
+                    item["chatType"],
+                    item["p2pTargetId"]
+                ])));
+            }
+            out.push(view);
         }
         Ok(out)
     }
@@ -414,6 +429,10 @@ impl Service {
                         if let Some(value)=prev.get(key){record[key]=value.clone();}
                     }
                     if record == prev {continue;}
+                    if prev["chatType"]!=record["chatType"] || prev["p2pTargetId"]!=record["p2pTargetId"]
+                        || prev["p2pTargetType"]!=record["p2pTargetType"] {
+                        service.invalidate_communication(&key,id)?;
+                    }
                 } else if first && baseline.contains(s(&chat["chatType"])) && supported(chat) {
                     record["activity"]=json!({"kind":"discovered","id":service.id(),"atMs":service.now()});
                 }

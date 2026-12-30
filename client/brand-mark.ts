@@ -1,5 +1,3 @@
-import type { useClientStore } from './stores/client';
-import { observeCompletions } from './completion-feedback';
 import { ease } from './launch-mark.ts';
 
 const poses = {
@@ -42,7 +40,7 @@ function paintBrandMark(path: SVGPathElement, motion: BrandMotion, ms: number) {
   return false;
 }
 
-export function animateMark(host: HTMLElement, client: ReturnType<typeof useClientStore>) {
+export function animateMark(host: HTMLElement) {
   const path = host.querySelector('path')!;
   const pointer = new AbortController();
   const { signal } = pointer;
@@ -80,13 +78,15 @@ export function animateMark(host: HTMLElement, client: ReturnType<typeof useClie
   for (const name of ['pointerleave', 'pointerdown', 'pointercancel']) {
     host.addEventListener(name, cancelHover, {signal});
   }
-  const disconnect = observeCompletions(client, () => play('nod'));
   schedule();
-  return () => {
-    pointer.abort();
-    disconnect();
-    cancelHover();
-    clearTimeout(idle);
-    rest();
+  return {
+    wing: () => play('wing'),
+    nod: () => play('nod'),
+    stop() {
+      pointer.abort();
+      cancelHover();
+      clearTimeout(idle);
+      rest();
+    },
   };
 }

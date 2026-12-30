@@ -346,7 +346,27 @@ fn frozen_js_and_rust_match_directory_paging_messages_ledger_and_deletion() {
     let h = Mock::fixture();
     let mut service = connected(&root, &h);
     let trace = oracle();
-    assert_eq!(discover(&mut service), trace["page"]);
+    // The frozen JS directory has no opaque contact binding. Derive
+    // exactly that additional field from its original, synthetic records.
+    let account = service.active_key().unwrap();
+    let with_binding = |chat: &mut V| {
+        let row = items(&trace["directory"])
+            .iter()
+            .find(|r| r["chatId"] == chat["chatId"])
+            .unwrap();
+        chat["communicationBinding"] = json!(digest(&json!([
+            "communication-binding",
+            account,
+            row["chatId"],
+            row["chatType"],
+            row["p2pTargetId"]
+        ])));
+    };
+    let mut page = trace["page"].clone();
+    for chat in page["items"].as_array_mut().unwrap() {
+        with_binding(chat);
+    }
+    assert_eq!(discover(&mut service), page);
     let id =
         s(&call(&mut service, "reading.grant", trace["grant"].clone())["readGrants"][0]["grantId"])
             .to_owned();
@@ -396,7 +416,9 @@ fn frozen_js_and_rust_match_directory_paging_messages_ledger_and_deletion() {
             .remove("unreadCount"),
         Some(json!(2))
     );
-    assert_eq!(chat, trace["chat"]);
+    let mut expected_chat = trace["chat"].clone();
+    with_binding(&mut expected_chat);
+    assert_eq!(chat, expected_chat);
     assert_eq!(snapshot["readGrants"][0]["usage"], trace["usage"]);
     assert_eq!(snapshot["data"]["traffic"]["activeWeek"], 1);
     assert_eq!(snapshot["data"]["traffic"]["days"][6]["group"], 2);

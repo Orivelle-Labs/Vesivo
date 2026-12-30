@@ -10,6 +10,13 @@ const STALE: &str = "委托、消息或授权已变化，请重新核对。";
 // Only goal, destination and permissions survive a change of turn. In
 // particular, a receipt in the project group cannot authorize a private chat.
 fn scope(t: &V, p: &V) -> String {
+    let mut route = super::binding(p);
+    // A previously approved private turn must not authorize a different
+    // peer. An old receipt without this binding stays valid for readback,
+    // but cannot establish automatic follow-up permission after upgrade.
+    if t["delegationState"]["recipient"].is_string() {
+        route["recipient"] = t["delegationState"]["recipient"].clone();
+    }
     digest(&json!([
         t["accountKey"],
         t["taskId"],
@@ -31,7 +38,7 @@ fn scope(t: &V, p: &V) -> String {
         ),
         t["delegationState"]["key"],
         t["delegationState"]["confirmedAt"],
-        super::binding(p)
+        route
     ]))
 }
 
@@ -211,6 +218,7 @@ impl Service {
     ) -> Result<()> {
         let id = s(&t["taskId"]);
         let saved = self.agent_task(id)?;
+        let communication = self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?;
         let stage = if kind == "decision" { "follow" } else { kind };
         allow(
             managed(t)
@@ -219,6 +227,9 @@ impl Service {
                 && t["status"] == "waiting_owner"
                 && saved["status"] == "waiting_owner"
                 && binding(t) == binding(&saved)
+                && t["delegationState"]
+                    .get("communicationVersion")
+                    .is_none_or(|version| *version == communication)
                 && stable_id(&t["delegationState"]["key"])
                 && integer(&t["delegationState"]["confirmedAt"], 1, self.now())
                 && !yes(&t["bodyDeleted"])
@@ -262,7 +273,7 @@ impl Service {
         next["delegation"]["draft"] = json!(body);
         next["delegation"]["stage"] = json!("sending");
         next["delegationDelivery"] = json!({"kind":kind,"scope":key,
-            "preparedAtMs":now,"expiresAtMs":expires});
+            "preparedAtMs":now,"expiresAtMs":expires,"communicationVersion":communication});
         if parent.is_some() {
             let sources =
                 self.dispatch_sources(&json!({"task":next,"policy":p,"arguments":args}))?;
@@ -333,6 +344,8 @@ impl Service {
                 && t["source"]["type"] == "owner_gui"
                 && binding(&current) == bound
                 && d["scope"] == scope(t, p)
+                && d["communicationVersion"]
+                    == self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?
                 && integer(&d["preparedAtMs"], 1, self.now())
                 && n(&d["expiresAtMs"]) > self.now()
                 && contains(&p["actions"], "reply")

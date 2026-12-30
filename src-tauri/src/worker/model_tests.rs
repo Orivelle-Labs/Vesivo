@@ -305,6 +305,13 @@ impl Host for Mock {
                 );
             }
             if request.is_task_extraction() {
+                assert!(
+                    request.messages[0]
+                        .content
+                        .as_deref()
+                        .unwrap()
+                        .contains("{object}")
+                );
                 assert_eq!(
                     self.worker.model_purpose(&request),
                     Some(crate::protocol::ModelPurpose::Task)
@@ -319,7 +326,7 @@ impl Host for Mock {
                     json!({"tasks":[],"completed":[{"owner":3,"existing":1}]})
                 } else {
                     json!({"tasks":[{
-                        "owner":2,"context":[1],"title":"带上收据","object":"收据","date":"明天","existing":null
+                        "owner":2,"context":[1],"title":"带上{object}","object":"收据","date":"明天","existing":null
                     }]})
                 }.to_string();
                 let result = json!({"status":"completed","output":[{

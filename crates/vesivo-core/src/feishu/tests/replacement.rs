@@ -356,6 +356,27 @@ fn allowed(me: &Service, key: &str) -> bool {
 }
 
 #[test]
+fn reselecting_the_bound_app_still_allows_checked_recovery_without_changing_inbox_or_agent() {
+    let (_dir, h, mut me) = fixture();
+    let owner = with_existing_account(&mut me, &h);
+    let original = fs::read(&h.config).unwrap();
+    let candidate = select(&mut me, &h, APP);
+    assert!(!candidate.exists());
+    let view = me.connection_view(false);
+    assert_eq!(view["bearerRecovery"], "same");
+    assert_eq!(view["canRestoreOriginal"], true);
+    h.ops.lock().unwrap().clear();
+    call(&mut me, "connection.start", json!({"mode":"restore"}));
+    assert_eq!(*h.ops.lock().unwrap(), ["authStatus", "userInfo"]);
+    assert!(me.verified_connection() && !me.paused);
+    assert_eq!(me.active_key().unwrap(), owner);
+    assert!(allowed(&me, &owner));
+    assert_eq!(me.aget("enabled", V::Null).unwrap(), true);
+    assert_eq!(me.model["fingerprint"], "fixture-preserved");
+    assert_eq!(fs::read(&h.config).unwrap(), original);
+}
+
+#[test]
 fn candidate_is_isolated_until_explicit_switch_and_new_profile_survives_restart() {
     check_isolated_candidate(false);
 }

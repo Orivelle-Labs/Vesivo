@@ -3,15 +3,17 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import Icon from './components/Icon.vue';
+import BrandMark from './components/BrandMark.vue';
 import type { MenuAction, MenuSummary } from './menubar';
 import { isWindows } from './platform';
 
 const summary = ref<MenuSummary | null>(null);
+const opening = ref(0);
 const more = ref(false), failed = ref(false);
 const trigger = ref<HTMLButtonElement>();
 const running = computed(() => summary.value && !summary.value.paused && !summary.value.sleeping);
 const state = computed(() => {
-  if (failed.value) return '请右键图标打开 Vesivo';
+  if (failed.value) return '操作失败，请重新打开 Vesivo';
   if (!summary.value) return '等待主窗口就绪';
   if (summary.value.sleeping) return '休眠暂停';
   return summary.value.paused ? '已全部停止' : '后台运行中';
@@ -40,6 +42,7 @@ onMounted(async () => {
       summary.value = payload;
     }, {target}));
     listeners.push(await listen('vesivo://menubar-opened', () => {
+      opening.value++;
       more.value = false;
       failed.value = false;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -57,14 +60,14 @@ onBeforeUnmount(() => {
   <main class="popover" :class="{ dark: summary?.dark }" :aria-label="isWindows ? 'Vesivo 系统托盘' : 'Vesivo 菜单栏'"
     @click="more = false" @focusin="followFocus" @contextmenu.prevent>
     <header>
-      <img class="logo" src="./assets/vesivo-mark.svg" alt="" draggable="false">
+      <BrandMark class="logo" :opening="opening" :disabled="summary?.sleeping" />
       <div><h1>Vesivo</h1><p role="status"><i :class="{active:running && !failed}"/>{{ state }}</p></div>
       <button class="tool" :aria-label="pauseLabel" :title="pauseLabel" :disabled="!summary || summary.sleeping"
         @click="action(summary?.paused ? 'resume' : 'pause')"><Icon :name="summary?.paused ? 'play' : 'pause'"/></button>
       <button class="tool" aria-label="设置" title="设置" @click="action('settings')"><Icon name="settings"/></button>
     </header>
     <button class="cover" @click="action('pending')">
-      <span class="landscape"></span>
+      <span class="landscape" :class="{ 'long-counts': summary && (summary.replies > 99 || summary.decisions > 99) }"></span>
       <span class="total"><strong>{{ summary ? count(summary.pending) : '–' }}</strong>个会话待处理<Icon name="right"/></span>
       <span class="detail" v-if="summary">{{ count(summary.replies) }} 条回复待确认 <b>·</b> {{ count(summary.decisions) }} 项待决定</span>
       <span class="detail" v-else>打开主窗口查看</span>
@@ -125,8 +128,13 @@ i.warn { background:#d88735; }
   overflow:hidden; background:var(--fade); isolation:isolate;
 }
 .landscape {
-  position:absolute; inset:0 0 0 23px; z-index:-1; background:url(./assets/overview-lake.svg) 100% center/100% 100% no-repeat;
-  mask-image:linear-gradient(90deg, transparent 5%,#0003 34%,#000 60%);
+  /* The shared SVG disables aspect preservation. Crop its viewBox at the card edge. */
+  position:absolute; top:0; left:5%; height:100%; aspect-ratio:800 / 190; z-index:-1;
+  background:url(./assets/overview-lake.svg) center/cover no-repeat;
+  mask-image:linear-gradient(90deg,transparent 16%,#0002 42%,#000 58%);
+}
+.landscape.long-counts {
+  mask-image:radial-gradient(ellipse 75% 85% at left 75%,transparent 5%,#0002 80%,#000);
 }
 .dark .landscape { filter:brightness(.66) saturate(.9); mix-blend-mode:luminosity; opacity:.9; }
 .total { gap:6px; align-items:baseline; font-size:16px; font-weight:565; letter-spacing:-.2px; }

@@ -50,7 +50,8 @@ impl Service {
     }
     pub fn snapshot(&self) -> Result<V> {
         let account = self.active_key()?;
-        let mut chats = self.chats()?;
+        let verified = self.verified_connection();
+        let mut chats = self.chat_rows(verified)?;
         let grants = self.grants()?;
         let (mut agent, task_count) = self.agent_snapshot_with_count(&chats, &grants)?;
         if let Some(policies) = agent["policies"].as_array_mut() {
@@ -63,8 +64,8 @@ impl Service {
                 self.task_usage(t)?
             }
         }
-        let verified = self.verified_connection();
         if verified && !account.is_empty() {
+            self.project_communication(&account, &mut chats)?;
             self.activity_previews(&mut chats)?;
             self.topic_indicators(&mut chats, &grants)?;
         }
@@ -186,12 +187,13 @@ impl Service {
             data["proposalVersion"] = json!(*self.proposal_version.borrow());
         }
         Ok(
-            json!({"schemaVersion":2,"revision":self.revision()?,"phase":3,"autonomousEnabled":autonomous,"writesEnabled":send||calendar,
+            json!({"schemaVersion":2,"communicationAvailable":verified && !account.is_empty(),"revision":self.revision()?,"phase":3,"autonomousEnabled":autonomous,"writesEnabled":send||calendar,
             "runtime":runtime,"connection":self.connection_view(send),"chats":chats,"readGrants":grants,"preferences":self.preferences,"data":data,"model":null,"agent":agent}),
         )
     }
     pub fn tick(&mut self) -> Result<()> {
         self.expire_local_change();
+        self.expire_communication_change();
         if self.sleeping || self.maintenance || self.cancelled() || !self.startup_handled {
             return Ok(());
         }

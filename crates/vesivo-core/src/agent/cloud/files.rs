@@ -2,17 +2,7 @@ use super::*;
 
 impl Reader<'_> {
     pub(super) fn file(&mut self, id: &str) -> Result<Document> {
-        let data = self.fetch(
-            "cloudFile",
-            json!({"token":id}),
-            &[
-                "drive:file:download",
-                "drive:file:readonly",
-                "drive:file",
-                "drive:drive:readonly",
-                "drive:drive",
-            ],
-        )?;
+        let data = self.fetch("cloudFile", json!({"token":id}), document_scopes::FILE)?;
         let digest = s(&data["digest"]);
         if digest.len() != 64 || !digest.bytes().all(|v| v.is_ascii_hexdigit()) {
             return Err(safe_error("protocol"));

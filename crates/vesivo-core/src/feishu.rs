@@ -6,6 +6,8 @@ use std::{collections::HashSet, fs, io::Read};
 use url::Url;
 mod calendar;
 mod connection;
+pub(crate) mod document_scopes;
+mod extension;
 mod preparation;
 mod profile;
 use profile::ProfileAction;
@@ -197,6 +199,9 @@ pub fn valid_timezone(t: &str) -> bool {
 }
 fn eligible_scope(granted: &V, scope: &str) -> bool {
     contains(granted, scope)
+        || document_scopes::alternatives(scope)
+            .iter()
+            .any(|other| contains(granted, other))
         || scope.starts_with("calendar:") && contains(granted, "calendar:calendar")
         || matches!(
             scope,
@@ -204,6 +209,17 @@ fn eligible_scope(granted: &V, scope: &str) -> bool {
                 | "calendar:calendar.free_busy:read"
                 | "calendar:calendar.event:read"
         ) && contains(granted, "calendar:calendar:readonly")
+}
+fn granted_capabilities(granted: &V) -> Vec<&'static str> {
+    TOOL_SCOPES
+        .iter()
+        .filter_map(|(key, scopes)| {
+            scopes
+                .iter()
+                .all(|scope| eligible_scope(granted, scope))
+                .then_some(*key)
+        })
+        .collect()
 }
 fn retained_scopes(granted: &V) -> Vec<String> {
     let mut out = READ_SCOPES
@@ -250,6 +266,10 @@ fn reaction_write_permission_is_only_preserved_when_already_granted() {
 }
 fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
     let mut out = retained_scopes(granted);
+    // A broader document grant may satisfy a read today but be outside the
+    // renewal allowlist. For a selected capability request the narrow scope
+    // unless the scopes we actually carry forward already cover it.
+    let retained = json!(out);
     let mut seen = HashSet::new();
     if !(1..=TOOL_SCOPES.len()).contains(&items(capabilities).len()) {
         return Err(safe_error("validation"));
@@ -264,7 +284,7 @@ fn tool_scopes(granted: &V, capabilities: &V) -> Result<Vec<String>> {
             return Err(safe_error("validation"));
         }
         for &scope in scopes {
-            if !eligible_scope(granted, scope) && !out.iter().any(|x| x == scope) {
+            if !eligible_scope(&retained, scope) && !out.iter().any(|x| x == scope) {
                 out.push(scope.to_string());
             }
         }
@@ -284,6 +304,7 @@ fn kind(v: &V) -> &str {
 #[derive(Default)]
 pub(crate) struct Feishu {
     job: Option<Job>,
+    extension_notice: Option<&'static str>,
 }
 struct Job {
     epoch: u64,

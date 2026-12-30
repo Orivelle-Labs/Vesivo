@@ -96,6 +96,7 @@
 | `memory.delete` | 写入需版本 | 学习 | `memoryId` |
 
 当前 Rust 另提供 `reading.mentions` 单独开关群聊专项收信，`data.topics` 只读查询本群话题。`data.messages` 允许按话题、搜索命中或草稿来源定位消息。
+`communication.get` 和 `communication.suggestions` 只读查看沟通偏好与称呼建议。`communication.save` 和 `communication.resolve` 按目标版本或建议依据写入，不授予发送权限。
 委托使用 `tasks.delegate` 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。
 `tasks.deleteCompleted` 只删除本人确认的已完成任务，按任务列表版本和所选编号整批核对。
 

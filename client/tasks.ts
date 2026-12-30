@@ -72,7 +72,7 @@ export function taskDate(t:AgentTask, today:string) {
 }
 
 export interface TaskRow { task:AgentTask; room:string; day:string; time:string; }
-export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:Set<string>, search:string) {
+export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:Set<string>, search:string, labels?:Map<string,string>) {
   const results:Record<TaskTab,TaskRow[]> = {todo:[],confirm:[],done:[]};
   const q = search.trim().toLowerCase();
   for (const task of tasks) {
@@ -80,7 +80,8 @@ export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:S
     if (!tab) continue;
     const room = taskRoom(task,names);
     if (q && ![taskTitle(task),room,task.instruction,task.note,task.completionCriteria,task.lastProgress,
-      task.delegation?.summary,task.delegation?.blocker,...(task.delegation?.contacts ?? []).map(c=>names.get(c.chatId))]
+      task.delegation?.summary,task.delegation?.blocker,labels?.get(task.chatId),
+      ...(task.delegation?.contacts ?? []).flatMap(c=>[names.get(c.chatId),labels?.get(c.chatId)])]
       .some(s=>s?.toLowerCase().includes(q))) continue;
     results[tab].push({task,room,...timing(task)});
   }

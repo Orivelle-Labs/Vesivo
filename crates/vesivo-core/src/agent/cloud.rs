@@ -2,6 +2,7 @@
 //! them again in the scoped message store. Only provenance survives a turn.
 use super::*;
 use crate::cloud::{Link, attached, links};
+use crate::feishu::document_scopes;
 use std::collections::{BTreeMap, HashSet};
 
 mod batches;
@@ -88,7 +89,7 @@ impl Reader<'_> {
                 let r = self.fetch(
                     "cloudLegacy",
                     json!({"documentId":id}),
-                    &["docs:doc:readonly", "docs:doc", "drive:drive:readonly"],
+                    document_scopes::LEGACY,
                 )?;
                 Ok(Document {
                     title: s(&r["title"]).into(),
@@ -150,7 +151,7 @@ impl Reader<'_> {
                         let media = self.fetch(
                             "cloudMedia",
                             json!({"token":token}),
-                            &["docs:document.media:download", "drive:drive:readonly"],
+                            document_scopes::MEDIA,
                         );
                         match media {
                             Ok(r)

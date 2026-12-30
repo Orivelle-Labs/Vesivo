@@ -300,6 +300,9 @@ impl Service {
                 }
                 dirty = true;
             }
+            if delegation::managed(&t) && !final_state(&t) && !yes(&t["bodyDeleted"]) {
+                dirty |= self.restore_delegation_recipients(&mut t, unknown)?;
+            }
             // Replace outdated question controls without rerunning inference,
             // changing a draft or accepting a choice.
             if !unknown

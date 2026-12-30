@@ -438,7 +438,7 @@ impl Service {
             Stage::Preparation
         };
         let mut trace = Trace::new(op, stage, self.now());
-        trace.record.preferred = self.connection["dpopMode"] == "preferred";
+        trace.record.preferred = self.preferred_login(op);
         self.diagnostics.auth.replace(Some(trace));
     }
     pub(crate) fn auth_token_type(&self, data: &V) {

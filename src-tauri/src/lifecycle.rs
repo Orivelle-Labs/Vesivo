@@ -316,9 +316,10 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .icon(icon)
         .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("Vesivo · 个人代理")
+        // Keep the native right-click fallback until the panel is ready.
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, event| crate::menubar::tray_event(tray.app_handle(), event))
+        .on_tray_icon_event(crate::menubar::tray_event)
         .build(app)?;
     if let Some(s) = &app.state::<HostState>().services {
         set_tray_paused(app, s.paused.load(Ordering::SeqCst));

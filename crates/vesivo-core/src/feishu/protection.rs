@@ -3,11 +3,20 @@
 use super::*;
 
 pub(super) fn dpop_mode(c: &V) -> &'static str {
-    if c["dpopMode"] == "preferred" && !pinned(c) {
+    if (c["dpopMode"] == "preferred" && !pinned(c)) || preferred_receipt(c) {
         "preferred"
     } else {
         "required"
     }
+}
+
+// Only a successful, correlated device-code exchange may supersede a pin.
+// In particular, cancelling or losing the CLI response leaves the old
+// credential policy in force, even if the profile was already switched.
+pub(super) fn preferred_receipt(c: &V) -> bool {
+    c["preferredGrant"] == "exchanging"
+        && c["refresh"]["status"] == "reported"
+        && c["refresh"]["loginTag"].is_string()
 }
 
 pub(super) fn bearer(v: &V) -> bool {
@@ -25,7 +34,7 @@ fn supported_provider(windows: bool, provider: &str, level: &str) -> bool {
             )
 }
 
-// A fresh grant can upgrade protection. An existing grant must continue
+// A fresh grant can change protection. An existing grant must continue
 // with its original provider, including after the userInfo refresh.
 pub(super) fn same_protection(previous: &V, next: &V) -> bool {
     bearer(previous) == bearer(next)
@@ -45,7 +54,10 @@ pub(super) fn retain_protection_floor(receipt: &mut V, previous: &V) {
 }
 
 fn maintains_protection(receipt: &V, next: &V) -> bool {
-    match receipt.get("minimumDpopLevel") {
+    match receipt
+        .get("minimumDpopLevel")
+        .or_else(|| receipt.get("previousDpopLevel"))
+    {
         Some(v) if v == "L1" => next["dpopKeySecurityLevel"] == "L1",
         Some(v) if v == "L2" => matches!(s(&next["dpopKeySecurityLevel"]), "L1" | "L2"),
         Some(_) => false,
@@ -65,9 +77,13 @@ pub(super) fn pinned(c: &V) -> bool {
 
 pub(super) fn select_login_policy(c: &mut V, strict: bool) {
     let bound = pinned(c);
+    remove(c, "preferredGrant");
     if bound {
         // Keep this fact across an interrupted exchange replacing refresh.
         c["dpopPinned"] = json!(true);
+        if !strict {
+            c["preferredGrant"] = json!("requested");
+        }
     }
     // Starting or cancelling a new grant must not bless a legacy Bearer.
     if bearer(&c["refresh"]) && !verified_feishu_protection(c) {
@@ -134,6 +150,12 @@ pub fn verified_feishu_protection(c: &V) -> bool {
 }
 
 impl Service {
+    pub(crate) fn preferred_login(&self, op: Operation) -> bool {
+        dpop_mode(&self.connection) == "preferred"
+            || (matches!(op, Operation::Authorize | Operation::Extend)
+                && self.connection["preferredGrant"] == "requested")
+    }
+
     pub(super) fn login_status(&self) -> Result<V> {
         let preferred = dpop_mode(&self.connection) == "preferred";
         self.cli("authStatus", &json!({"preferred":preferred}))
@@ -155,7 +177,11 @@ impl Service {
             return Some(issue);
         }
         let previous = &c["refresh"];
-        if !maintains_protection(previous, data)
+        // Remember the Windows provider floor across a verified Bearer grant.
+        // It applies again as soon as another DPoP credential is issued.
+        let new_bearer = fresh_login && bearer(data);
+        if (!new_bearer && !maintains_protection(previous, data))
+            || (!bearer(data) && !maintains_protection(c, data))
             || (!fresh_login && established && !same_protection(previous, data))
         {
             return Some("dpop_binding_mismatch");
@@ -163,14 +189,14 @@ impl Service {
         if !fresh_login && preferred && (!established || !bearer(data)) {
             return Some("dpop_binding_mismatch");
         }
-        if bearer(data) && fresh_login {
+        if new_bearer {
             // CLI 1.0.100 writes the token before reporting success. Match
             // the receipt, not just a possibly stale user record for this app.
-            let r = &c["refresh"];
-            if r["status"] != "reported"
-                || s(&r["expiresAt"]).is_empty()
-                || r["expiresAt"] != data["expiresAt"]
-                || r["issued"] != data["refreshTokenPresent"]
+            if previous["status"] != "reported"
+                || s(&previous["expiresAt"]).is_empty()
+                || previous["expiresAt"] != data["expiresAt"]
+                || !previous["issued"].is_boolean()
+                || previous["issued"] != data["refreshTokenPresent"]
             {
                 return Some("dpop_readback");
             }

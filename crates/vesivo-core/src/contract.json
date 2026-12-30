@@ -160,6 +160,10 @@
       "weeklyHour",
       "includeImages"
     ],
+    "communication.get": ["chatId"],
+    "communication.save": ["chatId", "version", "profile", "members", "clearMembers"],
+    "communication.suggestions": [],
+    "communication.resolve": ["action", "id", "alias", "changeId"],
     "memory.organize": [
       "modelFingerprint",
       "memoryVersion"
@@ -342,6 +346,8 @@
     "tasks.get",
     "tasks.work",
     "tasks.list",
-    "memory.list"
+    "memory.list",
+    "communication.get",
+    "communication.suggestions"
   ]
 }

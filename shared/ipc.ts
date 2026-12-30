@@ -4,8 +4,18 @@ export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'p
 export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
 export interface Preferences {appearance:Appearance;defaultMarker:boolean;automaticUpdates?:boolean;closeBehavior?:CloseBehavior}
-export interface Chat {hasTopics?:boolean;muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;mentionsAll?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;groupMessageType?:'thread'|'chat';name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
-export interface Connection {dpopMode?:'preferred'|'required';dpopPinned?:true;diagnosticId?:string;bearerRecovery?:'single'|'same'|'failed'|'multiple';replacingApp?:true;dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
+export interface CommunicationProfile {
+  alias:string; never:boolean; pron:string; role:string; familiar:string; style:string; extra:string; customrole:string;
+}
+export interface CommunicationMember {key:string;name:string;alias:string}
+export interface CommunicationDetails {
+  chatId:string; version:string; profile?:CommunicationProfile; members?:CommunicationMember[];
+}
+export interface CommunicationSuggestion {
+  id:string; chatId:string; alias:string; currentAlias:string; proof:{atMs:number;text:string}[];
+}
+export interface Chat {communicationBinding?:string;communication?:{alias?:string;role?:string;style?:string;never?:boolean};hasTopics?:boolean;muted?:boolean;lastMessageAtMs?:number;activity?:{id:string;kind:'discovered'|'message';atMs:number;unreadCount?:number;preview?:string;messageId?:string;mentionedMe?:boolean;mentionsAll?:boolean;senderName?:string};readMode?:'inherit'|'custom'|'off';chatId:string;chatType:'p2p'|'group';chatMode:string;groupMessageType?:'thread'|'chat';name:string;selectable:boolean;unsupportedReason?:string;selected:boolean;paused:boolean;takenOver?:boolean;marker:boolean;actions:Record<string,boolean>;permissionRevision:number;decision:'allowed'|'denied'|'revoked'|'expired';expiresAtMs:number|null}
+export interface Connection {grantedCapabilities?:string[];extensionNotice?:string;canRestoreOriginal?:true;dpopMode?:'preferred'|'required';dpopPinned?:true;diagnosticId?:string;bearerRecovery?:'single'|'same'|'failed'|'multiple';replacingApp?:true;dpopFailure?:'saved'|'issuance'|'readback'|'unknown';canRecheckDpop?:true;assetState:'verified'|'blocked';configState:string;oauthState:string;identityState:string;sessionId:string|null;attemptId:string|null;displayName:string|null;accountAlias:string|null;scopeGranted:string[];scopeMissing:string[];refresh:{issued:boolean;expiresAt:string|null;status:string;accessExpiresAt?:string|null;tokenType?:string|null;dpopKeyStatus?:string|null;dpopKeyProvider?:string|null;dpopKeySecurityLevel?:string|null};readReady:boolean;sendAvailable:boolean;reason:string|null;canOpenBrowser:boolean;sharedStorageAccepted:boolean;profile:'vesivo-owned-v1'|'reconnect-required';independentStorageAccepted:boolean}
 export interface ReadGrant {collectionPaused?:boolean;automatic?:boolean;scope?:'global'|'chat';grantId:string;revision:number;accountAlias:string;chatIds:string[];earliestReadSec:number;approvedAtMs:number;expiresAtMs:number|null;maxWindowsPerChat:number|null;maxMessagesPerWindow:number;maxRequestsPerWindow:number;minIntervalMs:number;decision:string;usage:{chatId:string;windowsUsed:number;requestsUsed:number;lastStartedAtMs:number|null}[]}
 export type ModelRoutes = Partial<Record<'reply'|'task'|'review'|'learning',string>>;
 interface ModelBase {displayNames?:Record<string,string>;models?:ModelRoutes;model:string;fingerprint:string;ready:boolean;hardOutputTokenLimit:boolean;requiresReportedUsage:boolean}
@@ -30,7 +40,7 @@ export interface MentionInbox {
   enabled:boolean;granted:boolean;chatIds:string[];lastCheckMs:number|null;
   status:'off'|'needs_authorization'|'paused'|'empty'|'ready'|'collecting'|'error';error?:string|null;
 }
-export interface ClientSnapshot {schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{mentionInbox?:MentionInbox;inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun;taskChange?:{deletedTaskIds?:string[];taskId?:string;existing?:boolean;changeId?:string}}
+export interface ClientSnapshot {communicationAvailable?:boolean;communicationChange?:{changeId:string};schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{mentionInbox?:MentionInbox;inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun;taskChange?:{deletedTaskIds?:string[];taskId?:string;existing?:boolean;changeId?:string}}
 export type DelegationRequest =
   | {action:'plan'; instruction:string; chatId?:string;messageId?:string;focusItemId?:string;sourceTaskId?:string;suggestionId?:string;taskId?:string;version?:number}
   | {action:'confirm';taskId:string;version:number;text?:string}
@@ -128,6 +138,14 @@ export interface MethodMap {
   'agent.focusSource': {itemId:string;day:string};
   'agent.learnNow': {modelFingerprint:string;confirmation?:string;selection?:never} | {modelFingerprint:string;selection:SummarySelection;confirmation?:never};
   'agent.learning': {enabled:boolean;includeImages?:boolean;scheduled?:boolean;hour:number;weekly?:boolean;weekDay:number;weeklyHour?:number;modelFingerprint:string|null};
+  'communication.get': {chatId:string};
+  'communication.save': {chatId:string;version:string} & (
+    {profile:CommunicationProfile;members?:never;clearMembers?:never}
+    | {members:Pick<CommunicationMember,'key'|'alias'>[];profile?:never;clearMembers?:never}
+    | {clearMembers:true;profile?:never;members?:never}
+  );
+  'communication.suggestions': Record<string,never>;
+  'communication.resolve': {action:'confirm';id:string;alias:string} | {action:'dismiss';id:string} | {action:'undo';changeId:string};
   'memory.organize': {modelFingerprint:string;memoryVersion:string};
   'memory.resolve': {groupId:string;action:'merge';text:string}
     | {groupId:string;action:'choose';memoryId:string}

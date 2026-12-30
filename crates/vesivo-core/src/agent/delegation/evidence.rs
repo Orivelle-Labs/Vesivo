@@ -2,6 +2,10 @@
 //! or out-of-scope messages cannot authorize a draft or a completion.
 use super::*;
 
+pub(super) fn recipient_stamp(account: &str, chat: &str, peer: &str) -> V {
+    json!(digest(&json!([account, chat, peer])))
+}
+
 pub(super) fn reference(m: &V) -> V {
     let mut e = selected(m, &["chatId", "threadId", "messageId"]);
     e["atMs"] = m["createTimeMs"].clone();
@@ -82,9 +86,102 @@ impl Service {
             .collect::<Vec<_>>();
         Ok(json!(digest(&json!(refs))))
     }
+    // The permission revision represents the local chat, not necessarily
+    // its current peer. Keep a separate, non-displayable identity stamp
+    // which survives a new salutation for that same person.
+    fn delegation_recipient(&self, account: &str, chat: &str) -> Result<V> {
+        Ok(self
+            .communication_recipient(account, chat)?
+            .map_or(V::Null, |peer| recipient_stamp(account, chat, &peer)))
+    }
+
+    // Run once per pre-1.2.15 route, inside startup recovery and before
+    // discovery can overwrite the previous directory. Missing identity is
+    // distinct from a group (null) and cannot bind to a later discovery.
+    pub(in crate::agent) fn restore_delegation_recipients(
+        &self,
+        t: &mut V,
+        uncertain: bool,
+    ) -> Result<bool> {
+        let state = &t["delegationState"];
+        if (!state["target"].is_object() || state.get("recipient").is_some())
+            && items(&state["contacts"])
+                .iter()
+                .all(|c| c.get("recipient").is_some())
+        {
+            return Ok(false);
+        }
+        let account = s(&t["accountKey"]).to_owned();
+        let legacy = |chat: &str| -> Result<V> {
+            let Some(row) = self.communication_chat(&account, chat)? else {
+                return Ok(json!("unverified"));
+            };
+            if row["chatType"] == "group" {
+                return Ok(V::Null);
+            }
+            let peer = &row["p2pTargetId"];
+            if items(&t["delegationState"]["history"])
+                .iter()
+                .any(|e| e["kind"] == "peer" && e["chatId"] == chat && e["sender"] != *peer)
+            {
+                return Ok(json!("unverified"));
+            }
+            Ok(recipient_stamp(&account, chat, s(peer)))
+        };
+        let mut state = state.clone();
+        if state["target"].is_object() && state.get("recipient").is_none() {
+            state["recipient"] = legacy(s(&state["target"]["chatId"]))?;
+        }
+        if let Some(contacts) = state["contacts"].as_array_mut() {
+            for c in contacts.iter_mut().filter(|c| c.get("recipient").is_none()) {
+                c["recipient"] = legacy(s(&c["chatId"]))?;
+            }
+        }
+        t["delegationState"] = state;
+        if uncertain || t["status"] == "unknown" {
+            // Retain the original delivery and its operation for readback.
+            return Ok(true);
+        }
+        if items(&t["delegationState"]["contacts"]).is_empty() {
+            // The old proposal has no preference version. Do not invent
+            // consent for a different name, person or observe-only plan.
+            remove(&mut t["delegation"], &["draft"]);
+            let why = "升级后请重新选择联系对象并生成计划，旧稿未发送。";
+            t["question"] = json!(why);
+            if one_of(&t["status"], &["paused", "failed"]) {
+                t["delegationState"]["previous"] = json!("clarify");
+            } else {
+                owner(t, "clarify", why);
+            }
+            bump(t, self.now());
+        } else if !self.delegation_recipients_current(t)? {
+            self.pause_delegation(t, "无法核对原联系人，请检查会话后重新委托。", "scope")?;
+            bump(t, self.now());
+        } else {
+            t["delegationState"]["reviewOnly"] = json!(true);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn delegation_recipients_current(&self, t: &V) -> Result<bool> {
+        for c in items(&t["delegationState"]["contacts"]) {
+            let current = self.delegation_recipient(s(&t["accountKey"]), s(&c["chatId"]))?;
+            if c.get("recipient") != Some(&current) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn bind_delegation_target(&self, t: &mut V) -> Result<()> {
-        let p = self.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
+        let account = s(&t["accountKey"]);
+        let chat = s(&t["chatId"]);
+        let p = self.policy(account, chat)?;
+        let version = self.communication_version(account, chat)?;
+        let recipient = self.delegation_recipient(account, chat)?;
         t["delegationState"]["target"] = binding(&p);
+        t["delegationState"]["communicationVersion"] = json!(version);
+        t["delegationState"]["recipient"] = recipient;
         t["delegationState"]["cursor"] = self.delegation_cursor(t)?;
         t["delegationState"]["proposedAt"] = json!(self.now());
         Ok(())
@@ -93,6 +190,8 @@ impl Service {
         let target = &t["delegationState"]["target"];
         Ok(target["chatId"] == t["chatId"]
             && target["accountKey"] == t["accountKey"]
+            && t["delegationState"]["communicationVersion"]
+                == self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?
             && self.delegation_origin_current(t)?
             && self.delegation_bindings_current(std::slice::from_ref(target))?
             && self.delegation_cursor(t)? == t["delegationState"]["cursor"])
@@ -180,6 +279,9 @@ impl Service {
     pub(super) fn delegation_history_valid(&self, t: &V) -> Result<bool> {
         let state = &t["delegationState"];
         let contacts = items(&state["contacts"]);
+        if !self.delegation_recipients_current(t)? {
+            return Ok(false);
+        }
         let bindings = contacts
             .iter()
             .map(|c| c["binding"].clone())
@@ -224,12 +326,13 @@ impl Service {
         if can_select_contact(t) {
             t["delegation"]["canSelectContact"] = json!(true);
         }
-        if detail
-            && yes(&t["delegation"]["confirmed"])
+        if yes(&t["delegation"]["confirmed"])
             && t["status"] == "waiting_owner"
             && one_of(&t["delegation"]["stage"], &["first", "follow", "expand"])
-            && (!self.delegation_target_valid(t).unwrap_or(false)
-                || !self.delegation_history_valid(t).unwrap_or(false))
+            && (t["delegation"]["draft"].is_null()
+                || detail
+                    && (!self.delegation_target_valid(t).unwrap_or(false)
+                        || !self.delegation_history_valid(t).unwrap_or(false)))
         {
             t["delegation"]["needsRefresh"] = json!(true);
         }

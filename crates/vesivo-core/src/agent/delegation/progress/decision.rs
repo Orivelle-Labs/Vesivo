@@ -394,6 +394,22 @@ pub(super) fn checked(t: &V, input: &Input, mut answer: V) -> Result<V> {
         );
     } else if DECIDE.is_match(&fresh) && !one_of(&answer["action"], &["decision", "manual"]) {
         handoff(&mut answer, "decision", "对方需要你作决定，你想怎么回复？");
+    } else if message
+        && (yes(&input.body["ambiguousContact"])
+            || input.body["addressedContact"].is_i64()
+                && input.body["addressedContact"] != answer["target"])
+    {
+        handoff(
+            &mut answer,
+            "decision",
+            "这个称呼或关系还不能确定联系人，你想联系哪一位？",
+        );
+    } else if message && misplaced_preference(input, &answer["target"], s(&answer["draft"])) {
+        handoff(
+            &mut answer,
+            "decision",
+            "草稿中的称呼或说明可能属于其他联系人，请核对后再继续。",
+        );
     } else if answer["action"] == "complete" {
         let proof = s(&answer["proof"]);
         let reliable = text(&answer["proof"], 600) && evidence_sufficient(t, input, &refs, proof);
@@ -430,6 +446,61 @@ pub(super) fn checked(t: &V, input: &Input, mut answer: V) -> Result<V> {
         }
     }
     Ok(answer)
+}
+
+// Profile labels are not facts to forward. Do not present a proposed
+// message containing another recipient's address or a private style note.
+fn misplaced_preference(input: &Input, target: &V, draft: &str) -> bool {
+    let contacts = items(&input.body["contacts"]);
+    let alias = contacts
+        .iter()
+        .find(|c| c["index"] == *target)
+        .map_or("", |c| s(&c["communication"]["alias"]));
+    contacts.iter().any(|c| {
+        let prefs = &c["communication"];
+        let other = s(&prefs["alias"]);
+        let extra = s(&prefs["extra"]);
+        (!extra.is_empty() && extra.chars().count() >= 4 && draft.contains(extra))
+            || (c["index"] != *target
+                && !other.is_empty()
+                && other != alias
+                && !alias.contains(other)
+                && (if other.chars().count() > 1 {
+                    draft.contains(other)
+                } else {
+                    draft
+                        .trim_start()
+                        .strip_prefix(other)
+                        .is_some_and(|tail| tail.starts_with(['，', ',', '：', ':']))
+                }))
+    })
+}
+
+fn review_address(input: &Input, target: &V, draft: &str) -> bool {
+    static HONORIFIC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^.{0,8}(哥|姐|总|老师|经理|主管|女士|先生|小姐|兄弟|领导|老板|总监|师傅|同学)[，,：:！!\s]")
+            .unwrap()
+    });
+    let Some(c) = items(&input.body["contacts"])
+        .iter()
+        .find(|c| c["index"] == *target)
+    else {
+        return false;
+    };
+    let body = draft.trim_start();
+    let alias = s(&c["communication"]["alias"]);
+    let addressed = !alias.is_empty()
+        && body.strip_prefix(alias).is_some_and(|text| {
+            text.starts_with(['，', ',', '：', ':', '！', '!'])
+                || text.starts_with(char::is_whitespace)
+        });
+    if HONORIFIC.is_match(body) && !addressed {
+        return false;
+    }
+    !addressed
+        || (!yes(&c["communication"]["never"])
+            && input.fresh.is_empty()
+            && body.matches(alias).count() == 1)
 }
 
 // The review model can assess meaning. Before invoking it, also reject
@@ -518,6 +589,7 @@ pub(super) fn review(v: &Service, t: &V, input: &Input, answer: &V) -> Result<bo
             }) || items(&answer["evidence"]).len() != input.fresh.len()
                 || input.fresh.iter().all(|m| weak(vision::content(m)))
                 || input.fresh.iter().any(|m| revoked(vision::content(m))))
+        || !review_address(input, target, s(&answer["draft"]))
         || outside_audience(input, target, s(&answer["draft"]))
     {
         return Ok(false);

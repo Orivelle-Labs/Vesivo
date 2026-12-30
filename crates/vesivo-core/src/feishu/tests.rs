@@ -1,5 +1,6 @@
 //! End-to-end synthetic Host tests: no external login, network, vault or CLI.
 use super::*;
+mod extension;
 mod preferred;
 mod profile;
 mod reactions;
@@ -155,6 +156,8 @@ impl Host for Mock {
             "cliSlot",
             "authorizationApp",
             "loginTag",
+            "preferredGrant",
+            "previousDpopLevel",
         ] {
             assert!(!snapshot.contains(private), "private field {private}");
         }

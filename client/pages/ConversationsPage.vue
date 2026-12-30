@@ -98,7 +98,7 @@ watch(focus, value => { if(!value?.rules.some(r => r.chatId===focusGroup.value))
 const groups = computed<ConversationGroup[]>(() => {
   if(tab.value==='关注')return [];
   const term = keyword.value;
-  const match = (id:string) => !term || names.value.get(id)?.name.toLocaleLowerCase().includes(term);
+  const match = (id:string) => !term || client.contactMatches(names.value.get(id),term);
   let sections: ConversationGroup[];
   if (tab.value === '已处理') {
     sections = [{title:'已处理会话',rows:done.value,icon:'check'}];
@@ -436,7 +436,7 @@ async function saveTask() {
               </span>
               <span class="row-main">
                 <span class="row-top">
-                  <span class="row-name ellipsis">{{ names.get(r.chatId)?.name || '未识别会话' }}</span>
+                  <span class="row-name ellipsis">{{ (keyword && client.contactNames.get(r.chatId)) || names.get(r.chatId)?.name || '未识别会话' }}</span>
                   <span v-if="r.records && r.records.length>1" class="tag">{{r.records.length}} 条</span>
                   <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : reviewLabel(r) }}</span>
                   <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
