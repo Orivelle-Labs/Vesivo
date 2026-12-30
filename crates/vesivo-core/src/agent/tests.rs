@@ -2760,7 +2760,7 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     let prompt = include_str!("../focus.txt");
     assert_eq!(
         sha256(prompt),
-        "78231535b50a19b762fa68257793b63e0fe7f9531f487a52dc973a9909ff50b8"
+        "7fa8f68572b48dc6786efaa8626b500d1ac76df6fec55748669e414319b3a0bc"
     );
     expected[0]["content"] = json!(prompt);
     let mut watch = parse(s(&expected[1]["content"])).unwrap();

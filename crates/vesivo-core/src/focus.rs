@@ -23,6 +23,10 @@ static PERSONAL_REASON: LazyLock<Regex> = LazyLock::new(|| {
 fn excerpt(t: &V, len: usize) -> String {
     s(t).chars().take(len).collect()
 }
+fn confirmed_broadcast(m: &V) -> bool {
+    // A text-only @_all can trigger review without proving a group notification.
+    yes(&m["mentionsAll"]) && !yes(&m["unverifiedAll"])
+}
 // Both windows contain peers only. Keep one set of aliases for the request:
 // Feishu's @_user_1 can be a different person in every message.
 fn focus_line(m: &V, len: usize, aliases: &mut HashMap<String, String>) -> V {
@@ -53,7 +57,7 @@ fn focus_line(m: &V, len: usize, aliases: &mut HashMap<String, String>) -> V {
     if !mentions.is_empty() {
         line["mentions"] = json!(mentions);
     }
-    if yes(&m["mentionsAll"]) {
+    if confirmed_broadcast(m) {
         line["mentionsAll"] = json!(true);
     }
     line
@@ -82,7 +86,7 @@ fn ground_reason(x: &mut V, rule: &V, cited: &[&V], owner: &str) {
         .any(|m| items(&m["mentionOpenIds"]).iter().any(|id| id == owner))
     {
         "群成员在原文中直接提到了你。"
-    } else if cited.iter().any(|m| yes(&m["mentionsAll"])) {
+    } else if cited.iter().any(|m| confirmed_broadcast(m)) {
         "这条进展通知了群内所有人。"
     } else {
         "群内有新进展，尚未确认是否需要你参与。"
