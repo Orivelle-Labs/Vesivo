@@ -36,6 +36,10 @@
 #vesivo-ui .vt .delegation .details .delegate-person {border:1px solid var(--edge);padding:12px;border-radius:9px;width:100%;text-align:left}
 #vesivo-ui .vt .delegation .delegate-person b {font-size:14px;font-weight:570}
 #vesivo-ui .vt .delegation .delegate-person small {display:block;margin-top:2px}
+#vesivo-ui .vt .delegation .delegate-communication {display:flex;align-items:center;gap:7px;margin-top:9px;padding:1px 2px;color:var(--sub);font-size:13px;line-height:1.6}
+#vesivo-ui .vt .delegation .delegate-communication .textbtn {flex:none;margin-left:auto;gap:2px;padding:3px 4px;font-size:13px;color:var(--accent)}
+#vesivo-ui .vt .delegation .delegate-communication .ic {width:15px;height:15px;color:var(--accent)}
+#vesivo-ui .vt .delegate-review .delegate-communication {margin:0 0 8px}
 #vesivo-ui .vt .delegation .delegate-reason {margin-top:4px;font-size:13px;line-height:1.5;color:var(--body)}
 #vesivo-ui .vt .delegation .vs-input + .vs-choice {margin-top:12px}
 #vesivo-ui .vt .delegate-candidates {display:grid;gap:9px;margin:10px 0}

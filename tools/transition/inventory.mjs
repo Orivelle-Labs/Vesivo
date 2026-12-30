@@ -58,6 +58,8 @@ const rustFields={...b.contract.fields,
   'agent.takeover':[...b.contract.fields['agent.takeover'],'draft'],
   'approvals.decide':[...b.contract.fields['approvals.decide'],'instruction'],
   'memory.list':[...b.contract.fields['memory.list'],'memoryId'],
+  'communication.get':['chatId'],'communication.save':['chatId','version','profile','members','clearMembers'],
+  'communication.suggestions':[],'communication.resolve':['action','id','alias','changeId'],
   'memory.organize':['modelFingerprint','memoryVersion'],
   'memory.resolve':['action','groupId','text','memoryId','changeId'],
   'memory.manage':[...b.contract.fields['memory.manage'],'scope','allowedChatIds','memoryVersion','knowledgeType','verification'],
@@ -66,7 +68,7 @@ const rustFields={...b.contract.fields,
   'tasks.deleteCompleted':['workVersion','taskIds','selection','selectionDigest'],
   'tasks.delegate':['action','instruction','chatId','messageId','focusItemId','sourceTaskId','suggestionId','taskId','version','text','note'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
-const rustReads=[...b.contract.readOnly];
+const rustReads=[...b.contract.readOnly,'communication.get','communication.suggestions'];
 rustReads.splice(1,0,'diagnostics.list','diagnostics.export');
 rustReads.splice(rustReads.indexOf('data.messages')+1,0,'data.topics');
 assert.deepEqual({...b.contract,readOnly:rustReads,fields:rustFields},JSON.parse(read(core+'contract.json')));
@@ -133,6 +135,7 @@ line('| --- | --- | --- | --- |');
 for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'仅宿主':b.contract.readOnly.includes(m)?'只读':'写入需版本',groups[area(m)].name,b.contract.fields[m].map(label).join('、')||'无'].join(' | ')+' |');
 line('');
 line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专项收信，'+label('data.topics')+' 只读查询本群话题。'+label('data.messages')+' 允许按话题、搜索命中或草稿来源定位消息。');
+line(label('communication.get')+' 和 '+label('communication.suggestions')+' 只读查看沟通偏好与称呼建议。'+label('communication.save')+' 和 '+label('communication.resolve')+' 按目标版本或建议依据写入，不授予发送权限。');
 line('委托使用 '+label('tasks.delegate')+' 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。');
 line(label('tasks.deleteCompleted')+' 只删除本人确认的已完成任务，按任务列表版本和所选编号整批核对。');
 line('');

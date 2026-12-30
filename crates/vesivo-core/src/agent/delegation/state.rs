@@ -109,6 +109,9 @@ pub(super) fn add_contact(t: &mut V, now: i64, mid: Option<&V>) -> Result<()> {
     let chat = t["chatId"].clone();
     let mut route = selected(t, &["chatId", "threadId"]);
     route["binding"] = t["delegationState"]["target"].clone();
+    if let Some(recipient) = t["delegationState"].get("recipient") {
+        route["recipient"] = recipient.clone();
+    }
     if stable_id(latest(t)) {
         route["messageId"] = latest(t).clone();
     }
@@ -136,6 +139,63 @@ pub(super) fn add_contact(t: &mut V, now: i64, mid: Option<&V>) -> Result<()> {
 }
 
 impl Service {
+    /// Run in the preference writer's transaction. Retire both the durable
+    /// approval and the one-use dispatch permit, never a platform receipt.
+    /// Changing settings alone must neither call a model nor send anything.
+    pub(in crate::agent) fn invalidate_communication_delegations(
+        &self,
+        account: &str,
+        chat_id: &str,
+    ) -> Result<()> {
+        for mut t in self.agent_tasks(account, Some(chat_id))? {
+            if !managed(&t)
+                || yes(&t["bodyDeleted"])
+                || yes(&t["taskDeleted"])
+                || one_of(&t["status"], &["unknown", "completed", "cancelled"])
+                || (!t["delegation"]["draft"].is_string() && t["delegation"]["stage"] != "observe")
+                || self.uncertain(s(&t["taskId"]))?
+            {
+                continue;
+            }
+            let paused = one_of(&t["status"], &["paused", "failed"]);
+            let first = items(&t["delegationState"]["contacts"]).is_empty();
+            let previous = if t["delegation"]["stage"] == "sending" {
+                t["delegationDelivery"]["kind"].clone()
+            } else {
+                t["delegation"]["stage"].clone()
+            };
+            self.retire_delegation_send(&mut t)?;
+            remove(&mut t["delegation"], &["draft"]);
+            remove(
+                &mut t["delegationState"],
+                &["cursor", "communicationVersion"],
+            );
+            if first {
+                let why = "沟通偏好已更新，请选定联系人后重新生成计划。";
+                remove(&mut t["delegationState"], &["confirmedAt"]);
+                t["question"] = json!(why);
+                if paused {
+                    t["delegationState"]["previous"] = json!("clarify");
+                } else {
+                    owner(&mut t, "clarify", why);
+                }
+            } else {
+                t["delegationState"]["reviewOnly"] = json!(true);
+                if !paused {
+                    let stage = if previous == "decision" {
+                        "follow"
+                    } else {
+                        s(&previous)
+                    };
+                    owner(&mut t, stage, "沟通偏好已更新，请重新核对后再发送。");
+                }
+            }
+            bump(&mut t, self.now());
+            self.save_task(&t)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::agent) fn pause_delegation(
         &self,
         t: &mut V,

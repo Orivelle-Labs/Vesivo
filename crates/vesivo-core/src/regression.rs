@@ -71,6 +71,7 @@ fn fresh_snapshot_and_hashes_match_javascript_except_engine() {
         Some(json!("v24.18.0"))
     );
     expected["runtime"]["engine"] = json!("rust");
+    expected["communicationAvailable"] = json!(false);
     // The archived client shared the daily switch and hour with weekly maintenance.
     expected["agent"]["learning"]["weekly"] = json!(true);
     expected["agent"]["learning"]["weeklyHour"] = json!(22);
@@ -107,7 +108,7 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 13
+        results.len() + 17
     );
     for (m, parameters) in [
         (
@@ -142,6 +143,16 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
         (
             "memory.resolve",
             json!(["action", "groupId", "text", "memoryId", "changeId"]),
+        ),
+        ("communication.get", json!(["chatId"])),
+        (
+            "communication.save",
+            json!(["chatId", "version", "profile", "members", "clearMembers"]),
+        ),
+        ("communication.suggestions", json!([])),
+        (
+            "communication.resolve",
+            json!(["action", "id", "alias", "changeId"]),
         ),
         ("diagnostics.list", json!([])),
         (

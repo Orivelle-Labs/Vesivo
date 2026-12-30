@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, h, onBeforeUnmount, ref, watch } from 'vue';
 import type { Chat, ReadGrant, MethodMap } from '../../shared/ipc';
 import Icon from '../components/Icon.vue';
 import Toggle from '../components/Toggle.vue';
@@ -13,12 +13,23 @@ import { chatKind } from '../conversations';
 import { useClientStore } from '../stores/client';
 
 const client = useClientStore();
+const CommunicationEditor = defineAsyncComponent({
+  loader:()=>import('../components/CommunicationEditor.vue'),
+  errorComponent:()=>h('p',{class:'empty',role:'alert'},'无法加载沟通偏好，请重新打开会话设置。'),
+});
 const query = ref('');
 const focusOpen = ref(false);
 const activeId = ref(client.conversationPanel?.chatId ?? '');
+const communication = ref(client.conversationPanel?.kind==='directory' && client.conversationPanel.section==='communication');
 const busy = computed(() => client.busyFor('policies', {chatId:activeId.value}));
 function close() { client.conversationPanel = null; }
 const selectedChat = computed(() => client.snapshot?.chats.find(chat => chat.chatId === activeId.value) ?? null);
+const canEditCommunication = computed(()=>client.canEditCommunication(selectedChat.value));
+watch([activeId,canEditCommunication],([id,allowed],[previous])=>{
+  if (allowed || !id || !communication.value) return;
+  if (id===previous) close();
+  communication.value=false;
+});
 const globalPolicy = computed(() => client.snapshot?.agent.defaultPolicy);
 const chatPolicy = computed(() => client.snapshot?.agent.policies.find(p => p.chatId === activeId.value));
 const selectedPolicy = computed(() => chatPolicy.value?.revoked ? null : chatPolicy.value);
@@ -54,8 +65,11 @@ const filters = computed(() => ([
   { key:'excluded', label:'已排除', count:chats.value.filter(c => !c.selected).length },
 ] as const));
 const limit = ref(30);
-const matching = computed(() => chats.value.filter(c => c.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())
-  && (category.value === 'excluded' ? !c.selected : (c.selected || needsRenewal(c)) && c.chatType === category.value)));
+const matching = computed(() => {
+  const keyword=query.value.trim().toLocaleLowerCase();
+  return chats.value.filter(c => (category.value === 'excluded' ? !c.selected : (c.selected || needsRenewal(c)) && c.chatType === category.value)
+    && (!keyword || client.contactMatches(c,keyword)));
+});
 watch([category, query], () => { limit.value = 30; });
 const draftActions = ref<Record<string, boolean>>({});
 const draftExpiry = ref('');
@@ -108,6 +122,13 @@ const canDraft = computed(() => globalPolicy.value?.draftOnly && globalDraft.val
 const directoryList = ref<HTMLElement>();
 watch(matching, rows => {
   const index = rows.findIndex(c => c.chatId === activeId.value);
+  // A changed task recipient or revoked conversation must never open the
+  // next contact's profile as if it still belonged to the original target.
+  if (communication.value && activeId.value && index<0 && !canEditCommunication.value) {
+    communication.value=false;
+    close();
+    return;
+  }
   if (index < 0) activeId.value = rows[0]?.chatId ?? '';
   else limit.value = Math.max(limit.value, index + 1);
 }, { immediate:true });
@@ -224,7 +245,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
     <div class="vc">
       <div class="dir">
         <div class="dir-left">
-          <label class="searchbar"><Icon name="search"/><input v-model="query" aria-label="查找会话" placeholder="搜索当前分类" autocomplete="off"></label>
+          <label class="searchbar"><Icon name="search"/><input v-model="query" aria-label="查找会话" :placeholder="category==='p2p'?'搜索联系人或称呼':'搜索当前分类'" autocomplete="off"></label>
           <div class="tabs" aria-label="会话分类">
             <button v-for="tab in filters" :key="tab.key" class="vs-tab" :class="{selected:category===tab.key}"
               :aria-pressed="category===tab.key" :aria-label="tab.label+' '+tab.count" @click="category=tab.key;query=''">{{ tab.label }}</button>
@@ -232,22 +253,31 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           <div class="directory" ref="directoryList">
             <button v-for="chat in matching.slice(0,limit)" :key="chat.chatId" class="vs-chat-choice" :class="{selected:chat.chatId===activeId}" :aria-pressed="chat.chatId===activeId" @click="activeId=chat.chatId">
               <ConversationAvatar :seed="chat.chatId" :group="chat.chatType==='group'" :size="34"/>
-              <span class="ellipsis">{{ chat.name }}</span>
-              <small v-if="chat.paused || custom(chat)">{{ chat.paused ? '已暂停' : '单独设置' }}</small>
+              <span class="ellipsis" :title="client.contactNames.get(chat.chatId) || chat.name">{{ client.contactNames.get(chat.chatId) || chat.name }}</span>
+              <small v-if="chat.chatType==='p2p' && chat.communication?.alias && !chat.communication.never && client.canEditCommunication(chat)"
+                class="ellipsis contact-alias" :title="chat.communication.alias">{{chat.communication.alias}}</small>
+              <small v-else-if="chat.paused || custom(chat)">{{ chat.paused ? '已暂停' : '单独设置' }}</small>
               <small v-else-if="chat.chatMode==='topic' || chat.groupMessageType==='thread'">{{chat.chatMode==='topic'?'话题群':'话题模式'}}</small>
             </button>
             <button v-if="matching.length>limit" class="plain" @click="limit+=30">显示更多</button>
             <button v-if="client.hasOlderChats && category!=='excluded'" class="plain" :disabled="busy || client.syncingChats" @click="client.syncChats(true)">从飞书加载更多</button>
             <p v-if="!matching.length" class="empty">{{ query?'未找到会话':'暂无会话' }}</p>
           </div>
-          <button class="plain" :disabled="!client.canSyncChats || busy || client.syncingChats" @click="client.syncChats()"><Icon name="refresh"/>{{client.syncingChats?'同步中…':'刷新会话'}}</button>
+          <button class="plain directory-sync" :disabled="!client.canSyncChats || busy || client.syncingChats" @click="client.syncChats()"><Icon name="refresh"/>{{client.syncingChats?'同步中…':'刷新会话'}}</button>
         </div>
         <div v-if="selectedChat" class="dir-detail">
-          <div class="conf-body" :key="activeId">
-            <div class="who">
-              <ConversationAvatar :seed="activeId" :size="46" :group="selectedChat.chatType==='group'"/>
-              <div class="identity"><h3 class="ellipsis">{{ selectedChat.name }}</h3><small>飞书 · {{chatKind(selectedChat)}}{{ selectedChat.muted?' · 免打扰':'' }}</small></div>
+          <div class="who">
+            <ConversationAvatar :seed="activeId" :size="46" :group="selectedChat.chatType==='group'"/>
+            <div class="identity"><h3 class="ellipsis" :title="client.contactNames.get(activeId) || selectedChat.name">{{ client.contactNames.get(activeId) || selectedChat.name }}</h3><small>飞书 · {{chatKind(selectedChat)}}{{ selectedChat.muted?' · 免打扰':'' }}</small></div>
+            <div v-if="canEditCommunication" class="seg contact-sections" role="group" aria-label="会话设置分区">
+              <button :class="{selected:!communication}" :aria-pressed="!communication" @click="communication=false">会话设置</button>
+              <button :class="{selected:communication}" :aria-pressed="communication" @click="communication=true">沟通偏好</button>
             </div>
+          </div>
+          <component v-if="communication && canEditCommunication" :is="CommunicationEditor" :key="activeId"
+            :chat="selectedChat" @close="close"/>
+          <template v-else>
+          <div class="conf-body" :key="activeId">
             <template v-if="!blocked">
               <div class="line"><span>会话规则</span>
                 <div class="seg">
@@ -353,6 +383,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
             <span v-if="client.error || client.chatSyncError" class="vs-field-help" role="alert">{{client.error || client.chatSyncError}}</span>
             <button class="btn" @click="close">取消</button><button class="primary" :disabled="busy || !client.feishuReady || expiredUnselected" @click="saveRules">保存</button>
           </footer>
+          </template>
         </div>
         <EmptyState v-else icon="messages" title="选择联系人或群聊" />
       </div>

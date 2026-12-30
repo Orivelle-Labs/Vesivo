@@ -7,6 +7,8 @@ use std::fs;
 
 mod accounts;
 mod chats;
+mod communication;
+pub(crate) use chats::supported as supported_chat;
 mod data;
 mod display;
 mod grants;

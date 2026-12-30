@@ -2,6 +2,10 @@
 //! or out-of-scope messages cannot authorize a draft or a completion.
 use super::*;
 
+pub(super) fn recipient_stamp(account: &str, chat: &str, peer: &str) -> V {
+    json!(digest(&json!([account, chat, peer])))
+}
+
 pub(super) fn reference(m: &V) -> V {
     let mut e = selected(m, &["chatId", "threadId", "messageId"]);
     e["atMs"] = m["createTimeMs"].clone();
@@ -82,9 +86,24 @@ impl Service {
             .collect::<Vec<_>>();
         Ok(json!(digest(&json!(refs))))
     }
+    // The permission revision represents the local chat, not necessarily
+    // its current peer. Keep a separate, non-displayable identity stamp
+    // which survives a new salutation for that same person.
+    fn delegation_recipient(&self, account: &str, chat: &str) -> Result<V> {
+        Ok(self
+            .communication_recipient(account, chat)?
+            .map_or(V::Null, |peer| recipient_stamp(account, chat, &peer)))
+    }
+
     pub(super) fn bind_delegation_target(&self, t: &mut V) -> Result<()> {
-        let p = self.policy(s(&t["accountKey"]), s(&t["chatId"]))?;
+        let account = s(&t["accountKey"]);
+        let chat = s(&t["chatId"]);
+        let p = self.policy(account, chat)?;
+        let version = self.communication_version(account, chat)?;
+        let recipient = self.delegation_recipient(account, chat)?;
         t["delegationState"]["target"] = binding(&p);
+        t["delegationState"]["communicationVersion"] = json!(version);
+        t["delegationState"]["recipient"] = recipient;
         t["delegationState"]["cursor"] = self.delegation_cursor(t)?;
         t["delegationState"]["proposedAt"] = json!(self.now());
         Ok(())
@@ -93,6 +112,8 @@ impl Service {
         let target = &t["delegationState"]["target"];
         Ok(target["chatId"] == t["chatId"]
             && target["accountKey"] == t["accountKey"]
+            && t["delegationState"]["communicationVersion"]
+                == self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?
             && self.delegation_origin_current(t)?
             && self.delegation_bindings_current(std::slice::from_ref(target))?
             && self.delegation_cursor(t)? == t["delegationState"]["cursor"])
@@ -180,6 +201,13 @@ impl Service {
     pub(super) fn delegation_history_valid(&self, t: &V) -> Result<bool> {
         let state = &t["delegationState"];
         let contacts = items(&state["contacts"]);
+        for c in contacts {
+            if let Some(expected) = c.get("recipient")
+                && *expected != self.delegation_recipient(s(&t["accountKey"]), s(&c["chatId"]))?
+            {
+                return Ok(false);
+            }
+        }
         let bindings = contacts
             .iter()
             .map(|c| c["binding"].clone())
@@ -224,12 +252,13 @@ impl Service {
         if can_select_contact(t) {
             t["delegation"]["canSelectContact"] = json!(true);
         }
-        if detail
-            && yes(&t["delegation"]["confirmed"])
+        if yes(&t["delegation"]["confirmed"])
             && t["status"] == "waiting_owner"
             && one_of(&t["delegation"]["stage"], &["first", "follow", "expand"])
-            && (!self.delegation_target_valid(t).unwrap_or(false)
-                || !self.delegation_history_valid(t).unwrap_or(false))
+            && (t["delegation"]["draft"].is_null()
+                || detail
+                    && (!self.delegation_target_valid(t).unwrap_or(false)
+                        || !self.delegation_history_valid(t).unwrap_or(false)))
         {
             t["delegation"]["needsRefresh"] = json!(true);
         }

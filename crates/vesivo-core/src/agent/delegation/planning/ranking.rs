@@ -1,5 +1,7 @@
 use super::*;
 use std::{cmp::Reverse, collections::BTreeMap};
+mod address;
+use address::{addressed, named};
 mod coordination;
 
 const MAX_CHATS: usize = 12;
@@ -81,6 +83,7 @@ struct Candidate<'a> {
     last: i64,
     history: Vec<V>,
     notes: Vec<V>,
+    addressed: bool,
 }
 
 fn short_list<'a>(
@@ -89,6 +92,7 @@ fn short_list<'a>(
     account: &str,
     query: &Query,
     origin: &Origin,
+    addresses: &HashSet<String>,
 ) -> Result<Vec<Candidate<'a>>> {
     let mut knowledge: HashMap<&str, Vec<V>> = HashMap::new();
     let mut preferences = Vec::new();
@@ -113,7 +117,8 @@ fn short_list<'a>(
             continue;
         }
         let name = s(&scope.chat["name"]).trim().to_lowercase();
-        let exact = name.chars().count() >= 2 && query.text.contains(&name);
+        let addressed = addresses.contains(id);
+        let exact = addressed || named(&query.text, &name);
         let mut notes = learning::applicable(
             knowledge.remove(id.as_str()).unwrap_or_default(),
             id,
@@ -150,6 +155,7 @@ fn short_list<'a>(
             scope,
             score,
             notes,
+            addressed,
             route: json!({"chatId":id}),
             last: n(&scope.chat["lastMessageAtMs"]),
             history: Vec::new(),
@@ -288,6 +294,7 @@ fn topics<'a>(
             score: candidate.score + relevance * 10,
             last,
             notes: candidate.notes.clone(),
+            addressed: candidate.addressed,
             history: rows.into_iter().map(|(_, m)| m).collect(),
         });
     }
@@ -303,7 +310,13 @@ fn fits(body: &V) -> bool {
 }
 
 impl Candidate<'_> {
-    fn projected(&self, origin: &Origin, index: usize, evidence: &mut Vec<Evidence>) -> V {
+    fn projected(
+        &self,
+        origin: &Origin,
+        index: usize,
+        evidence: &mut Vec<Evidence>,
+        limit: usize,
+    ) -> V {
         let mut speakers = HashMap::new();
         let mut messages = Vec::new();
         for m in &self.history {
@@ -324,7 +337,7 @@ impl Candidate<'_> {
             } else {
                 inbox::model_mentions(vision::content(m), m, &HashMap::new())
             };
-            let shown = excerpt(&text, if source { 720 } else { 300 });
+            let shown = excerpt(&text, if source { limit } else { limit.min(300) });
             // A clipped answer can hide a qualification or a negation.
             // The full source fingerprint also detects edits outside the excerpt.
             let can_cite = peer && !blocked && text == shown && usable_answer(&text);
@@ -379,10 +392,28 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
         s(&request["instruction"]),
         s(&origin.context["title"])
     ));
+    let pinned = origin.pin["chatId"].is_string();
+    let addresses = if pinned {
+        HashSet::new()
+    } else {
+        addressed(
+            &scopes,
+            &v.communication_profiles(&account)?,
+            s(&request["instruction"]),
+        )
+    };
     let mut choices = Vec::new();
-    for c in short_list(v, &scopes, &account, &query, &origin)? {
-        choices.extend(topics(v, &query, c, &origin, now)?);
+    for c in short_list(v, &scopes, &account, &query, &origin, &addresses)? {
+        // Resolve a shared address locally. No new conversational context
+        // or saved profile has to leave the device to ask this question.
+        if addresses.len() > 1 && c.addressed {
+            choices.push(c);
+        } else {
+            choices.extend(topics(v, &query, c, &origin, now)?);
+        }
     }
+    let address_ambiguous =
+        addresses.len() > 1 || (!addresses.is_empty() && choices.iter().any(|c| !c.addressed));
     rank(&mut choices);
     choices.truncate(MAX_CANDIDATES);
     allow(
@@ -390,10 +421,10 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
         "没有符合当前读取与模型授权的会话或话题，请先检查授权和原消息。",
     )?;
     let local = DateTime::from_timestamp_millis(now).map(|t| t.with_timezone(&Local).to_rfc3339());
-    let pinned = origin.pin["chatId"].is_string();
     let mut body = json!({"instruction":request["instruction"],"pinned":pinned,
         "task":origin.context,"nowMs":now,"localTime":local,"candidates":[]});
     let mut bindings = Vec::new();
+    let mut communication_versions = Vec::new();
     let mut routes = Vec::new();
     let mut evidence = Vec::new();
     let mut names = HashMap::new();
@@ -404,15 +435,44 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
         );
         *names.entry(name).or_insert(0) += 1;
     }
+    let single = choices.len() == 1;
     'choices: for mut candidate in choices {
         let index = routes.len() + 1;
         let start = evidence.len();
+        let id = s(&candidate.route["chatId"]);
+        let mut communication = V::Null;
+        let mut resolved = false;
+        let mut limit = 720;
+        if address_ambiguous {
+            candidate.history.clear();
+            candidate.notes.clear();
+        }
         loop {
-            let mut projection = candidate.projected(&origin, index, &mut evidence);
+            let mut projection = candidate.projected(&origin, index, &mut evidence, limit);
             let chat = &candidate.scope.chat;
             let name = (s(&chat["chatType"]), s(&chat["name"]).trim().to_lowercase());
-            projection["matched"] = json!(pinned || query.supports(&projection));
+            projection["matched"] =
+                json!(pinned || candidate.addressed || query.supports(&projection));
             projection["sameName"] = json!(!pinned && names.get(&name).copied().unwrap_or(0) > 1);
+            if candidate.addressed {
+                projection["addressed"] = json!(true);
+            }
+            if (pinned || single)
+                && !address_ambiguous
+                && yes(&projection["matched"])
+                && !yes(&projection["sameName"])
+            {
+                if !resolved {
+                    let source = candidate.route["messageId"]
+                        .as_str()
+                        .filter(|_| candidate.route["messageId"] == origin.pin["messageId"]);
+                    communication = v.communication_context(&account, id, source)?;
+                    resolved = true;
+                }
+                if !communication.is_null() {
+                    projection["communication"] = communication.clone();
+                }
+            }
             push(&mut body["candidates"], projection)?;
             if fits(&body) {
                 break;
@@ -430,6 +490,14 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
             if candidate.notes.pop().is_some() {
                 continue;
             }
+            // Nested JSON escaping can dominate the wire budget. Keep
+            // the selected source and latest message, but shorten their
+            // excerpts before refusing the request. Each pass recomputes
+            // canCite, so no shortened text can prove an answer.
+            if !candidate.history.is_empty() && limit > 120 {
+                limit = (limit / 2).max(120);
+                continue;
+            }
             if routes.is_empty() {
                 return fail("validation", BUDGET_MESSAGE);
             }
@@ -440,14 +508,37 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
             .any(|p: &V| p["chatId"] == candidate.route["chatId"])
         {
             bindings.push(candidate.scope.policy.clone());
+            communication_versions.push(v.communication_version(&account, id)?);
         }
         routes.push(candidate.route);
+    }
+    // Sometimes the only well-supported match comes from a confirmed note
+    // or relevant history. Do not send the other directory rows' settings.
+    if !pinned && !single && !address_ambiguous {
+        let mut matched = items(&body["candidates"])
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| yes(&item["matched"]) && !yes(&item["sameName"]));
+        if let Some((i, _)) = matched.next()
+            && matched.next().is_none()
+        {
+            let prefs = v.communication_context(&account, s(&routes[i]["chatId"]), None)?;
+            if !prefs.is_null() {
+                body["candidates"][i]["communication"] = prefs;
+                if !fits(&body) {
+                    remove(&mut body["candidates"][i], &["communication"]);
+                }
+            }
+        }
     }
     Ok(Input {
         anchor: bindings[0].clone(),
         bindings,
         body,
         routes,
+        address_ambiguous,
+        communication_versions,
+        address_source: origin.pin["messageId"].clone(),
         evidence,
         request: request.clone(),
         revision: origin.revision,

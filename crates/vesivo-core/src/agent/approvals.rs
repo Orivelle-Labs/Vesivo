@@ -79,6 +79,12 @@ impl Service {
         )?;
         let chat = s(&t["chatId"]);
         let c = self.agent_chat(chat)?;
+        if !readback && let Some(version) = t["communicationVersion"].as_str() {
+            allow(
+                version == self.communication_version(&a, chat)?,
+                "联系人或沟通偏好已变化，请重新起草。",
+            )?;
+        }
         let p = self.policy(&a, chat)?;
         if !t["focusDraft"].is_null() {
             let d = &t["focusDraft"];

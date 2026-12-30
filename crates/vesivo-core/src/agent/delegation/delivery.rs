@@ -211,6 +211,7 @@ impl Service {
     ) -> Result<()> {
         let id = s(&t["taskId"]);
         let saved = self.agent_task(id)?;
+        let communication = self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?;
         let stage = if kind == "decision" { "follow" } else { kind };
         allow(
             managed(t)
@@ -219,6 +220,9 @@ impl Service {
                 && t["status"] == "waiting_owner"
                 && saved["status"] == "waiting_owner"
                 && binding(t) == binding(&saved)
+                && t["delegationState"]
+                    .get("communicationVersion")
+                    .is_none_or(|version| *version == communication)
                 && stable_id(&t["delegationState"]["key"])
                 && integer(&t["delegationState"]["confirmedAt"], 1, self.now())
                 && !yes(&t["bodyDeleted"])
@@ -262,7 +266,7 @@ impl Service {
         next["delegation"]["draft"] = json!(body);
         next["delegation"]["stage"] = json!("sending");
         next["delegationDelivery"] = json!({"kind":kind,"scope":key,
-            "preparedAtMs":now,"expiresAtMs":expires});
+            "preparedAtMs":now,"expiresAtMs":expires,"communicationVersion":communication});
         if parent.is_some() {
             let sources =
                 self.dispatch_sources(&json!({"task":next,"policy":p,"arguments":args}))?;
@@ -333,6 +337,8 @@ impl Service {
                 && t["source"]["type"] == "owner_gui"
                 && binding(&current) == bound
                 && d["scope"] == scope(t, p)
+                && d["communicationVersion"]
+                    == self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?
                 && integer(&d["preparedAtMs"], 1, self.now())
                 && n(&d["expiresAtMs"]) > self.now()
                 && contains(&p["actions"], "reply")

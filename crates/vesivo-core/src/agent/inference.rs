@@ -335,6 +335,7 @@ impl Service {
                 result => message = result?,
             }
         }
+        self.polish_reply(t, messages, &mut message, draft)?;
         // Audit before any tool is queued, including a later reply after a
         // document lookup. Never put a rejected candidate in durable context.
         let candidates = owner_facts::candidates(&message, draft)?;

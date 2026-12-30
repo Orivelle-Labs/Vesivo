@@ -119,6 +119,12 @@ export async function recoverMutation(request:Mutation,before:ClientSnapshot,lat
   }
   if (retried) return;
   switch (method) {
+    // Only a proved pre-registration refusal is eligible. The worker must
+    // still compare the opened profile version or the exact evidence ID.
+    case 'communication.save': case 'communication.resolve':
+      return retryIf(checks.stillEditing?.() && before.communicationAvailable && latest.communicationAvailable
+        && same(access(before),access(latest))
+        && (method==='communication.save' || same(learningSettings(before),learningSettings(latest))));
     case 'memory.manage': {
       if (params.action==='dismiss') return retryIf(await checks.canRetryDismiss?.());
       if (params.action==='confirm') return retryIf(checks.canRetryConfirm?.() && sameReviewContext(before,latest));
@@ -166,6 +172,8 @@ const captureConflicts = [
   '这条消息对应的待办已变化，请到任务页核对。',
 ];
 const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
+  'communication.save': ['沟通偏好或联系人已变化，请重新打开后再保存。'],
+  'communication.resolve': ['称呼建议已变化，请重新核对。','这次操作已无法撤销。','沟通偏好或联系人已变化，请重新核对。'],
   'tasks.delegate': [
     '相关会话有变化，请重新核对后再发送。',
     '原消息已有待核对的回复，请先在会话中核对发送结果。',
@@ -204,6 +212,8 @@ export function conflictReason(method:ProductMethod, message:string) {
 // effects, so tell the owner what must be reviewed before another click.
 export function revisionMessage(method:ProductMethod,params:MethodMap[ProductMethod],retried:boolean) {
   if (retried) return '仍有更新，本次操作未执行。请稍后重试。';
+  if (method==='communication.save') return '会话或偏好已更新，请重新加载后核对。';
+  if (method==='communication.resolve') return '称呼建议或依据已更新，请重新核对。';
   if (method==='memory.organize') return '本机状态已更新，本次未整理，请重试。';
   if (method==='memory.resolve') return '本机状态已更新，请重新核对这组记忆。';
   if (method==='memory.manage' && 'action' in params && ['confirm','dismiss'].includes(params.action))

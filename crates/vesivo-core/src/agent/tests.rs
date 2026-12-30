@@ -2285,6 +2285,11 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
             r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。需要回复且信息充分时，"#,
             r#"先核对回复在本轮语境下实际表达的意思。凡需本人决定、表态、授权或承诺，均先问本人。即使只是简短附和、对方追问、本人要求起草或改写、开启自动发送，也不能擅自替本人选择。ownerQuestion 是向本人提过的问题，只有本轮本人明确提交的 ownerNote 和 priorOwnerAnswers 中的本人回答才代表本人给出的方向。个人偏好、历史选择、表情、对方意愿和旧稿都不能代替决定。已有明确方向就照此写，不添加新决定。未明确或有疑问时，只返回含 decision 字符串的 JSON，直接问本人具体事项。可用 suggestions 数组给 1 至 3 个中立答案，每项最多 60 字，不预选。勿把反问、操作指令或无需回复写成答案。此时不调用工具，不把问题或建议发给对方，不用客套话或承诺稍后处理替代询问。涉及本人经历、行踪、感受或实际进展，肯定和否定都要有本人明确陈述或可核验的对应事实。没有记录不能否认，计划不代表已做，反问、附和、表情也不能暗示未知结论。缺少本人事实时用 fact 字符串直接向本人询问具体情况，suggestions 数组可省略，不调用工具。能直接回答或向对方追问时，"#,
         ));
+    assert_eq!(
+        sha256(COMMUNICATION_GUIDANCE),
+        "78994e728b17472b9ae005363379896ca2c1d5ed28a4109ceeedd08bdaa964f6"
+    );
+    *prompt = json!(format!("{}{COMMUNICATION_GUIDANCE}", s(prompt)));
     assert_eq!(V::Array(requests), expected);
     let keys = [
         "chatId",
@@ -2620,12 +2625,16 @@ fn persisted_self_update_recovery_requires_unambiguous_matching_proof() {
     assert_eq!(h.writes(), 0);
 }
 
+#[path = "communication_tests.rs"]
+mod communication_tests;
 #[path = "extraction_tests.rs"]
 mod extraction_tests;
 #[path = "learning_tests.rs"]
 mod learning_tests;
 #[path = "local_tasks_tests.rs"]
 mod local_tasks_tests;
+#[path = "../learning/communication_tests.rs"]
+mod salutation_learning_tests;
 
 #[path = "cloud_tests.rs"]
 mod cloud_tests;

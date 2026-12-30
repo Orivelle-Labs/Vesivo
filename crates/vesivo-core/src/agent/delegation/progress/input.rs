@@ -50,6 +50,87 @@ impl Input {
         Ok(json!({"contact":index+1,"atMs":at,"text":body}))
     }
 
+    // A group-wide reminder does not address the last person to speak.
+    // Only use a group alias for a fresh, unambiguous reply in this topic.
+    fn add_communication(
+        &mut self,
+        v: &Service,
+        account: &str,
+        expansion: Option<&str>,
+    ) -> Result<()> {
+        let owner = v.binding()?;
+        let eligible = |m: &V| {
+            yes(&m["eligibleForReply"])
+                && !yes(&m["mentionsAll"])
+                && items(&m["mentionOpenIds"])
+                    .iter()
+                    .all(|id| *id == owner["userOpenId"])
+        };
+        for (i, route) in self.routes.iter_mut().enumerate() {
+            let id = s(&route["chatId"]);
+            // Keep the identity and preference version local. Never expose
+            // either a raw user ID or a stable identifier to the model.
+            let version = v.communication_version(account, id)?;
+            if route["binding"].is_null() && Some(id) != expansion {
+                route["communicationVersion"] = json!(version);
+                continue;
+            }
+            let mut messages = self
+                .fresh
+                .iter()
+                .filter(|m| m["chatId"] == route["chatId"] && topic::same(m, route));
+            let source = messages
+                .next()
+                .filter(|m| {
+                    eligible(m)
+                        && messages.all(|other| other["sender"] == m["sender"] && eligible(other))
+                })
+                .and_then(|m| m["messageId"].as_str());
+            let prefs = v.communication_context(account, id, source)?;
+            if !prefs.is_null() {
+                self.body["contacts"][i]["communication"] = prefs;
+            }
+            route["communicationVersion"] = json!(version);
+            if let Some(mid) = source {
+                route["addressSource"] = json!(mid);
+            }
+        }
+        Ok(())
+    }
+
+    // A short back-and-forth already has a clear audience. Remove only an
+    // exact, delimited repetition of that person's own verified salutation.
+    pub fn continuation<'a>(&self, target: &V, draft: &'a str) -> &'a str {
+        let i = n(target) as usize - 1;
+        let alias = s(&self.body["contacts"][i]["communication"]["alias"]);
+        if alias.is_empty()
+            || self.body["ownerAnswer"].is_string()
+            || !items(&self.body["new"])
+                .iter()
+                .any(|row| row["contact"] == *target)
+            || n(&self.routes[i]["sentAt"]) < n(&self.body["now"]) - HOUR
+            || s(&self.body["goal"]).contains("每次")
+        {
+            return draft;
+        }
+        draft
+            .trim_start()
+            .split_once(['，', ',', '：', ':', '！', '!'])
+            .filter(|(opening, rest)| opening.trim() == alias && !rest.trim().is_empty())
+            .map_or(draft, |(_, rest)| rest.trim_start())
+    }
+
+    pub fn communication_current(&self, v: &Service, account: &str) -> Result<bool> {
+        for route in &self.routes {
+            if let Some(version) = route["communicationVersion"].as_str()
+                && version != v.communication_version(account, s(&route["chatId"]))?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     // Never make an inference on a clipped reply: a follow-up condition,
     // correction or request for the owner may come at the end.
     pub(super) fn add_update(&mut self, m: V, quoted: bool) -> Result<()> {
@@ -220,9 +301,18 @@ impl Input {
             }
             input.body["basis"] = json!(basis);
         }
+        let mut preferred = None;
         if one_of(&t["delegation"]["kind"], &["track", "coordinate"]) && input.routes.len() < 6 {
             context.extend_from_slice(&input.fresh);
-            for (p, c) in v.delegation_coordination_directory(account, t, &context)? {
+            let directory = v.delegation_expansion_choices(account, t, &context)?;
+            if directory.ambiguous {
+                input.body["ambiguousContact"] = json!(true);
+            }
+            preferred = directory.preference_target;
+            for (p, c) in directory.contacts {
+                if directory.addressed && preferred.as_deref() == c["chatId"].as_str() {
+                    input.body["addressedContact"] = json!(input.routes.len() + 1);
+                }
                 input.add(&selected(&c, &["chatId"]), &c, p, false)?;
             }
         }
@@ -237,6 +327,11 @@ impl Input {
                 .ok_or_else(|| safe_error("permission"))?;
             input.body["requestedContact"] = json!(index + 1);
         }
+        input.add_communication(
+            v,
+            account,
+            state["refresh"]["chatId"].as_str().or(preferred.as_deref()),
+        )?;
         input.fit_budget()?;
         Ok(input)
     }

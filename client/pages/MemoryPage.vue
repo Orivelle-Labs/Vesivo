@@ -2,6 +2,7 @@
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch } from 'vue';
 import LearningPanel from '../components/LearningPanel.vue';
+import CommunicationSuggestions from '../components/CommunicationSuggestions.vue';
 import MemoryScopePicker from '../components/MemoryScopePicker.vue';
 import { availableMemoryChats, memorySections, memoryOptions, chatScope, copyScope, scopeParams, scopeLabel,
   knowledgeChanges, knowledgeDraft, knowledgeMeta } from '../memory';
@@ -195,6 +196,7 @@ async function remove() {
             :aria-label="group.label+'待确认 '+group.pending.length" @click="reviewing=reviewing===group.value?undefined:group.value">
             <Icon name="clock"/>待确认<b>{{group.pending.length}}</b>
           </button>
+          <CommunicationSuggestions v-if="group.value==='preference' && client.snapshot?.communicationAvailable"/>
         </header>
         <MemoryReview v-if="reviewing===group.value&&group.pending.length" :items="group.pending"
           :ready="reviewsLoaded && !reviewsLoading" :latest-proposals="latestProposals" @close="reviewing=undefined"/>

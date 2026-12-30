@@ -505,6 +505,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     },
             )?;
         }
+        m if m.starts_with("communication.") => {
+            ensure(vesivo_core::valid_communication_request(m, p))?
+        }
         "memory.organize" => {
             fields(p, &["modelFingerprint", "memoryVersion"])?;
             ensure(
@@ -1200,6 +1203,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
             if method.starts_with("agent.")
                 || method.starts_with("tasks.")
                 || method.starts_with("memory.")
+                || method.starts_with("communication.")
                 || method == "approvals.decide" =>
         {
             validate_agent(method, &r.params)?
@@ -1222,6 +1226,8 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
         "tasks.list",
         "tasks.work",
         "memory.list",
+        "communication.get",
+        "communication.suggestions",
     ]
     .contains(&r.method.as_str())
     {
@@ -1233,6 +1239,61 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn communication_commands_require_exact_shapes_and_revisions_for_writes() {
+        let profile = json!({"alias":"张三哥","never":false,"role":"同事","customrole":"","style":"自然随和","familiar":"一般","pron":"你","extra":"少寒暄"});
+        let h = "1".repeat(64);
+        for (method, p, write) in [
+            ("communication.get", json!({"chatId":"oc_test"}), false),
+            ("communication.suggestions", json!({}), false),
+            (
+                "communication.save",
+                json!({"chatId":"oc_test","version":h,"profile":profile}),
+                true,
+            ),
+            (
+                "communication.save",
+                json!({"chatId":"oc_test","version":h,"members":[{"key":h,"alias":"李经理"}]}),
+                true,
+            ),
+            (
+                "communication.save",
+                json!({"chatId":"oc_test","version":h,"clearMembers":true}),
+                true,
+            ),
+            (
+                "communication.resolve",
+                json!({"action":"confirm","id":h,"alias":"三哥"}),
+                true,
+            ),
+            (
+                "communication.resolve",
+                json!({"action":"dismiss","id":h}),
+                true,
+            ),
+            (
+                "communication.resolve",
+                json!({"action":"undo","changeId":"test"}),
+                true,
+            ),
+        ] {
+            let mut req = request(method, p);
+            assert!(validate_request(&req).is_ok(), "{method}");
+            req.expected_revision = None;
+            assert_eq!(validate_request(&req).is_err(), write);
+            req.expected_revision = Some(1);
+            req.params["accountKey"] = json!("other");
+            assert!(validate_request(&req).is_err());
+        }
+        for p in [
+            json!({"chatId":"oc_test","version":h,"members":[{"key":h,"alias":""},{"key":h,"alias":"重复"}]}),
+            json!({"chatId":"oc_test","version":h,"profile":profile,"clearMembers":true}),
+            json!({"chatId":"oc_test","version":h,"members":[{"key":"ou_person","alias":"张三"}]}),
+            json!({"chatId":"oc_test","version":h,"members":[]}),
+        ] {
+            assert!(validate_request(&request("communication.save", p)).is_err());
+        }
+    }
     #[test]
     fn only_responses_can_be_saved_as_api() {
         let mut params = json!({"protocol":"openai-responses","endpoint":"https://example.invalid/v1","model":"fixture","apiKey":"synthetic"});

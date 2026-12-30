@@ -3,6 +3,7 @@ import type { ClientSnapshot, DelegationRequest } from '../shared/ipc';
 import { ownerHandles } from './conversations.ts';
 import { canRunAgent, externalActionBlock } from './external-state.ts';
 import { actionLabels, legacyReplyFooter, withinTextLimit } from './agent.ts';
+import { contactLabels } from './communication.ts';
 
 export type DelegationPlan = Extract<DelegationRequest,{action:'plan'}>;
 export interface DelegationSeed {
@@ -68,7 +69,7 @@ export function resourceTaskOptions(snapshot:ClientSnapshot|null,now:number) {
     const actions=policy.actions.filter(a=>['search_documents','calendar_read','calendar_create','calendar_invite'].includes(a));
     if (!actions.length) return [];
     const label=c.name+(duplicate.has(c.name)?' · '+c.chatId.slice(-6):'');
-    const detail=actions.map(a=>actionLabels[a]).join('、');
+    const detail=[actions.map(a=>actionLabels[a]).join('、'),contactLabels(c)].filter(Boolean).join(' · ');
     const version=JSON.stringify([policy.policyId,policy.version,policy.readGrantId,policy.modelFingerprint,c.permissionRevision,actions]);
     return [{value:c.chatId,label,detail,version}];
   });
@@ -87,7 +88,7 @@ export function assistanceOptions(snapshot:ClientSnapshot|null,task:AgentTask,no
     if (contacts.has(c.chatId) || !c.name?.trim() || c.name==='未命名会话' || c.chatMode==='topic' || c.groupMessageType==='thread'
       || !policy?.actions.includes('reply') || ownerHandles(policy,undefined,c.takenOver)) return [];
     const label=c.name+(counts.get(c.name)!>1?' · '+c.chatId.slice(-6):'');
-    return [{value:c.chatId,label,detail:c.chatType==='group'?'群聊':'私聊'}];
+    return [{value:c.chatId,label,detail:[c.chatType==='group'?'群聊':'私聊',contactLabels(c)].filter(Boolean).join(' · ')}];
   });
 }
 

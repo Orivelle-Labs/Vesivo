@@ -1,7 +1,7 @@
 use super::*;
 
 const ACTIONS: [&str; 4] = ["read_context", "search_documents", "reply", "create_tasks"];
-fn supported(c: &V) -> bool {
+pub(crate) fn supported(c: &V) -> bool {
     c["chatType"] == "group" && matches!(s(&c["chatMode"]), "group" | "topic")
         || c["chatType"] == "p2p"
             && c["chatMode"] == "p2p"
@@ -414,6 +414,10 @@ impl Service {
                         if let Some(value)=prev.get(key){record[key]=value.clone();}
                     }
                     if record == prev {continue;}
+                    if prev["chatType"]!=record["chatType"] || prev["p2pTargetId"]!=record["p2pTargetId"]
+                        || prev["p2pTargetType"]!=record["p2pTargetType"] {
+                        service.invalidate_communication(&key,id)?;
+                    }
                 } else if first && baseline.contains(s(&chat["chatType"])) && supported(chat) {
                     record["activity"]=json!({"kind":"discovered","id":service.id(),"atMs":service.now()});
                 }
