@@ -542,3 +542,182 @@ fn a_relation_in_the_owners_answer_cannot_be_redirected_to_a_different_candidate
     assert!(latest["delegation"]["draft"].is_null());
     assert_eq!(h.writes(), 1);
 }
+
+// Restore the persisted shape before contact preferences were introduced.
+fn save_legacy_delegation(v: &Service, id: &V) -> V {
+    let mut t = todo(v, id);
+    let state = &mut t["delegationState"];
+    remove(state, &["recipient", "communicationVersion"]);
+    for c in state["contacts"].as_array_mut().unwrap() {
+        remove(c, &["recipient"]);
+    }
+    if t["delegationDelivery"].is_object() {
+        remove(&mut t["delegationDelivery"], &["communicationVersion"]);
+    }
+    v.save_task(&t).unwrap();
+    t
+}
+
+#[test]
+fn legacy_waiting_turn_cannot_route_to_a_replacement_after_upgrade_or_restart() {
+    let (d, h, mut v) = fixture();
+    global(&mut v, "auto");
+    let id = start(&mut v, &h, PERSON);
+    let before = save_legacy_delegation(&v, &id);
+    drop(v);
+    let v = restore(&d, &h);
+    let recovered = todo(&v, &id);
+    assert_eq!(
+        recovered["delegationState"]["history"],
+        before["delegationState"]["history"]
+    );
+    let key = v.active_key().unwrap();
+    let p = v.policy(&key, PERSON).unwrap();
+    v.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.p2pTargetId','ou_new') WHERE chat_id=?",[PERSON]).unwrap();
+    let mut wrong = quote(PERSON, "om_new_peer", "支付改造已经交付。", 0);
+    wrong["createTimeMs"] = json!(v.now() + 10);
+    wrong["sender"]["id"] = json!("ou_new");
+    assert_eq!(
+        v.route_delegation(&p, &wrong, false).unwrap(),
+        (None, false)
+    );
+    assert!(recovered["delegationState"]["contacts"][0]["recipient"].is_string());
+    drop(v);
+    let mut v = restore(&d, &h);
+    assert_eq!(
+        todo(&v, &id)["delegationState"]["contacts"],
+        recovered["delegationState"]["contacts"]
+    );
+    assert_eq!(
+        v.route_delegation(&p, &wrong, false).unwrap(),
+        (None, false)
+    );
+    let mut due = todo(&v, &id);
+    due["delegationState"]["checkAt"] = json!(v.now());
+    due["delegationState"]["answer"] = json!("问一下进度。");
+    v.save_task(&due).unwrap();
+    v.tick_delegation(due).unwrap();
+    let stopped = todo(&v, &id);
+    assert_eq!(stopped["status"], "paused");
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}
+
+#[test]
+fn legacy_first_and_observe_offer_replanning_instead_of_a_dead_confirmation() {
+    for observe in [false, true] {
+        let (d, h, mut v) = fixture();
+        let mut body = suggestion("track");
+        if observe {
+            remove(&mut body, &["draft"]);
+            body["stage"] = json!("observe");
+        }
+        let id = plan(&mut v, &h, PERSON, body);
+        let old = save_legacy_delegation(&v, &id);
+        drop(v);
+        let mut v = restore(&d, &h);
+        let review = detail(&mut v, &id);
+        assert_eq!(review["delegation"]["stage"], "clarify");
+        assert!(review["delegation"]["draft"].is_null());
+        assert!(n(&review["informationVersion"]) > n(&old["informationVersion"]));
+        assert_eq!(review["instruction"], old["instruction"]);
+        let version = review["informationVersion"].clone();
+        drop(v);
+        let mut v = restore(&d, &h);
+        assert_eq!(detail(&mut v, &id)["informationVersion"], version);
+        respond(&h, suggestion("track"));
+        change(
+            &mut v,
+            &id,
+            "plan",
+            json!({"chatId":PERSON,"instruction":INSTRUCTION}),
+        );
+        assert_eq!(detail(&mut v, &id)["delegation"]["stage"], "first");
+        assert_eq!((h.count(), h.writes()), (2, 0));
+    }
+}
+
+#[test]
+fn legacy_receipt_pending_is_retained_without_retrying_the_send() {
+    let (d, h, mut v) = fixture();
+    let id = plan(&mut v, &h, PERSON, suggestion("track"));
+    h.lose_reply.store(true, SeqCst);
+    confirm(&mut v, &id, DRAFT);
+    let ops = v.uncertain_ids(s(&id)).unwrap();
+    assert_eq!(ops.len(), 1);
+    let previous = save_legacy_delegation(&v, &id);
+    drop(v);
+    let mut v = restore(&d, &h);
+    v.agent_tick().unwrap();
+    let t = todo(&v, &id);
+    assert_eq!(t["status"], "unknown");
+    assert_eq!(t["delegationDelivery"], previous["delegationDelivery"]);
+    assert_eq!(v.uncertain_ids(s(&id)).unwrap(), ops);
+    assert_eq!(h.writes(), 1);
+}
+
+#[test]
+fn legacy_verified_conversation_keeps_progress_and_requires_review_after_upgrade() {
+    for chat in [PERSON, GROUP] {
+        let (d, h, mut v) = fixture();
+        global(&mut v, "auto");
+        let id = start(&mut v, &h, chat);
+        let prior = save_legacy_delegation(&v, &id);
+        drop(v);
+        let mut v = restore(&d, &h);
+        let current = todo(&v, &id);
+        assert_eq!(
+            current["delegationState"]["history"],
+            prior["delegationState"]["history"]
+        );
+        assert_eq!(current["delegationState"]["reviewOnly"], true);
+        assert_eq!(current["delegation"]["stage"], "waiting");
+        consume(
+            &mut v,
+            &h,
+            quote(chat, "om_after_upgrade", "支付改造可能延期。", 0),
+            follow(),
+        );
+        let review = detail(&mut v, &id);
+        assert_eq!(review["delegation"]["stage"], "follow");
+        assert_eq!(review["status"], "waiting_owner");
+        assert_eq!((h.count(), h.writes()), (2, 1));
+        confirm(&mut v, &id, FOLLOW);
+        assert_eq!(h.writes(), 2);
+    }
+}
+
+#[test]
+fn legacy_unverifiable_recipient_stays_paused_after_rediscovery() {
+    let (d, h, mut v) = fixture();
+    let id = start(&mut v, &h, PERSON);
+    save_legacy_delegation(&v, &id);
+    v.db.execute(
+        "UPDATE discovered SET chat_json=json_remove(chat_json,'$.p2pTargetId') WHERE chat_id=?",
+        [PERSON],
+    )
+    .unwrap();
+    drop(v);
+    let v = restore(&d, &h);
+    let stopped = todo(&v, &id);
+    assert_eq!(stopped["status"], "paused");
+    v.db.execute(
+        "UPDATE discovered SET chat_json=json_set(chat_json,'$.p2pTargetId',?) WHERE chat_id=?",
+        params![PEER, PERSON],
+    )
+    .unwrap();
+    drop(v);
+    let mut v = restore(&d, &h);
+    assert_eq!(
+        todo(&v, &id)["delegationState"]["contacts"],
+        stopped["delegationState"]["contacts"]
+    );
+    assert_eq!(
+        request(
+            &mut v,
+            "tasks.delegate",
+            json!({"taskId":id,"version":stopped["informationVersion"],"action":"resume"})
+        )["ok"],
+        false
+    );
+    assert_eq!((h.count(), h.writes()), (1, 1));
+}

@@ -153,6 +153,43 @@ test('group edits target opaque keys, show a distinct preview and guard the nati
 
 const suggestion=(chatId,id,alias)=>({chatId,id,alias,currentAlias:'小张',proof:[1,2,3].map(atMs=>({atMs,text:alias+'，方便吗？'}))});
 
+test('a replacement peer in the same chat drops a conflicted draft and rejects late reads even for namesakes',async t=>{
+  const {client,port,calls,setup,state}=await fixture(t);
+  const chat={...state.chats[0],communicationBinding:'peer-a'};
+  client.snapshot={...state,chats:[chat]};
+  const pending=[];
+  const detail=(version,alias)=>({data:{chatId:chat.chatId,version,profile:{...communication.defaultProfile(),alias}}});
+  port.reply=({method})=>{
+    if (method==='communication.get') return new Promise(resolve=>pending.push(resolve));
+    if (method==='snapshot') return {data:client.snapshot};
+    assert.equal(method,'communication.save');
+    return {ok:false,error:{kind:'conflict',message:'沟通偏好或联系人已变化，请重新打开后再保存。'}};
+  };
+  const ui=setup('CommunicationEditor',Vue.reactive({get chat(){return client.snapshot.chats[0];}}));
+  pending.shift()(detail('first','三哥')); await settle();
+  ui.setAlias('张经理');
+  await ui.save();
+  assert.match(ui.error.value,/沟通偏好或联系人已变化/);
+  client.snapshot={...state,chats:[{...chat,name:'新显示名'}]};
+  await settle();
+  assert.equal(ui.profile.value.alias,'张经理','a display name change is not a new peer');
+  client.snapshot={...state,revision:6,chats:[{...chat,communicationBinding:'peer-b'}]};
+  await ui.save(); // Before Vue flushes the replacement read.
+  await settle();
+  assert.equal(ui.profile.value.alias,'');
+  assert.equal(ui.original.value,undefined);
+  assert.equal(ui.error.value,'');
+  await ui.save();
+  client.snapshot={...state,revision:7,chats:[{...chat,communicationBinding:'peer-c'}]};
+  await settle();
+  assert.equal(pending.length,2);
+  pending.pop()(detail('third','张老师')); await settle();
+  pending.pop()(detail('second','小张')); await settle();
+  assert.equal(ui.profile.value.alias,'张老师');
+  assert.equal(ui.original.value.version,'third');
+  assert.equal(calls.filter(c=>c.method==='communication.save').length,1);
+});
+
 test('a live group grant change drops the old member list before the replacement read and never resubmits old edits',async t=>{
   const {client,port,calls,setup,state}=await fixture(t);
   const chat=state.chats[2];
@@ -270,4 +307,91 @@ test('learning off, removed evidence, always omitted salutations, group names an
   await settle();
   assert.deepEqual(ui.rows.value,[]);
   assert.equal(ui.alias.value,'');
+});
+
+test('an open proof is cleared at a grant, policy or chat deadline without waiting for another snapshot',async t=>{
+  const {client,port,calls,setup,state}=await fixture(t);
+  const now=client.now, contacts=[chat('oc_grant'),chat('oc_policy'),{...chat('oc_chat'),expiresAtMs:now+6000}];
+  const rows=contacts.map(c=>suggestion(c.chatId,c.chatId,'张老师'));
+  const readGrants=contacts.map(({chatId},i)=>({grantId:'read'+i,revision:1,chatIds:[chatId],decision:'allowed',
+    expiresAtMs:i===0?now+2000:null}));
+  const policies=contacts.map(({chatId},i)=>({policyId:'policy'+i,version:1,chatId,enabled:true,readGrantId:'read'+i,
+    expiresAtMs:i===1?now+4000:null}));
+  client.snapshot={...state,chats:contacts,readGrants,agent:{...state.agent,policies}};
+  const reads=[];
+  port.reply=({method})=>{
+    assert.equal(method,'communication.suggestions');
+    return new Promise(resolve=>reads.push(resolve));
+  };
+  const ui=setup('CommunicationSuggestions');
+  const reply=()=>reads.shift()({data:{suggestions:[...rows]}});
+  for (const delay of [2000,4000,6000]) {
+    reply(); await settle();
+    const row=rows.shift();
+    ui.choose(row);
+    assert.equal(ui.current.value.proof.length,3);
+    client.now=now+delay-1; await settle();
+    assert.equal(reads.length,0,'no polling between permission deadlines');
+    client.now=now+delay; await settle();
+    assert.equal(ui.current.value,undefined);
+    assert.equal(reads.length,1);
+    await ui.resolve({action:'dismiss',id:row.id});
+  }
+  reply(); await settle();
+  assert.deepEqual(ui.rows.value,[]);
+  assert.equal(calls.length,4);
+});
+
+test('paused and sleeping runtimes drop proof, ignore delayed results and only read again on resume',async t=>{
+  const {client,port,calls,setup,state}=await fixture(t);
+  const row=suggestion('oc_a','old','张老师');
+  const reads=[];
+  port.reply=()=>new Promise(resolve=>reads.push(resolve));
+  const ui=setup('CommunicationSuggestions');
+  const reply=()=>reads.shift()({data:{suggestions:[row]}});
+  reply(); await settle();
+  ui.choose(row);
+  client.snapshot={...state,revision:6,runtime:{...state.runtime,paused:true}};
+  await settle();
+  assert.equal(ui.open.value,false);
+  assert.equal(ui.alias.value,'');
+  assert.deepEqual(ui.rows.value,[]);
+  assert.equal(calls.length,1);
+  client.snapshot={...state,revision:7}; await settle();
+  client.snapshot={...state,revision:8,runtime:{...state.runtime,sleeping:true}}; await settle();
+  reply(); await settle();
+  assert.deepEqual(ui.rows.value,[]);
+  assert.equal(calls.length,2);
+  client.snapshot={...state,revision:9}; await settle();
+  reply(); await settle();
+  assert.deepEqual(ui.rows.value,[row]);
+});
+
+test('same-chat peer changes retire both an open proof and the prior recipient’s undo receipt',async t=>{
+  const {client,port,calls,setup,state}=await fixture(t);
+  const chat=state.chats[0], first=suggestion(chat.chatId,'first','三哥'), second=suggestion(chat.chatId,'second','张老师');
+  const snapshot=(revision,communicationBinding)=>({...state,revision,chats:[{...chat,communicationBinding}]});
+  client.snapshot=snapshot(5,'a');
+  let rows=[first];
+  port.reply=({method,params})=>{
+    if (method==='communication.suggestions') return {data:{suggestions:rows}};
+    assert.deepEqual(params,{action:'confirm',id:second.id,alias:second.alias});
+    rows=[];
+    return {data:{...snapshot(7,'b'),communicationChange:{changeId:'accepted'}}};
+  };
+  const ui=setup('CommunicationSuggestions');
+  await settle(); ui.choose(first);
+  rows=[second];
+  client.snapshot=snapshot(6,'b'); await settle();
+  assert.equal(ui.open.value,false);
+  assert.equal(ui.alias.value,'');
+  assert.deepEqual(ui.rows.value,[second]);
+  ui.choose(second);
+  await ui.resolve({action:'confirm',id:second.id,alias:second.alias});
+  assert.equal(ui.last.value.changeId,'accepted');
+  client.snapshot=snapshot(8,'c'); await settle();
+  assert.equal(ui.open.value,false);
+  assert.equal(ui.last.value,undefined);
+  await ui.resolve({action:'undo',changeId:'accepted'});
+  assert.equal(calls.filter(c=>c.method==='communication.resolve').length,1);
 });

@@ -95,6 +95,84 @@ impl Service {
             .map_or(V::Null, |peer| recipient_stamp(account, chat, &peer)))
     }
 
+    // Run once per pre-1.2.15 route, inside startup recovery and before
+    // discovery can overwrite the previous directory. Missing identity is
+    // distinct from a group (null) and cannot bind to a later discovery.
+    pub(in crate::agent) fn restore_delegation_recipients(
+        &self,
+        t: &mut V,
+        uncertain: bool,
+    ) -> Result<bool> {
+        let state = &t["delegationState"];
+        if (!state["target"].is_object() || state.get("recipient").is_some())
+            && items(&state["contacts"])
+                .iter()
+                .all(|c| c.get("recipient").is_some())
+        {
+            return Ok(false);
+        }
+        let account = s(&t["accountKey"]).to_owned();
+        let legacy = |chat: &str| -> Result<V> {
+            let Some(row) = self.communication_chat(&account, chat)? else {
+                return Ok(json!("unverified"));
+            };
+            if row["chatType"] == "group" {
+                return Ok(V::Null);
+            }
+            let peer = &row["p2pTargetId"];
+            if items(&t["delegationState"]["history"])
+                .iter()
+                .any(|e| e["kind"] == "peer" && e["chatId"] == chat && e["sender"] != *peer)
+            {
+                return Ok(json!("unverified"));
+            }
+            Ok(recipient_stamp(&account, chat, s(peer)))
+        };
+        let mut state = state.clone();
+        if state["target"].is_object() && state.get("recipient").is_none() {
+            state["recipient"] = legacy(s(&state["target"]["chatId"]))?;
+        }
+        if let Some(contacts) = state["contacts"].as_array_mut() {
+            for c in contacts.iter_mut().filter(|c| c.get("recipient").is_none()) {
+                c["recipient"] = legacy(s(&c["chatId"]))?;
+            }
+        }
+        t["delegationState"] = state;
+        if uncertain || t["status"] == "unknown" {
+            // Retain the original delivery and its operation for readback.
+            return Ok(true);
+        }
+        if items(&t["delegationState"]["contacts"]).is_empty() {
+            // The old proposal has no preference version. Do not invent
+            // consent for a different name, person or observe-only plan.
+            remove(&mut t["delegation"], &["draft"]);
+            let why = "升级后请重新选择联系对象并生成计划，旧稿未发送。";
+            t["question"] = json!(why);
+            if one_of(&t["status"], &["paused", "failed"]) {
+                t["delegationState"]["previous"] = json!("clarify");
+            } else {
+                owner(t, "clarify", why);
+            }
+            bump(t, self.now());
+        } else if !self.delegation_recipients_current(t)? {
+            self.pause_delegation(t, "无法核对原联系人，请检查会话后重新委托。", "scope")?;
+            bump(t, self.now());
+        } else {
+            t["delegationState"]["reviewOnly"] = json!(true);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn delegation_recipients_current(&self, t: &V) -> Result<bool> {
+        for c in items(&t["delegationState"]["contacts"]) {
+            let current = self.delegation_recipient(s(&t["accountKey"]), s(&c["chatId"]))?;
+            if c.get("recipient") != Some(&current) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn bind_delegation_target(&self, t: &mut V) -> Result<()> {
         let account = s(&t["accountKey"]);
         let chat = s(&t["chatId"]);
@@ -201,12 +279,8 @@ impl Service {
     pub(super) fn delegation_history_valid(&self, t: &V) -> Result<bool> {
         let state = &t["delegationState"];
         let contacts = items(&state["contacts"]);
-        for c in contacts {
-            if let Some(expected) = c.get("recipient")
-                && *expected != self.delegation_recipient(s(&t["accountKey"]), s(&c["chatId"]))?
-            {
-                return Ok(false);
-            }
+        if !self.delegation_recipients_current(t)? {
+            return Ok(false);
         }
         let bindings = contacts
             .iter()

@@ -13,6 +13,16 @@ fn configure(v: &mut Service, chat: &str, overrides: V) -> V {
 fn private_settings_follow_identity_not_name_and_cannot_be_written_from_a_stale_editor() {
     let (root, h, mut v) = setup();
     let empty = details(&mut v, PERSON);
+    let identity = |v: &Service| {
+        let snap = v.snapshot().unwrap();
+        items(&snap["chats"])
+            .iter()
+            .find(|c| c["chatId"] == PERSON)
+            .unwrap()["communicationBinding"]
+            .clone()
+    };
+    let stamp = identity(&v);
+    assert!(stamp.is_string() && !s(&stamp).contains(PEER));
     let mut editor = empty.clone();
     let account = v.active_key().unwrap();
     extend(
@@ -43,8 +53,10 @@ fn private_settings_follow_identity_not_name_and_cannot_be_written_from_a_stale_
     )
     .unwrap();
     assert_eq!(details(&mut v, PERSON), saved);
+    assert_eq!(identity(&v), stamp);
     v.db.execute("UPDATE discovered SET chat_json=json_set(chat_json,'$.p2pTargetId','ou_different') WHERE chat_id=?",[PERSON]).unwrap();
     assert_eq!(details(&mut v, PERSON)["profile"], empty["profile"]);
+    assert_ne!(identity(&v), stamp);
     assert_eq!(
         request(&mut v, "communication.save", saved.clone())["error"]["kind"],
         "conflict"
@@ -447,7 +459,11 @@ fn settings_validation_and_access_are_strict_and_do_not_create_grants() {
             .to_string()
             .contains("欧阳老师")
     );
-    v.agent_clear(false).unwrap();
+    call(
+        &mut v,
+        "data.clearConfiguration",
+        json!({"confirm":"CLEAR_LOCAL_CONFIGURATION"}),
+    );
     assert!(
         !v.db
             .exists(
@@ -490,4 +506,94 @@ fn continuing_replies_omit_the_salutation_and_never_send_style_notes_as_instruct
     assert_eq!((h.count(), h.writes()), (3, 1));
     let extract = data_of(&h.requests.lock().unwrap()[2]);
     assert!(extract.get("communication").is_none());
+}
+
+#[test]
+fn disconnect_keeps_saved_preferences_for_all_accounts_but_explicit_clear_removes_them() {
+    for erase in [false, true] {
+        let (_root, h, mut v) = setup();
+        let account = v.active_key().unwrap();
+        configure(&mut v, PERSON, json!({"alias":"王老师", "role":"师长"}));
+        v.aset(
+            "communication:other:group:oc_old",
+            &json!({"revision":v.id(),"members":{"entry":"老李"}}),
+        )
+        .unwrap();
+        call(&mut v, "connection.disconnect", json!({}));
+        assert_eq!(
+            v.communication_profile(&account, PERSON).unwrap()["alias"],
+            "王老师"
+        );
+        assert_eq!(
+            v.aget("communication:other:group:oc_old", V::Null).unwrap()["members"]["entry"],
+            "老李"
+        );
+        assert_eq!(
+            request(&mut v, "communication.get", json!({"chatId":PERSON}))["ok"],
+            false
+        );
+        assert!(
+            !v.snapshot().unwrap()["chats"]
+                .to_string()
+                .contains("王老师")
+        );
+        if erase {
+            call(
+                &mut v,
+                "data.eraseAll",
+                json!({"confirm":"ERASE_ALL_LOCAL_DATA"}),
+            );
+        } else {
+            call(
+                &mut v,
+                "data.clearConfiguration",
+                json!({"confirm":"CLEAR_LOCAL_CONFIGURATION"}),
+            );
+        }
+        assert!(
+            !v.db
+                .exists(
+                    "SELECT 1 FROM agent_settings WHERE key GLOB 'communication:*'",
+                    []
+                )
+                .unwrap()
+        );
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn clear_configuration_scrubs_saved_writing_contexts_even_for_closed_and_uncertain_jobs() {
+    let (_root, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let data = json!({"messages":[{"text":"报告交给项目组了吗？"}],
+        "communication":{"alias":"王经理","role":"直属上级","extra":"此处是敏感的个人备注"}});
+    let history = json!([{"role":"system","content":COMMUNICATION_GUIDANCE},
+        {"role":"user","content":data.to_string()},tool("messages_reply",json!({"text":"报告已经发了。"})),
+        {"role":"tool","toolCallId":"call_messages_reply","content":"checked"}]);
+    for (status, key) in [("unknown", account.as_str()), ("completed", "other")] {
+        v.save_task(&json!({"taskId":status,"accountKey":key,"chatId":PERSON,
+            "businessKey":format!("inbox:{status}"),"status":status}))
+            .unwrap();
+        v.save_context(status, &history).unwrap();
+    }
+    let plain =
+        json!([{"role":"system","content":"hello"},{"role":"user","content":"communication"}]);
+    v.save_context("other_job", &plain).unwrap();
+    call(
+        &mut v,
+        "data.clearConfiguration",
+        json!({"confirm":"CLEAR_LOCAL_CONFIGURATION"}),
+    );
+    for status in ["unknown", "completed"] {
+        let saved = v.a_context(status).unwrap();
+        assert_eq!(
+            parse(s(&saved[1]["content"])).unwrap(),
+            json!({"messages":data["messages"]})
+        );
+        assert_eq!(&items(&saved)[2..], &items(&history)[2..]);
+        assert_eq!(v.agent_task(status).unwrap()["status"], status);
+    }
+    assert_eq!(v.a_context("other_job").unwrap(), plain);
+    assert_eq!(h.writes(), 0);
 }

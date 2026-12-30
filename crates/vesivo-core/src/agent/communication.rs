@@ -31,7 +31,7 @@ fn version(key: &str, chat_id: &str, record: &V) -> String {
 }
 
 impl Service {
-    fn communication_chat(&self, account: &str, chat_id: &str) -> Result<Option<V>> {
+    pub(super) fn communication_chat(&self, account: &str, chat_id: &str) -> Result<Option<V>> {
         let raw = self
             .db
             .query_row(
@@ -253,6 +253,40 @@ impl Service {
 }
 
 impl Service {
+    // A saved writer turn contains a JSON string, not another SQLite
+    // column. Only remove its preference object, never the transcript,
+    // approved tool arguments, operation IDs or uncertain receipts.
+    fn scrub_communication(&self, id: &str, history: &mut V) -> Result<()> {
+        if history[1]["role"] == "user"
+            && let Ok(mut data) = parse(s(&history[1]["content"]))
+            && data.get("communication").is_some()
+        {
+            remove(&mut data, &["communication"]);
+            history[1]["content"] = json!(data.to_string());
+            self.save_context(id, history)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear_communication_configuration(&self) -> Result<()> {
+        self.agent_tx(|| {
+            self.db.execute(
+                "DELETE FROM agent_settings WHERE key GLOB 'communication:*'",
+                [],
+            )?;
+            let mut stmt = self.db.prepare(
+                "SELECT task_id FROM agent_contexts WHERE instr(messages_json,'communication')>0",
+            )?;
+            let ids = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for id in ids {
+                self.scrub_communication(&id, &mut self.a_context(&id)?)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Retire unsent text together with its approval. A confirmed send or
     /// uncertain receipt must still reconcile through the original operation.
     pub(crate) fn invalidate_communication(&self, account: &str, chat: &str) -> Result<()> {
@@ -305,16 +339,8 @@ impl Service {
                 let mut history = self.a_context(&id)?;
                 if items(&t["pendingCalls"]).is_empty() && items(&history).len() <= 2 {
                     self.save_context(&id, &json!([]))?;
-                } else if history[1]["role"] == "user" {
-                    // A separate tool may still need its original call and
-                    // receipts. Do not replay it or keep stale private fields
-                    // when the task resumes after a preference or peer change.
-                    let mut data = parse(s(&history[1]["content"]))?;
-                    if data.get("communication").is_some() {
-                        remove(&mut data, &["communication"]);
-                        history[1]["content"] = json!(data.to_string());
-                        self.save_context(&id, &history)?;
-                    }
+                } else {
+                    self.scrub_communication(&id, &mut history)?;
                 }
             }
             self.save_task(&t)?;

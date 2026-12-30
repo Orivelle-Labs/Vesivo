@@ -102,7 +102,7 @@ impl Service {
         } else {
             evidence::recipient_stamp(s(&p["accountKey"]), s(&p["chatId"]), s(&m["sender"]["id"]))
         };
-        let same_person = |c: &V| c.get("recipient").is_none_or(|who| *who == recipient);
+        let same_person = |c: &V| c.get("recipient") == Some(&recipient);
         for t in self.active_delegations(s(&p["accountKey"]))? {
             let mut uncertain_contact = V::Null;
             if t["status"] == "unknown"
