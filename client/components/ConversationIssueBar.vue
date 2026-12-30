@@ -53,7 +53,7 @@ function select(key?:string) {
       <template #option="{option,index:position}">
         <span class="issue-order">{{position+1}}</span>
         <span class="issue-copy">
-          <span class="ellipsis"><MessageText :text="option.label" preview/></span>
+          <span class="ellipsis"><MessageText :text="option.label" preview single-line/></span>
           <small class="ellipsis">{{option.detail}}</small>
         </span>
       </template>

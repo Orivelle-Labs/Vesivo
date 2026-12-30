@@ -17,7 +17,7 @@ const text = computed({get:()=>d.query,set:value=>d.find(value)});
 const query = computed(()=>d.query.trim());
 const titles = computed(()=>new Map(threadOptions(d.page?.topics ?? []).map(o=>[o.value,o.label])));
 function snippet(row:TopicRow) {
-  const body = plainMessageText(row.snippet || '',true);
+  const body = plainMessageText(row.snippet || '',true,true);
   if (!query.value) return row.mentionedMe ? body.replace(/^@我\s+/,'') : body;
   const at = body.toLowerCase().indexOf(query.value.toLowerCase());
   return at>7 ? '…'+Array.from(body.slice(0,at)).slice(-5).join('')+body.slice(at) : body;

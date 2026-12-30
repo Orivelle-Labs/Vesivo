@@ -32,8 +32,11 @@ const human = computed(() => review.value?.kind==='human' ? task.value?.humanHan
 const handling = computed(() => task.value?.ownerReview==='handling');
 const question = computed(() => review.value?.kind === 'question');
 const fact = computed(() => question.value && task.value?.questionKind === 'fact');
+const reconsider = computed(() => question.value && !fact.value && task.value?.canReconsiderReply);
+const silentChoice = computed(() => reconsider.value ? task.value?.noReplyOption?.trim() : undefined);
 const choices = computed(() => question.value
-  ? replyDirections(task.value).filter(choice => choice !== '其他' && choice !== '其它') : []);
+  ? replyDirections(task.value).filter(choice => choice !== '其他' && choice !== '其它' && choice !== silentChoice.value) : []);
+const hasChoices = computed(() => choices.value.length > 0 || !!silentChoice.value);
 const choiceLabel = computed(() => fact.value ? '实际情况' : '建议方向');
 const notePlaceholder = computed(() => {
   if (!question.value) return '写下希望回复的要点（选填）';
@@ -103,7 +106,7 @@ const tracking = ref(false), title = ref('');
 const noteEditor = useGrowingTextarea(computed(() => question.value || !!human.value), 4);
 const draftCard = ref<InstanceType<typeof ApprovalCard>>();
 const addingNote = ref(!!client.decisionNotes[props.item.key]);
-const editing = computed(() => canDraft.value && (addingNote.value || question.value && !choices.value.length));
+const editing = computed(() => canDraft.value && (addingNote.value || question.value && !hasChoices.value));
 const editorHint = computed(() => tracking.value ? '编辑任务名' : noteEditor.value ? '补充要点'
   : draftCard.value?.simple ? '编辑草稿' : '');
 defineExpose({editorHint});
@@ -246,10 +249,12 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
         <p>{{human.summary}}</p>
         <p>{{human.reason}}</p>
       </div>
-      <div v-if="canDraft && choices.length" class="directions" role="group" :aria-label="choiceLabel">
+      <div v-if="canDraft && hasChoices" class="directions" role="group" :aria-label="choiceLabel">
         <span v-if="!inCard">{{choiceLabel}}</span>
         <button v-for="choice in choices" :key="choice" type="button" class="choice"
           :disabled="busy || !running" @click="act('answer', choice)">{{ choice }}</button>
+        <button v-if="silentChoice" type="button" class="choice" title="结束本轮，不起草也不发送消息"
+          :disabled="busy" @click="act('dismiss')">{{silentChoice}} · 无需回复</button>
         <button type="button" class="choice" :aria-expanded="editing" :disabled="busy" @click="toggleNote">其他</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
@@ -266,7 +271,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       <div v-else class="draft-actions">
         <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="busy" @click="act('replied')"><Icon name="check"/>我已回复</button>
         <button v-else class="plain" :title="task.humanHandling?'停止辅助起草，保留在待处理':scope+'由你自行回复，不影响后续来信'" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>{{task.humanHandling?'由我处理':'这次我回复'}}</button>
-        <button class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="busy" @click="act('dismiss')">{{task.humanHandling?'无需处理':'无需回复'}}</button>
+        <button v-if="!silentChoice || !canDraft" class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="busy" @click="act('dismiss')">{{task.humanHandling?'无需处理':'无需回复'}}</button>
         <span class="spacer"></span>
         <ModelReviewAction v-if="review.recovery && (!overview || review.recovery.target!=='overview')" :item="item"/>
         <button v-else-if="resumeDraft" class="primary"
@@ -280,9 +285,9 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
         </template>
         <template v-else-if="canDraft">
           <button v-if="!checkReply && !question" class="plain" :disabled="busy" :aria-expanded="editing" @click="toggleNote"><Icon :name="editing?'x':'edit'"/>{{editing?'取消补充':'补充要点'}}</button>
-          <span v-if="choices.length && !editing" class="direction-hint">选择{{fact?'答案':'方向'}}后自动起草，确认后发送</span>
+          <span v-if="hasChoices && !editing" class="direction-hint">{{reconsider?'只在需要回复时起草，确认后发送':fact?'选择答案后自动起草，确认后发送':'选择方向后自动起草，确认后发送'}}</span>
           <button v-else class="primary" :disabled="busy || !running || question && !hasNote" @click="act(hasNote?'answer':'redraft')">
-            <Icon :name="review.kind==='redraft'||review.kind==='retry'?'refresh':'spark'"/>{{review.kind==='redraft'?'重新起草':review.kind==='retry'?'重试起草':'起草回复'}}
+            <Icon :name="review.kind==='redraft'||review.kind==='retry'?'refresh':'spark'"/>{{reconsider?'提交决定':review.kind==='redraft'?'重新起草':review.kind==='retry'?'重试起草':'起草回复'}}
           </button>
         </template>
       </div>

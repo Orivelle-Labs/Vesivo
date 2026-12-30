@@ -764,6 +764,7 @@ impl Service {
         self.local_owner()?;
         let mut t = self.current_task(id)?;
         let answering = action == "answer" && text(&t["question"], 1000);
+        let reconsider = answering && owner_decision::may_reconsider(&t);
         let human = human_handling::active(&t);
         let delegated =
             owner_decision::delegated(&t) && answering && t["status"] == "waiting_owner";
@@ -909,8 +910,18 @@ impl Service {
         inc(&mut t, "informationVersion", 1);
         remove(
             &mut t,
-            &["question", "questionKind", "suggestions", "autoRuleId"],
+            &[
+                "question",
+                "questionKind",
+                "suggestions",
+                "noReplyOption",
+                "decisionAnswerVersion",
+                "autoRuleId",
+            ],
         );
+        if reconsider {
+            t["decisionAnswerVersion"] = t["informationVersion"].clone();
+        }
         if !answering && !resume_edit {
             remove(&mut t, &["rewrite"]);
         }

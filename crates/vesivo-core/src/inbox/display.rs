@@ -33,7 +33,17 @@ pub(super) fn can_restore_details(m: &V, owner: &str, names: &HashMap<String, St
 }
 
 pub(crate) fn resolve(text: &str, m: &V, owner: &str, names: &HashMap<String, String>) -> String {
-    render_mentions(text, m, owner, names, false)
+    render_mentions(&feishu_paragraph_text(text), m, owner, names, false)
+}
+
+// Normalize incoming paragraphs before reply selection and truncation, without
+// changing owner statements or the projection used to bind learning evidence.
+pub(crate) fn reply_mentions(text: &str, m: &V, aliases: &HashMap<String, String>) -> String {
+    if m["source"] == "peer" {
+        model_mentions(&feishu_paragraph_text(text), m, aliases)
+    } else {
+        model_mentions(text, m, aliases)
+    }
 }
 
 // Keep the same token boundaries as the UI. For inference trust only mapped
@@ -132,7 +142,7 @@ impl Service {
         let mut names = None;
         for row in rows {
             let text = s(&row["incoming"]);
-            if !MENTION.is_match(text) {
+            if !text.contains('<') && !MENTION.is_match(text) {
                 continue;
             }
             let mid = row["arguments"]["parentMessageId"]
@@ -147,10 +157,21 @@ impl Service {
             if yes(&m["bodyDeleted"]) || yes(&m["deleted"]) {
                 continue;
             }
+            let preview = paragraphs::preview(text, vision::content(&m));
+            if !MENTION.is_match(&preview) {
+                row["incoming"] = json!(preview);
+                continue;
+            }
             if names.is_none() {
                 names = Some(self.contact_names()?);
             }
-            row["incoming"] = json!(resolve(text, &m, &store.owner, names.as_ref().unwrap()));
+            row["incoming"] = json!(render_mentions(
+                &preview,
+                &m,
+                &store.owner,
+                names.as_ref().unwrap(),
+                false
+            ));
         }
         Ok(())
     }

@@ -12,21 +12,73 @@ export function messageBody(m: MessageContent) {
   return m.text || m.richText || (Object.hasOwn(placeholders,m.msgType) ? placeholders[m.msgType] : '[暂不支持的消息类型]');
 }
 
-// The native chat list clips at 90 Unicode scalars. Approval and inbox
-// excerpts use 420 (+ ellipsis) and 600 UTF-16 units, stopping one unit
-// early if a supplementary character would be split. Focus excerpts are longer.
+// Approval and inbox excerpts use 420 (+ ellipsis) and 600 UTF-16 units,
+// stopping one unit early if a supplementary character would be split.
+// Chat, topic and focus excerpts use 90, 128 (+ ellipsis) and 2400 scalars.
 function mayBeClipped(text: string) {
-  return text.length >= 599 || ((text.length === 420 || text.length === 421) && text.endsWith('…'))
-    || (text.length >= 90 && text.length <= 180 && Array.from(text).length === 90);
+  const n = text.length;
+  if (n === 599 || n === 600 || ((n === 420 || n === 421) && text.endsWith('…'))) return true;
+  if (n >= 90 && n <= 257) {
+    const count = Array.from(text).length;
+    return count === 90 || (count === 129 && text.endsWith('…'));
+  }
+  return n >= 2400 && n <= 4800 && Array.from(text).length === 2400;
+}
+
+function lineBreaks(text: string, inParagraph: boolean) {
+  if (/`|<(?:code|pre)\b/i.test(text)) return text;
+  let result = '', start = 0;
+  for (const tag of text.matchAll(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi)) {
+    const next = tag.index + tag[0].length;
+    const before = text[tag.index-1] ?? '', after = text[next] ?? '';
+    // Outside a paragraph, a standalone <br> may be a discussion of HTML.
+    if (!inParagraph && (!before || !after || /[ \t]/.test(before + after))) continue;
+    result += text.slice(start,tag.index);
+    if (!/[\r\n]/.test(before + after) && !result.endsWith('\n\n')) result += '\n';
+    start = next;
+  }
+  return result + text.slice(start);
+}
+
+// Older snapshots may still contain Feishu's paragraph wrappers. Only unwrap
+// a sequence covering the whole message. Never parse arbitrary HTML or decode
+// entities: all remaining text, including links, stays in Vue text nodes.
+export function messageParagraphs(source: string, preview = false) {
+  if (!source.includes('<')) return source;
+  const tags = source.matchAll(/<(\/?)p[ \t]*>/gi);
+  const clipped = preview && mayBeClipped(source);
+  const paragraphs: string[] = [];
+  let end = 0, blank = false;
+  for (const open of tags) {
+    const close = tags.next().value;
+    const gap = source.slice(end,open.index);
+    if (open[1] || gap.trim() || (close ? !close[1] : !clipped)) return source;
+    let body = source.slice(open.index + open[0].length,close?.index);
+    // A list excerpt can end halfway through its closing tag.
+    if (!close) body = body.replace(/<(?:\/p?|br?[ \t]*\/?)?(?=…?$)/i,'');
+    const line = lineBreaks(body,true).trim();
+    if (line) {
+      if (paragraphs.length && (blank || /\n\s*\n/.test(gap))) paragraphs.push('');
+      paragraphs.push(line);
+    }
+    blank = !line;
+    end = close ? close.index + close[0].length : source.length;
+  }
+  if (!end) return lineBreaks(source,false);
+  const tail = source.slice(end).trim();
+  if (!paragraphs.length || (tail && !(clipped && /^(?:<p?)?…?$/i.test(tail)))) return source;
+  return paragraphs.join('\n') + (tail.endsWith('…') ? '…' : '');
 }
 
 // Match only the inline styles that Feishu emits. Keep the original token
 // offsets so unrecognised or unpaired markup remains plain text in Vue.
-export function messageRuns(source: string, preview = false) {
-  let text = source.replace(/<br\s*\/?>/gi, '\n');
-  const tokens = [...text.matchAll(/(?:\\?<|&lt;)(\\?\/)?(b|strong|i|u|s)[ \t]*(?:\\?>|&gt;)|(?<!\\)\*\*|(?<!\\)__/gi)];
+export function messageRuns(source: string, preview = false, singleLine = false) {
+  let text = messageParagraphs(source,preview);
+  if (singleLine) text = text.replace(/\s+/g,' ').trim();
+  const tokens = [...text.matchAll(/`[^`]*`|(?:\\?<|&lt;)(\\?\/)?(b|strong|i|u|s)[ \t]*(?:\\?>|&gt;)|(?<!\\)\*\*|(?<!\\)__/gi)];
   const open = new Map<string,number[]>(), paired = new Map<number,number>();
   for (const [i, token] of tokens.entries()) {
+    if (token[0].startsWith('`')) continue; // Keep example code literal.
     const marker = (token[2] ?? token[0]).toLowerCase();
     const pos = token.index!;
     if (marker === '__' && /[a-z0-9]/i.test(text[pos-1] ?? '') && /[a-z0-9]/i.test(text[pos+2] ?? '')) continue;
@@ -80,6 +132,6 @@ export function messageRuns(source: string, preview = false) {
 }
 
 // Native options and text inputs cannot contain styled spans.
-export function plainMessageText(source: string, preview = false) {
-  return messageRuns(source,preview).map(run=>run.text).join('');
+export function plainMessageText(source: string, preview = false, singleLine = false) {
+  return messageRuns(source,preview,singleLine).map(run=>run.text).join('');
 }

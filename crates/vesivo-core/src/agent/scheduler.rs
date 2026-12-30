@@ -182,6 +182,7 @@ impl Service {
                         "question",
                         "questionKind",
                         "suggestions",
+                        "noReplyOption",
                         "renewedAtMs",
                         "ownerReview",
                         "humanHandling",
@@ -191,6 +192,9 @@ impl Service {
                     ],
                 );
                 row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
+                if owner_decision::may_reconsider(t) {
+                    row["canReconsiderReply"] = json!(true);
+                }
                 if t["rewrite"].is_object() {
                     row["rewriting"] = json!(true);
                 }
@@ -199,6 +203,9 @@ impl Service {
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
+            if owner_decision::may_reconsider(t) {
+                t["canReconsiderReply"] = json!(true);
+            }
             rewrite::present_rewrite(t);
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
@@ -848,7 +855,9 @@ impl Service {
                     return self.changed();
                 }
                 if !choice.is_null() {
-                    if t["renewedAtMs"].is_i64() {
+                    if t["renewedAtMs"].is_i64()
+                        && !(owner_decision::decision_answer(&t) && choice == json!({"skip":true}))
+                    {
                         extend(
                             &mut t,
                             json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":"未生成回复。来信已保留，可重新起草。"}),
@@ -1030,6 +1039,8 @@ impl Service {
                         "question",
                         "questionKind",
                         "suggestions",
+                        "noReplyOption",
+                        "decisionAnswerVersion",
                         "lastProgress",
                         "note",
                         "extractionGeneration",
