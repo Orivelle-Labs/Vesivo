@@ -180,6 +180,11 @@ export const useClientStore = defineStore('client', () => {
     if (c.oauthState === 'complete' || c.oauthState === 'partial') return c.refresh?.status !== 'reported';
     return ['network_error','expired','needs_authorization','security_confirmation_required'].includes(c.oauthState);
   });
+  const canRestoreOriginal = computed(() => {
+    const c = snapshot.value?.connection;
+    return connectionInterrupted.value && c?.assetState === 'verified' && c.oauthState === 'needs_authorization'
+      && c.dpopPinned && c.dpopFailure === 'issuance' && !!c.bearerRecovery && c.canRestoreOriginal === true;
+  });
   const connectionPrompt = computed(() => {
     const c = snapshot.value?.connection;
     if (c?.identityState === 'restoring') return { action: '正在自动登录…', note: '正在核对飞书账号…' };
@@ -187,6 +192,7 @@ export const useClientStore = defineStore('client', () => {
       return { action: '核对账号', note: '请核对飞书账号后继续。' };
     if (c?.oauthState === 'security_confirmation_required') return { action: '安全确认', note: '请先在飞书完成安全确认。' };
     if (c?.oauthState === 'network_error') return { action: '重试连接', note: '暂时无法连接飞书，请检查网络。' };
+    if (canRestoreOriginal.value) return { action: '恢复原连接', note: '请核对原飞书账号，尝试恢复连接。' };
     if (c?.accountAlias && ['expired', 'needs_authorization'].includes(c.oauthState))
       return { action: '重新授权', note: '请重新授权飞书账号。' };
     return { action: '开始连接', note: '连接飞书后查看会话和任务。' };
@@ -202,6 +208,7 @@ export const useClientStore = defineStore('client', () => {
     if (feishuReady.value) return '已连接';
     if (c.identityState === 'unverified' && ['complete', 'partial'].includes(c.oauthState)) return '待重新连接';
     if (c.oauthState === 'network_error') return '网络不可用，待重试';
+    if (canRestoreOriginal.value) return '待恢复原连接';
     if (c.oauthState === 'needs_authorization') return '待授权';
     if (c.oauthState === 'partial') return '已连接，部分能力受限';
     if (['waiting_browser', 'polling'].includes(c.oauthState)) return '等待本人授权';
@@ -268,7 +275,7 @@ export const useClientStore = defineStore('client', () => {
   const browserStep = computed(() => {
     const c = snapshot.value?.connection;
     if (!connectionOpen.value || !nativeAvailable.value || !ownedFeishuProfile.value || c?.assetState !== 'verified'
-      || !c.sessionId || !c.canOpenBrowser || !['preparing', 'ready'].includes(c.configState)
+      || c.identityState === 'restoring' || !c.sessionId || !c.canOpenBrowser || !['preparing', 'ready'].includes(c.configState)
       || !['waiting_browser', 'polling'].includes(c.oauthState) || isPending('connection.cancel')) return;
     return c.sessionId + '/' + c.configState;
   });

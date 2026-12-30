@@ -208,3 +208,74 @@ test('cloud document permissions open with no authorization and never select rep
   f.ui.toggleDocuments();
   assert.deepEqual(f.ui.toolCapabilities.value, ['calendar_read']);
 });
+
+test('verified grants lock the reply checkbox and document selection submits only missing permissions', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
+    sendAvailable:false, grantedCapabilities:['reply','documents','wiki_nodes'] } });
+  f.ui.panel.value = 'tools';
+  const html = await f.html();
+  assert.match(html, /<input[^>]*value="reply"[^>]*checked[^>]*disabled[^>]*><span>以本人身份发送与回复.*?已授权<\/small><\/label>/);
+  assert.doesNotMatch(html, /我同意为当前账号/);
+  f.ui.toolCapabilities.value = ['reply'];
+  f.ui.toolsConsent.value = true;
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls, [], 'a stale selection cannot request a verified grant');
+  f.ui.toolCapabilities.value = ['calendar_read'];
+  f.ui.toggleDocuments();
+  const missing = ['document_media','legacy_docs','spreadsheets','bases','cloud_files','presentations','presentation_images'];
+  assert.deepEqual(f.ui.toolCapabilities.value, [...missing, 'calendar_read']);
+  assert.equal(f.ui.toolsConsent.value, false);
+  assert.match(await f.html(), /取消全选/);
+  f.ui.toggleDocuments();
+  assert.deepEqual(f.ui.toolCapabilities.value, ['calendar_read']);
+  f.ui.toggleDocuments();
+  f.ui.toolsConsent.value = true;
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls, [{ method:'connection.authorizeTools', params:{ capabilities:[...missing, 'calendar_read'], confirm:true } }]);
+  f.client.snapshot.connection.grantedCapabilities = ['reply','documents','wiki_nodes',...missing];
+  assert.deepEqual(f.ui.toolCapabilities.value, ['calendar_read']);
+  assert.doesNotMatch(await f.html(), /全选文档权限|取消全选/);
+});
+
+test('the search shortcut cannot request a granted scope or submit a hidden choice', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
+    grantedCapabilities:['message_search'] } });
+  f.client.connectionOpen = false;
+  await Vue.nextTick();
+  f.client.showSearchPermission = true;
+  f.client.connectionOpen = true;
+  await Vue.nextTick();
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  const html = await f.html();
+  assert.match(html, /搜索消息.*已授权/s);
+  assert.doesNotMatch(html, /云文档|我同意为当前账号|前往飞书授权/);
+  f.ui.toggleDocuments();
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  f.ui.toolCapabilities.value = ['reply'];
+  f.ui.toolsConsent.value = true;
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls, []);
+});
+
+test('a grant or login change expires pending consent before the next click, unrelated refreshes do not', async t => {
+  const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
+    accountAlias:'account-original', sendAvailable:true, grantedCapabilities:[] } });
+  f.ui.panel.value = 'tools';
+  const reply = (await f.html()).match(/<input[^>]*value="reply"[^>]*>/)?.[0];
+  assert.ok(reply);
+  assert.doesNotMatch(reply, /checked|disabled/, 'sendAvailable is not the verified reply grant');
+  f.ui.toolCapabilities.value = ['reply','calendar_read'];
+  f.ui.toolsConsent.value = true;
+  f.client.snapshot = { ...f.client.snapshot, revision:8, connection:{ ...f.client.snapshot.connection, grantedCapabilities:[] } };
+  assert.equal(f.ui.toolsConsent.value, true);
+  f.client.snapshot.connection.grantedCapabilities = ['reply'];
+  assert.deepEqual(f.ui.toolCapabilities.value, ['calendar_read']);
+  assert.equal(f.ui.toolsConsent.value, false);
+  await f.ui.authorizeTools();
+  f.ui.toolsConsent.value = true;
+  f.client.snapshot.connection.accountAlias = 'account-other';
+  assert.equal(f.ui.toolsConsent.value, false);
+  assert.deepEqual(f.ui.toolCapabilities.value, []);
+  await f.ui.authorizeTools();
+  assert.deepEqual(f.calls, []);
+});

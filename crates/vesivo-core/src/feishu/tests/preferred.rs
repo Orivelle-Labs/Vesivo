@@ -13,7 +13,7 @@ fn extend(me: &mut Service) {
     call(
         me,
         "connection.authorizeTools",
-        json!({"confirm":true,"capabilities":["documents","calendar_create","reply"]}),
+        json!({"confirm":true,"capabilities":["documents","calendar_create","reply","message_search"]}),
     );
     me.connection_tick().unwrap();
 }
@@ -229,9 +229,13 @@ fn bearer_can_upgrade_but_bound_login_cannot_silently_downgrade_on_extension_or_
     finish(&mut me);
     assert!(!me.verified_connection());
     assert_eq!(me.connection_view(false)["dpopPinned"], true);
+    // An unbound local login cannot be used to resume a pinned account.
+    h.unbound.store(true, SeqCst);
+    me.connection_tick().unwrap();
+    assert!(!me.verified_connection());
+    assert_eq!(me.connection_view(false)["dpopFailure"], "readback");
     call(&mut me, "connection.start", json!({"mode":"reauthorize"}));
     me.connection_tick().unwrap();
-    h.unbound.store(true, SeqCst);
     finish(&mut me);
     assert!(!me.verified_connection());
     assert_eq!(me.connection_view(false)["dpopFailure"], "readback");

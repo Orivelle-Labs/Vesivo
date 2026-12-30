@@ -1,5 +1,6 @@
 //! End-to-end synthetic Host tests: no external login, network, vault or CLI.
 use super::*;
+mod extension;
 mod preferred;
 mod profile;
 mod reactions;

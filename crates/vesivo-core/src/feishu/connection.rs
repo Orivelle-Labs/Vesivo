@@ -150,7 +150,11 @@ impl Service {
             sync_read_permissions(c);
         }
         if matches!(s(&c["oauthState"]), "waiting_browser" | "polling") {
-            c["oauthState"] = json!("needs_authorization");
+            c["oauthState"] = json!(if c["extension"].is_object() {
+                "cancelled"
+            } else {
+                "needs_authorization"
+            });
             c["reason"] = json!("上次确认已中断。请先恢复已有登录，核对结果后再决定是否重新授权。");
         }
         if c["configState"] == "preparing" {
@@ -254,6 +258,15 @@ impl Service {
         }
         if let Some(state) = self.bearer_recovery() {
             c["bearerRecovery"] = json!(state);
+            if self.can_restore_original() {
+                c["canRestoreOriginal"] = json!(true);
+            }
+        }
+        if self.verified_connection() {
+            c["grantedCapabilities"] = json!(granted_capabilities(&c["scopeGranted"]));
+            if let Some(notice) = self.feishu.extension_notice {
+                c["extensionNotice"] = json!(notice);
+            }
         }
         if self.replacing_app() {
             c["replacingApp"] = json!(true);
@@ -318,12 +331,19 @@ impl Service {
     }
     pub(super) fn start_session(&mut self) -> Result<()> {
         self.stop();
+        self.feishu.extension_notice = None;
         remove(&mut self.connection, "canRecheckDpop");
         remove(&mut self.connection, "dpopFailure");
         remove(&mut self.connection, "bearerIssued");
         remove(&mut self.connection, "replacementResult");
         self.connection["sessionId"] = json!(self.id());
-        self.connection["identityState"] = json!("unverified");
+        let checking_original =
+            self.connection["extension"].is_object() && !self.extension_pending();
+        self.connection["identityState"] = json!(if checking_original {
+            "restoring"
+        } else {
+            "unverified"
+        });
         self.connection["oauthState"] = json!("polling");
         self.changed()
     }
@@ -339,6 +359,9 @@ impl Service {
         })?;
         self.startup_handled = true;
         let c = &self.connection;
+        if !self.sleeping && self.interrupted_extension() {
+            return self.check_original("interrupted", true);
+        }
         if self.connection_busy()
             || self.replacing_app()
             || self.sleeping
@@ -382,6 +405,18 @@ impl Service {
         }
         if self.feishu.job.is_some() {
             return fail("conflict", "当前连接仍在进行。");
+        }
+        if mode == "restore" {
+            if self.can_restore_original() {
+                return self.check_original("legacy", false);
+            }
+            if self.connection["extension"].is_object() {
+                if self.extension_pending() {
+                    return self.check_original("interrupted", false);
+                }
+                self.original_binding()?;
+                return self.restore_extension(false);
+            }
         }
         if mode == "replaceApp" {
             return self.start_replacement(strict);
@@ -432,6 +467,7 @@ impl Service {
             self.connection["authorizationApp"] = json!(app);
         }
         if mode != "restore" {
+            remove(&mut self.connection, "extension");
             select_login_policy(&mut self.connection, strict);
         }
         self.start_session()?;
@@ -530,33 +566,7 @@ impl Service {
                     json!({"snapshot":snapshot,"effect":{"openOfficialUrl":self.ephemeral["url"]}}),
                 );
             }
-            "connection.authorizeTools" => {
-                self.require_identity()?;
-                let scopes = tool_scopes(&self.connection["scopeGranted"], &p["capabilities"]);
-                if p["confirm"] != true || scopes.is_err() {
-                    return fail("validation", "请选择明确的工具能力并确认申请范围。");
-                }
-                if p["capabilities"] == json!(["reactions"])
-                    && contains(&self.connection["scopeGranted"], REACTION_READ)
-                {
-                    return fail("conflict", "已获得表情读取权限，请刷新连接状态。");
-                }
-                if self.connection_busy() {
-                    return fail("conflict", "当前连接确认仍在进行。");
-                }
-                // The owner approved more scopes for the current application.
-                // Keep the bound ID through the scheduled login and exchange.
-                self.connection["authorizationApp"] = self.binding()?["appId"].clone();
-                select_login_policy(&mut self.connection, false);
-                self.start_session()?;
-                self.auth_begin(Operation::Extend);
-                self.schedule_connection(
-                    self.now(),
-                    Action::Begin {
-                        extension: Some(scopes?),
-                    },
-                );
-            }
+            "connection.authorizeTools" => self.start_extension(p)?,
             "connection.complete" => {
                 if self.feishu.job.is_some() {
                     return fail("conflict", "正在等待当前连接结果。");
@@ -570,6 +580,10 @@ impl Service {
                     || n(&self.ephemeral["expiresAtMs"]) <= self.now()
                 {
                     self.auth_step(Stage::Wait);
+                    if self.extension_pending() {
+                        self.fail_extension(Code::Expired, "expired")?;
+                        return Ok(V::Null);
+                    }
                     self.auth_end(Code::Expired, None);
                     if self.replacing_app() {
                         self.return_to_original(SelectionEnd::Failed)?;
@@ -606,6 +620,16 @@ impl Service {
                 self.changed()?;
             }
             "connection.cancel" => {
+                if self.verified_connection()
+                    || (self.connection["extension"].is_object()
+                        && self.connection["identityState"] == "restoring")
+                {
+                    return fail("conflict", "本次授权已经结束。");
+                }
+                if self.extension_pending() {
+                    self.fail_extension(Code::Cancelled, "cancelled")?;
+                    return Ok(V::Null);
+                }
                 self.stop();
                 self.connection["oauthState"] = json!("cancelled");
                 self.connection["canOpenBrowser"] = json!(false);
@@ -616,6 +640,7 @@ impl Service {
             }
             "connection.disconnect" => {
                 self.stop();
+                remove(&mut self.connection, "extension");
                 self.forget_diagnostic_context();
                 self.revoke_all(None)?;
                 self.agent_clear(false)?;
@@ -636,11 +661,19 @@ impl Service {
     }
 
     pub(crate) fn connection_tick(&mut self) -> Result<()> {
-        if self.feishu.job.as_ref().is_none_or(|j| j.due > self.now())
-            || self.sleeping
-            || self.cancelled()
-            || self.maintenance
+        if self.sleeping || self.cancelled() || self.maintenance {
+            return Ok(());
+        }
+        if !self.paused && self.interrupted_extension() {
+            self.check_original("interrupted", true)?;
+        } else if self.feishu.job.is_none()
+            && self.extension_pending()
+            && self.connection["oauthState"] == "waiting_browser"
+            && n(&self.ephemeral["expiresAtMs"]) <= self.now()
         {
+            self.fail_extension(Code::Expired, "expired")?;
+        }
+        if self.feishu.job.as_ref().is_none_or(|j| j.due > self.now()) {
             return Ok(());
         }
         let job = self.feishu.job.take().unwrap();
@@ -675,8 +708,30 @@ impl Service {
         self.ephemeral = V::Null;
         self.feishu.job = None;
         let (state, mut reason) = problem(r);
-        self.auth_problem(r);
         let bearer = r["subtype"] == "dpop_issuance" && r["reason"] == "bearer_issued";
+        if self.extension_pending() {
+            let subtype = s(&r["subtype"]);
+            if (!subtype.starts_with("dpop_") || subtype == "dpop_issuance")
+                && subtype != "challenge_required"
+                && r["reason"] != "login_identity_mismatch"
+                && verified_feishu_protection(&self.connection)
+                && self.original_binding().is_ok()
+            {
+                let cause = if bearer {
+                    "bearer"
+                } else if state == "expired" {
+                    "expired"
+                } else if state == "declined_by_owner" {
+                    "declined"
+                } else {
+                    "failed"
+                };
+                return self.fail_extension(Code::login(r), cause);
+            }
+            // A protection or identity failure needs explicit repair.
+            self.connection["extension"]["recovery"] = json!("blocked");
+        }
+        self.auth_problem(r);
         if self.replacing_app()
             && (self.connection["configState"] == "ready"
                 || matches!(state, "expired" | "declined_by_owner"))
@@ -848,17 +903,25 @@ impl Service {
             return self.login_failure(&denied("protocol"));
         }
         self.ephemeral = V::Null;
+        let extension = self.extension_pending();
+        if extension && self.original_binding()?["userOpenId"] != r["userOpenId"] {
+            return self.reject_identity();
+        }
         let c = &mut self.connection;
         c["oauthState"] = json!(if items(&r["missing"]).is_empty() {
             "complete"
         } else {
             "partial"
         });
-        c["displayName"] = r["displayName"].clone();
-        remove(c, "reactionDeniedFor");
-        remove(c, "searchDeniedFor");
-        c["scopeGranted"] = r["granted"].clone();
-        c["scopeMissing"] = r["missing"].clone();
+        // Keep the original user's grants and endpoint denials until the
+        // receipt has also passed the app, identity and protection checks.
+        if !extension {
+            c["displayName"] = r["displayName"].clone();
+            remove(c, "reactionDeniedFor");
+            remove(c, "searchDeniedFor");
+            c["scopeGranted"] = r["granted"].clone();
+            c["scopeMissing"] = r["missing"].clone();
+        }
         // The device code is single-use. Keep a private, short-lived
         // correlation value so a manual restore can resume only the matching
         // receipt if the network fails during the userInfo check.
@@ -869,18 +932,33 @@ impl Service {
         self.changed()?;
         self.bind_identity(false, r["userOpenId"].as_str())
     }
+    fn reject_identity(&mut self) -> Result<()> {
+        self.auth_end(Code::IdentityMismatch, None);
+        if self.replacing_app() {
+            return self.return_to_original(SelectionEnd::Failed);
+        }
+        if self.extension_pending() {
+            self.connection["extension"]["recovery"] = json!("blocked");
+        }
+        self.stop();
+        self.connection["identityState"] = json!("mismatch");
+        self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
+        self.changed()
+    }
     fn bind_identity(&mut self, startup: bool, expected: Option<&str>) -> Result<()> {
+        let original = if self.connection["extension"].is_object() {
+            match self.original_binding() {
+                Ok(bound) => Some(bound),
+                Err(_) => return self.reject_identity(),
+            }
+        } else {
+            None
+        };
+        let expected = original.as_ref().map(|b| s(&b["userOpenId"])).or(expected);
         let r = self.identify_login(expected)?;
         self.running_connection()?;
         if r["reason"] == "login_identity_mismatch" {
-            self.auth_end(Code::IdentityMismatch, None);
-            if self.replacing_app() {
-                return self.return_to_original(SelectionEnd::Failed);
-            }
-            self.stop();
-            self.connection["identityState"] = json!("mismatch");
-            self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
-            return self.changed();
+            return self.reject_identity();
         }
         if r["ok"] != true {
             self.connection["identityState"] = json!("unverified");
@@ -890,6 +968,16 @@ impl Service {
             return self.login_failure(&r);
         }
         let data = &r["data"];
+        let b = binding(data, self.binding_instance());
+        let key = binding_key(&b)?;
+        if expected.is_some_and(|v| v != b["userOpenId"])
+            || original.as_ref().is_some_and(|bound| bound != &b)
+        {
+            return self.reject_identity();
+        }
+        if original.is_some() && !self.ensure_dpop_mode(true)? {
+            return Ok(());
+        }
         if self.saved_auth() {
             self.inspect_preparation(false, Some(s(&data["appId"])))?;
         }
@@ -908,20 +996,15 @@ impl Service {
             self.auth_end(Code::IdentityMismatch, None);
             return self.return_to_original(SelectionEnd::Failed);
         }
-        let b = binding(data, self.binding_instance());
-        let key = binding_key(&b)?;
-        if expected.is_some_and(|v| v != b["userOpenId"]) {
-            self.auth_end(Code::IdentityMismatch, None);
-            self.stop();
-            self.connection["identityState"] = json!("mismatch");
-            self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
-            return self.changed();
-        }
         let old = self.active_key()?;
         {
             let c = &mut self.connection;
             c["configState"] = json!("ready");
             remove(c, "savedConfigurationAuthorization");
+            if original.is_some() && c["extension"]["recovery"].is_null() {
+                remove(c, "reactionDeniedFor");
+                remove(c, "searchDeniedFor");
+            }
             c["scopeGranted"] = effective_scopes(c, &key, &data["scopes"]);
             sync_read_permissions(c);
             c["refresh"] = refresh_metadata(data);
@@ -937,6 +1020,9 @@ impl Service {
                 c["displayName"] = V::Null;
             }
             c["reason"] = V::Null;
+        }
+        if original.is_some() {
+            self.finish_extension();
         }
         // The login check has completed. Keep its record with the identified
         // owner. It is not visible in the anonymous history before confirmation.
