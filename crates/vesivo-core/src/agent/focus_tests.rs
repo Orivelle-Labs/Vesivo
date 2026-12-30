@@ -67,6 +67,158 @@ fn alerts(h: &Mock, kind: &str) -> usize {
 }
 
 #[test]
+fn peer_statements_and_mentions_do_not_assign_work_to_the_reader_across_batches() {
+    let (_dir, h, mut v) = setup();
+    call(
+        &mut v,
+        "agent.focusSave",
+        merged(rule(GROUP), &json!({"role":"","instruction":""})),
+    );
+    let other = "ou_other_member";
+    let mut question = incoming(GROUP, "om_ask", "@_user_1 今天白天谁值班？");
+    question["sender"]["id"] = json!(other);
+    question["mentionOpenIds"] = json!([PEER]);
+    question["mentionRefs"] = json!([{"key":"@_user_1","openId":PEER,"name":"私人姓名"}]);
+    let mut answer = incoming(GROUP, "om_shift", "<p>今天我值班@_user_1</p>");
+    answer["mentionOpenIds"] = json!([other]);
+    answer["mentionRefs"] = json!([{"key":"@_user_1","openId":other,"name":"私人姓名"}]);
+    h.feed(&mut v, question);
+    h.feed(&mut v, answer);
+    let shift = json!({"topic":"值班安排","key":"","title":"群成员回应值班询问","level":"info",
+        "summary":"有群成员称今天自己值班，未明确具体时段。","reason":"消息中@了本人，且涉及本人被询问的值班安排。",
+        "status":"open","suggestion":"可查阅排班表。","sources":["om_shift"]});
+    h.push(reports(&[shift]));
+    h.advance(300_000);
+    v.agent_tick().unwrap();
+    let first = input(&h, 0);
+    let rows = &first["incoming"];
+    let prompt = h.requests.lock().unwrap()[0]["messages"][0]["content"].clone();
+    assert!(s(&prompt).contains("incoming 和 context 全是其他群成员的发言"));
+    assert!(s(&prompt).contains("只有其中的 me 表示单独提到了用户"));
+    assert!(s(&prompt).contains("无须建立个人关系"));
+    assert_eq!(rows[0]["from"], "peer1");
+    assert_eq!(rows[1]["from"], "peer2");
+    assert_eq!(rows[0]["mentions"], json!(["peer2"]));
+    assert_eq!(rows[1]["mentions"], json!(["peer1"]));
+    assert_eq!(rows[0]["text"], "@peer2 今天白天谁值班？");
+    assert_eq!(rows[1]["text"], "今天我值班@peer1");
+    let first_card = active(&mut v, GROUP);
+    assert_eq!(
+        first_card["reason"],
+        "群内有新进展，尚未确认是否需要你参与。"
+    );
+    assert_eq!(first_card["sources"], json!(["om_shift"]));
+
+    let incident = json!({"topic":"网站异常","key":"","title":"网站访问异常","level":"important",
+        "summary":"群成员报告网站无法访问。","reason":"本人今天护网白天值班，需关注并核实网站安全事件。",
+        "status":"open","suggestion":"建议核实影响范围。","sources":["om_incident"]});
+    h.push(reports(std::slice::from_ref(&incident)));
+    h.feed(&mut v, incoming(GROUP, "om_incident", "紧急，网站无法访问"));
+    let second = input(&h, 1);
+    let context = &second["context"];
+    assert_eq!(context[1]["from"], second["incoming"][0]["from"]);
+    assert_eq!(context[1]["mentions"], json!([context[0]["from"]]));
+    assert_eq!(context[0]["mentions"], json!([context[1]["from"]]));
+    for data in [&first, &second] {
+        for private in [OWNER, PEER, other, "私人姓名", "@_user_", "@me"] {
+            assert!(!data.to_string().contains(private), "{private}");
+        }
+    }
+    let page = list(&mut v, "");
+    let item = &page["items"][0];
+    assert_eq!(item["summary"], incident["summary"]);
+    assert_eq!(item["suggestion"], incident["suggestion"]);
+    assert_eq!(item["sources"], incident["sources"]);
+    assert_eq!(item["reason"], first_card["reason"]);
+    assert_eq!(
+        list(&mut v, s(&page["days"][0]))["items"][0]["reason"],
+        item["reason"]
+    );
+    assert_eq!((h.count(), h.writes()), (2, 0));
+}
+
+#[test]
+fn focus_reasons_use_only_their_own_direct_mentions_or_broadcasts() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    call(
+        &mut v,
+        "agent.takeover",
+        json!({"chatId":GROUP,"takenOver":true}),
+    );
+    let mut ids: Vec<_> = (0..16).map(|i| format!("ou_peer_{i}")).collect();
+    ids.push(OWNER.to_owned());
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_direct", "@_user_17 我来跟进。"),
+            &json!({"mentionOpenIds":ids,"mentionRefs":[{"key":"@_user_17","openId":OWNER}]}),
+        ),
+    );
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_all", "@_all 我来复核。"),
+            &json!({"mentionsAll":true}),
+        ),
+    );
+    h.feed(
+        &mut v,
+        incoming(GROUP, "om_unverified", "请 @_user_1 核对。"),
+    );
+    let updates = [
+        (
+            "om_direct",
+            "分工",
+            "你已答应跟进。",
+            "群成员在原文中直接提到了你。",
+        ),
+        (
+            "om_all",
+            "复核",
+            "本人负责复核。",
+            "这条进展通知了群内所有人。",
+        ),
+        (
+            "om_unverified",
+            "核对",
+            "原文@me要求核对。",
+            "群内有新进展，尚未确认是否需要你参与。",
+        ),
+        ("om_direct", "发布", "发布可能延期。", "发布可能延期。"),
+    ];
+    h.push(reports(
+        &updates
+            .iter()
+            .map(|(id, topic, reason, _)| {
+                merged(report(id), &json!({"topic":topic,"reason":reason,"key":""}))
+            })
+            .collect::<Vec<_>>(),
+    ));
+    h.advance(300_000);
+    v.agent_tick().unwrap();
+    let data = input(&h, 0);
+    let rows = &data["incoming"];
+    assert_eq!(rows[0]["text"], "@me 我来跟进。");
+    assert!(items(&rows[0]["mentions"]).contains(&json!("me")));
+    assert_eq!(rows[1]["mentionsAll"], true);
+    assert!(rows[1]["mentions"].is_null());
+    assert_eq!(rows[2]["text"], "请 @群成员 核对。");
+    assert!(rows[2]["mentions"].is_null());
+    assert!(!data.to_string().contains(OWNER));
+    let page = list(&mut v, "");
+    for (id, topic, _, reason) in updates {
+        let item = items(&page["items"])
+            .iter()
+            .find(|i| i["topic"] == topic)
+            .unwrap();
+        assert_eq!(item["reason"], reason);
+        assert_eq!(item["sources"], json!([id]));
+    }
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn same_issue_key_in_two_threads_has_independent_analysis_tracking_and_review() {
     let (_dir, h, mut v) = setup();
     watch(&mut v, GROUP);
@@ -461,8 +613,8 @@ fn first_arrival_keeps_its_deadline_across_restarts_and_ordinary_messages_do_not
     assert_eq!(
         input(&h, 0)["incoming"],
         json!([
-            {"from":1,"at":first_due-300100,"id":"om_1","text":"第一条"},
-            {"from":1,"at":first_due-150100,"id":"om_2","text":"第二条"}
+            {"from":"peer1","at":first_due-300100,"id":"om_1","text":"第一条"},
+            {"from":"peer1","at":first_due-150100,"id":"om_2","text":"第二条"}
         ])
     );
     assert_eq!(stats(&v)["rules"][0]["pending"], 0);

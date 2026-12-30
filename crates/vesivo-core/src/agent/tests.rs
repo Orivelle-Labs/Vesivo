@@ -2755,10 +2755,18 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
         incoming(GROUP, "om_watch", "紧急 ＩＮＣ－４２６ 检查未通过"),
     );
     let mut expected = focus["messages"].clone();
-    expected[0]["content"] = json!(s(&expected[0]["content"]).replace(
-        "结合群关注要求、本人职责、适用的已确认记忆和反馈分析新增消息。",
-        "结合群关注要求、本人职责和反馈分析新增消息。memories 是本群可用的已确认记忆，按 category 理解每条 text。knowledge（知识库）只提供背景、规则和以往做法，先核对适用条件与例外，不能据此认定当前状态。preference（个人偏好）只帮助判断本人关注什么、倾向怎样处理，忽略无关的表达偏好，不能当作事实、指派或授权。以本批消息核实进展和责任归属。"
-    ));
+    // Keep the archived exchange unchanged. Only the observer instructions
+    // and the now-explicit peer alias differ in this unmentioned message.
+    let prompt = include_str!("../focus.txt");
+    assert_eq!(
+        sha256(prompt),
+        "78231535b50a19b762fa68257793b63e0fe7f9531f487a52dc973a9909ff50b8"
+    );
+    expected[0]["content"] = json!(prompt);
+    let mut watch = parse(s(&expected[1]["content"])).unwrap();
+    assert_eq!(watch["incoming"][0]["from"], 1);
+    watch["incoming"][0]["from"] = json!("peer1");
+    expected[1]["content"] = json!(watch.to_string());
     assert_eq!(h.requests.lock().unwrap()[1]["messages"], expected);
     let page = call(&mut v, "agent.focusList", json!({"day":"","offset":0}));
     assert_eq!(items(&page["items"]).len(), 1);
