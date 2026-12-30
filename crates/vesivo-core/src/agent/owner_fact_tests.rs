@@ -92,6 +92,189 @@ fn a_missing_personal_fact_is_asked_privately_before_drafting_and_never_authoriz
 }
 
 #[test]
+fn a_short_fact_answer_resolves_a_rephrased_group_question_before_manual_review() {
+    let question = "今天网络有限速吗？";
+    let repeated = "今天网络有没有限速？";
+    for (custom, note) in [(false, "没有"), (true, "没有限速")] {
+        let (dir, h, mut v) = setup();
+        automatic(&mut v);
+        if custom {
+            let mut p = policy(&v);
+            p["chatId"] = json!(GROUP);
+            call(&mut v, "agent.policy.save", p);
+        }
+        assert_eq!(
+            yes(&v.policy(&v.active_key().unwrap(), GROUP).unwrap()["draftOnly"]),
+            !custom
+        );
+        h.decide(answer(
+            &json!({"fact":question,"suggestions":["有限速",note]}).to_string(),
+        ));
+        h.feed(
+            &mut v,
+            merged(
+                incoming(
+                    GROUP,
+                    "om_network",
+                    "@_user_1 @_user_2 两位老师，今天网络有限速吗？网速很慢。",
+                ),
+                &json!({"mentionOpenIds":[OWNER,"ou_second"],"mentionRefs":[
+                {"key":"@_user_1","openId":OWNER},{"key":"@_user_2","openId":"ou_second"}]}),
+            ),
+        );
+        let asked = pending(&v, &h);
+        call(&mut v, "tasks.inbox", respond(&asked, note));
+        drop(v);
+        let mut v = restore(&dir, &h);
+        grounded(&h, "answered", "ownerNote", note, "今天没有限速");
+        h.push(answer(
+            &json!({"fact":repeated,"suggestions":["有，确实限速了","没有限速"]}).to_string(),
+        ));
+        h.push(answer("今天没有限速。是哪些网站比较慢？"));
+        v.agent_tick().unwrap();
+        assert_eq!((h.checks(), h.count(), h.writes()), (2, 2, 0));
+        let a = approval(&v);
+        assert_eq!(a["arguments"]["text"], "今天没有限速。是哪些网站比较慢？");
+        assert_eq!(a["arguments"]["parentMessageId"], "om_network");
+        assert_eq!(first(&v)["usage"]["modelCalls"], 5);
+        let writers = h.requests.lock().unwrap();
+        let check = h.decision_requests.lock().unwrap();
+        let review = h.fact_requests.lock().unwrap();
+        assert_eq!(review.len(), 1);
+        assert!(input(&check[0]).get("answeredFact").is_none());
+        for req in [&check[1], &writers[0], &writers[1], &review[0]] {
+            let data = input(req);
+            assert_eq!(data["answeredFact"], true);
+            assert_eq!(data["ownerQuestion"], question);
+            assert_eq!(data["ownerNote"], note);
+            assert!(!data.to_string().contains("确实限速了"));
+            assert!(data.get("suggestions").is_none());
+        }
+        assert_eq!(input(&writers[1])["proposedFactQuestion"], repeated);
+        assert_eq!(writers[0]["tools"], writers[1]["tools"]);
+        assert_eq!(items(&writers[1]["tools"]).len(), 1);
+        assert!(input(&review[0]).get("proposedFactQuestion").is_none());
+        assert!(
+            !v.a_context(s(&asked["taskId"]))
+                .unwrap()
+                .to_string()
+                .contains(repeated)
+        );
+    }
+}
+
+#[test]
+fn a_fact_recheck_is_bounded_and_cannot_silence_a_new_gap_or_bypass_review() {
+    for outcome in [
+        "new_fact",
+        "unsupported_draft",
+        "unchecked",
+        "partial",
+        "redraft",
+    ] {
+        let (_dir, h, mut v) = setup();
+        automatic(&mut v);
+        h.decide(answer(r#"{"fact":"你去现场了吗？"}"#));
+        h.feed(
+            &mut v,
+            incoming(PERSON, "om_site", "去现场了吗？见到小林了吗？"),
+        );
+        let asked = pending(&v, &h);
+        let note = if outcome == "partial" {
+            "去了。上周去的。"
+        } else {
+            "去了"
+        };
+        call(&mut v, "tasks.inbox", respond(&asked, note));
+        let quote = if outcome == "partial" {
+            "去了。"
+        } else {
+            note
+        };
+        let proof =
+            answer(&json!({"basis":"answered","facts":[proof("ownerNote",quote)]}).to_string());
+        if outcome != "unchecked" {
+            h.decide(proof.clone());
+        }
+        if outcome == "redraft" {
+            h.push(answer(r#"{"skip":true}"#));
+            v.agent_tick().unwrap();
+            let failed = first(&v);
+            call(&mut v, "tasks.inbox", inbox_choice(&failed, "redraft", ""));
+            h.decide(proof);
+        }
+        let gap = answer(r#"{"fact":"你见到小林了吗？","suggestions":["见到了","没见到"]}"#);
+        h.push(gap.clone());
+        match outcome {
+            "new_fact" => h.push(gap),
+            "unsupported_draft" => {
+                h.push(answer("去了，也见到小林了。"));
+                audit(&h, gap);
+            }
+            _ => (),
+        }
+        v.agent_tick().unwrap();
+        let second = pending(&v, &h);
+        assert_eq!(second["question"], "你见到小林了吗？");
+        assert_eq!(second["suggestions"], json!(["见到了", "没见到"]));
+        assert_eq!(
+            h.count(),
+            if matches!(outcome, "unchecked" | "partial") {
+                1
+            } else {
+                2
+            }
+        );
+        assert_eq!(
+            h.fact_requests.lock().unwrap().len(),
+            usize::from(outcome == "unsupported_draft")
+        );
+        assert_eq!(
+            v.agent_task(s(&asked["taskId"])).unwrap()["ownerNote"],
+            note
+        );
+    }
+}
+
+#[test]
+fn a_failed_fact_recheck_reuses_the_image_without_approving_or_sending() {
+    for failure in ["network", "rate_limit", "deadline"] {
+        let (_dir, h, mut v) = setup();
+        automatic(&mut v);
+        h.decide(answer(r#"{"fact":"是你本人拍的吗？"}"#));
+        h.feed(&mut v, json!({"messageId":"om_photo","chatId":PERSON,"msgType":"post",
+        "richText":"[图片] 这张是你拍的吗？","imageKeys":["img_fixture"],"sender":{"type":"user","id":PEER}}));
+        let t = pending(&v, &h);
+        let reads = h.image_reads.lock().unwrap().len();
+        h.decide(answer(
+            r#"{"basis":"answered","facts":[{"source":"ownerNote","quote":"不是"}]}"#,
+        ));
+        h.push(answer(r#"{"fact":"你拍的照片吗？"}"#));
+        if failure == "deadline" {
+            let clock = h.clone();
+            *h.before_model_return.lock().unwrap() = Some(Box::new(move || clock.advance(120_000)));
+        } else {
+            h.push(json!({"ok":false,"error":{"kind":failure,"message":"offline"}}));
+        }
+        call(&mut v, "tasks.inbox", respond(&t, "不是"));
+        v.agent_tick().unwrap();
+        assert_eq!(first(&v)["status"], "waiting_owner");
+        assert!(items(&v.agent_snapshot().unwrap()["approvals"]).is_empty());
+        assert_eq!(h.writes(), 0);
+        assert_eq!(h.image_reads.lock().unwrap().len(), reads + 1);
+        let requests = h.requests.lock().unwrap();
+        assert_eq!(items(&requests[0]["images"]).len(), 1);
+        if failure == "deadline" {
+            assert_eq!(requests.len(), 1);
+        } else {
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0]["images"], requests[1]["images"]);
+        }
+        assert!(h.fact_requests.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
 fn the_writer_cannot_smuggle_an_unsupported_affirmation_denial_or_reaction_into_a_reply() {
     for (body, reaction, custom) in [
         ("没去税务呀，咋突然这么问😂", false, false),

@@ -94,7 +94,52 @@ impl Host for Mock {
             if request.is_organization_route() {
                 return Ok(self.review_memories(context, request));
             }
-            // Reply fixtures represent turns that need no owner choice.
+            if context["agent"]["tasks"][0]["source"]["messageIds"] == json!(["om_short_answer"]) {
+                assert!(self.worker.model_allowed(&request));
+                assert_eq!(
+                    self.worker.model_purpose(&request),
+                    Some(crate::protocol::ModelPurpose::Reply)
+                );
+                let data: Value =
+                    serde_json::from_str(request.messages[1].content.as_deref().unwrap()).unwrap();
+                let step = self.calls.load(Ordering::SeqCst);
+                if step > 1 {
+                    assert_eq!(data["answeredFact"], true);
+                    assert_eq!(data["ownerQuestion"], "今天有限速吗？");
+                    assert_eq!(data["ownerNote"], "没有");
+                    assert!(data.get("suggestions").is_none());
+                }
+                if matches!(step, 3 | 4) {
+                    assert_eq!(request.tools.len(), 1);
+                    assert_eq!(request.tools[0].name, "messages_reply");
+                } else {
+                    assert!(request.tools.is_empty());
+                }
+                let content = match step {
+                    1 if request.is_owner_decision() => {
+                        r#"{"fact":"今天有限速吗？","suggestions":["有","没有"]}"#
+                    }
+                    2 if request.is_owner_decision() => {
+                        r#"{"basis":"answered","facts":[{"source":"ownerNote","quote":"没有"}]}"#
+                    }
+                    3 => r#"{"fact":"今天有没有限速？"}"#,
+                    4 if data["proposedFactQuestion"] == "今天有没有限速？" => {
+                        "今天没有限速。"
+                    }
+                    5 if request.is_owner_fact_review()
+                        && data["candidate"] == "今天没有限速。" =>
+                    {
+                        assert!(data.get("proposedFactQuestion").is_none());
+                        r#"{"facts":[{"claim":"今天没有限速","evidence":{"source":"ownerNote","quote":"没有"}}]}"#
+                    }
+                    _ => panic!("unexpected step {step}"),
+                };
+                return Ok(json!({"ok":true,"callId":request.call_id,
+                    "modelFingerprint":request.model_fingerprint,
+                    "message":{"role":"assistant","content":content},
+                    "usage":{"promptTokens":15,"completionTokens":6,"totalTokens":21}}));
+            }
+            // Other reply fixtures represent turns that need no owner choice.
             // Exercise the separately authorized no-tool check before drafting.
             if request.is_owner_decision() || request.is_owner_fact_review() {
                 assert!(self.worker.model_allowed(&request));
@@ -1043,6 +1088,44 @@ fn manual_memory_organization_keeps_one_receipt_across_all_batches() {
     assert!(after["agent"]["memoryOrganization"]["error"].is_null());
     assert_eq!(before["agent"]["memories"], after["agent"]["memories"]);
     assert_eq!(h.host.calls.load(Ordering::SeqCst) as u64, batches);
+}
+
+#[test]
+fn short_answer_recheck_uses_the_native_reply_route_and_stops_for_approval() {
+    let mut h = Harness::with_chat(
+        false,
+        json!({"chatId":CHAT,"chatType":"group","chatMode":"group","name":"合成测试群"}),
+    );
+    let grant = h.prepare_inbox(true);
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(
+        json!({"messageId":"om_short_answer","chatId":CHAT,"msgType":"text",
+            "text":"@_user_1 今天有限速吗？","mentionOpenIds":[OWNER],
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}),
+    );
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    let snapshot = h.core.snapshot().unwrap();
+    let question = &snapshot["agent"]["tasks"][0];
+    assert_eq!(question["questionKind"], "fact");
+    assert_eq!(question["suggestions"][1], "没有");
+    h.send(
+        "tasks.inbox",
+        json!({"action":"answer", "taskId":question["taskId"],
+        "version":question["informationVersion"],"note":question["suggestions"][1]}),
+    );
+    h.core.tick().unwrap();
+    let state = h.core.snapshot().unwrap();
+    let approvals = vesivo_core::items(&state["agent"]["approvals"]);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 5);
+    assert_eq!(state["agent"]["policies"][0]["usage"]["tokens"], 5 * 21);
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0]["status"], "pending");
+    assert_eq!(
+        approvals[0]["arguments"]["parentMessageId"],
+        "om_short_answer"
+    );
+    assert_eq!(approvals[0]["arguments"]["text"], "今天没有限速。");
 }
 
 #[test]

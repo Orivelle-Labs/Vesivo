@@ -46,7 +46,7 @@ enum Assessment {
 pub(super) enum Outcome {
     SuggestNoReply,
     Hold(V),
-    Proceed { personal: bool },
+    Proceed { personal: bool, cited_answer: bool },
 }
 
 // Delegated work can start from a direct owner instruction, a follow-up
@@ -233,6 +233,7 @@ pub(super) fn check_data(service: &Service, t: &V, messages: &V) -> Result<V> {
             "messages",
             "ownerNote",
             "ownerQuestion",
+            "answeredFact",
             "priorOwnerNote",
             "priorOwnerAnswers",
             "previousDraft",
@@ -319,6 +320,7 @@ pub(super) fn assess(t: &V, input: &V, response: &V) -> Result<Outcome> {
             }
             return Ok(Outcome::Proceed {
                 personal: !facts.is_empty(),
+                cited_answer: facts.iter().any(|e| e.cites_answer(t, &data)),
             });
         }
         if let Ok(choice) = reply_choice(response)
@@ -392,6 +394,7 @@ impl Service {
                     "autoRuleId",
                     "ownerReview",
                     "openQuestion",
+                    "factAnswerVersion",
                     "requiresOwnerFact",
                     "suggestions",
                     "questionKind",

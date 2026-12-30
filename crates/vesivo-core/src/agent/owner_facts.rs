@@ -32,6 +32,43 @@ struct Claim {
     evidence: Evidence,
 }
 
+// A private note is an answer only on the turn where the owner submitted it
+// against an actual fact question. A later edit or redraft cannot opt in.
+pub(super) fn answered(t: &V) -> bool {
+    t["factAnswerVersion"].is_i64()
+        && t["factAnswerVersion"] == t["informationVersion"]
+        && is_inbox(t)
+        && t["source"]["type"] == "message"
+        && t["trigger"] == "message"
+        && t["renewedAtMs"].is_i64()
+        && text(&t["ownerQuestion"], 1000)
+        && text(&t["ownerNote"], 1000)
+        && t["rewrite"].is_null()
+        && t["autoRuleId"].is_null()
+        && !human_handling::active(t)
+        && n(&t["usage"]["writes"]) == 0
+}
+
+// A writer can still discover a different missing fact. Reconsider its
+// question once in the original turn, without suggestions or new authority.
+pub(super) fn recheck_question(messages: &V, response: &V) -> Result<Option<V>> {
+    if owner_decision::control(response).is_none() || response.to_string().len() > 32768 {
+        return Ok(None);
+    }
+    let choice = reply_choice(response)?;
+    let Some(question) = choice.get("fact") else {
+        return Ok(None);
+    };
+    let mut data = parse(s(&messages[1]["content"]))?;
+    data["proposedFactQuestion"] = question.clone();
+    let mut input = messages.clone();
+    input[0]["content"] = json!(format!(
+        "{}proposedFactQuestion 是上次拟向本人追问的问题，仅供比对。逐项对照 ownerQuestion 和 ownerNote。若只是对已答事实换了问法，请据实起草并省去无法确认的额外推断。若涉及不同事项、对象、时间或其他必要信息，仍用 fact 询问尚未明确的部分。",
+        s(&messages[0]["content"])
+    ));
+    image_batches::with_context(input, data, &tools(Some("messages_reply"))).map(Some)
+}
+
 pub(super) fn missing(t: &V) -> V {
     let previous = &t["openQuestion"];
     if previous["questionKind"] == "fact" && text(&previous["question"], 1000) {
@@ -41,6 +78,15 @@ pub(super) fn missing(t: &V) -> V {
 }
 
 impl Evidence {
+    pub(super) fn cites_answer(&self, t: &V, data: &V) -> bool {
+        self.source == "ownerNote"
+            && yes(&data["answeredFact"])
+            && answered(t)
+            && data["ownerQuestion"] == t["ownerQuestion"]
+            && data["ownerNote"] == t["ownerNote"]
+            && self.quote.trim() == s(&t["ownerNote"]).trim()
+    }
+
     fn supported(&self, data: &V) -> bool {
         let id = self.source.as_str();
         let value = match id {
@@ -194,6 +240,7 @@ pub(super) fn review_input(data: &V, candidate: &str, reaction: bool) -> Result<
             "now",
             "ownerNote",
             "ownerQuestion",
+            "answeredFact",
             "priorOwnerAnswers",
             "priorOwnerNote",
             "rewriteInstruction",

@@ -287,6 +287,7 @@ impl Service {
             return self.infer_once(t, expected, messages, only, input, None);
         }
         let mut personal = yes(&t["requiresOwnerFact"]);
+        let mut cited_answer = false;
         let mut context = None;
         if owner_decision::required(t, expected, messages) {
             let data = owner_decision::check_data(self, t, messages)?;
@@ -306,13 +307,34 @@ impl Service {
                 owner_decision::Outcome::Hold(choice) => {
                     return Ok(json!({"role":"assistant","content":choice.to_string()}));
                 }
-                owner_decision::Outcome::Proceed { personal: required } => personal = required,
+                owner_decision::Outcome::Proceed {
+                    personal: required,
+                    cited_answer: cited,
+                } => {
+                    personal = required;
+                    cited_answer = cited;
+                }
             }
             context = Some(data);
         }
         let draft = reply_draft(t, expected);
         let requirement = context.is_some().then_some(personal && !draft);
-        let message = self.infer_once(t, expected, messages, only, input, requirement)?;
+        let mut message = self.infer_once(t, expected, messages, only, input, requirement)?;
+        // Only an initial, review-only draft with an exact owner citation can
+        // reconsider a fact question. Reuse the same attachment input and
+        // ledger. The replacement still needs the independent review below.
+        if cited_answer
+            && draft
+            && only == Some("messages_reply")
+            && let Some(recheck) = owner_facts::recheck_question(messages, &message)?
+        {
+            match self.infer_once(t, expected, &recheck, only, input, None) {
+                // The original combined input already succeeded. Do not
+                // repartition it and repeat the whole turn for this extra pass.
+                Err(e) if e.kind == "image_size" => return Ok(message),
+                result => message = result?,
+            }
+        }
         // Audit before any tool is queued, including a later reply after a
         // document lookup. Never put a rejected candidate in durable context.
         let candidates = owner_facts::candidates(&message, draft)?;
