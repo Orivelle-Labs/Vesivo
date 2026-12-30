@@ -24,8 +24,8 @@ const groups=[
   ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs inbox/mention_settings.rs inbox/poll/mentions.rs topic.rs','inbox::tests'],
   ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
   ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs','agent::tests'],
-  ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs','agent::tests'],
-  ['学习','agent/learning.mjs','learning.rs learning/batches.rs learning/conversation.rs learning/knowledge.rs learning/events.rs learning/images.rs learning/experience.rs learning/review.rs learning/dedup.rs agent/learning_jobs.rs agent/memory_migration.rs agent/organization.rs agent/organization/model.rs agent/organization/jobs.rs ^worker/organization.rs','agent::tests::learning_tests, agent::organization, worker::organization::tests, worker::model_tests, agent::tests'],
+  ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs agent/owner_decision.rs agent/owner_facts.rs agent/human_handling.rs','agent::tests'],
+  ['学习','agent/learning.mjs','learning.rs learning/batches.rs learning/conversation.rs learning/knowledge.rs learning/handling.rs learning/events.rs learning/images.rs learning/experience.rs learning/review.rs learning/dedup.rs agent/learning_jobs.rs agent/memory_migration.rs agent/organization.rs agent/organization/model.rs agent/organization/jobs.rs ^worker/organization.rs','agent::tests::learning_tests, agent::organization, worker::organization::tests, worker::model_tests, agent::tests'],
   ['群关注','agent/focus.mjs','focus.rs ^focus_notification.rs','agent::tests::focus_tests, agent::tests'],
 ].map(([name,old,implementation,tests])=>({name,old:old.split(' ').map(n=>'src/'+n),
   implementation:implementation.split(' ').map(x=>x.startsWith('@')?worker+x.slice(1):x.startsWith('^')?'src-tauri/src/'+x.slice(1):core+x),tests}));

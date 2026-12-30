@@ -12,6 +12,7 @@ import { FeishuCli } from '../../../src/cli/adapter.js';
 import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
 import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
 import { focusRecoveryFixture } from './focus-recovery-flow.mjs';
+import { humanHandlingFixture } from './human-handling-flow.mjs';
 import { memorySuggestionsFixture } from './memory-suggestions-flow.mjs';
 import { topicFixture, checkTopicDirectory } from './topic-directory-flow.mjs';
 
@@ -224,6 +225,7 @@ try {
   let queuedDraft;
   let focusRecovery;
   let reactionReview;
+  let personalReview;
   let topicHistory;
   let reauthorizations=0;
   const reactionScope='im:message.reactions:read';
@@ -257,6 +259,8 @@ try {
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
     if (topicHistory && ['data.messages','data.topics','reading.mentions'].includes(request.method)) return local(topicHistory(request));
     if (reactionReview && ['snapshot','approvals.decide','tasks.inbox'].includes(request.method)) return local(reactionReview(request));
+    const personalData=personalReview?.reply(request);
+    if (personalData!==undefined) return local(personalData);
     // The archived JS service predates reactions. Project the native grant
     // without changing its saved scopes or opening a real authorization URL.
     if (request.method==='connection.authorizeTools' && request.params.capabilities.includes('reactions')) {
@@ -1564,6 +1568,10 @@ try {
     await page.locator('.vo').waitFor();
     reactionReview=undefined;
   }
+  personalReview=humanHandlingFixture(page,work,groupNotice,notice.taskId);
+  await personalReview.check(nav);
+  personalReview=undefined;
+  assert.deepEqual([sends.length,modelRequests.length],[1,6]);
   viewAttached=true;
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);

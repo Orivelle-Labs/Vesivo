@@ -7,7 +7,7 @@ export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'draft
   | {kind:'policy';chatId:string};
 type Recovery = {target:'review-model'|'policy'|'settings'|'directory'|'overview'|'connection'; label:string};
 type Review = {
-  kind: 'progress' | 'unknown' | 'owner' | 'check-reply' | 'broadcast' | 'question' | 'recheck' | 'redraft' | 'retry' | 'pending' | 'model';
+  kind: 'progress' | 'unknown' | 'owner' | 'human' | 'check-reply' | 'broadcast' | 'question' | 'recheck' | 'redraft' | 'retry' | 'pending' | 'model';
   label: string;
   prompt: string;
   recovery?: Recovery;
@@ -196,7 +196,7 @@ export function progressLabel(t?: ConversationTask) {
 }
 
 export function canRequestDraft(t?: ConversationTask, policy?: AgentPolicy) {
-  if (!t || !conversationTask(t) || !['waiting_owner','waiting_information','failed'].includes(t.status) && t.pauseSource!=='reply_declined'
+  if (!t || !conversationTask(t) || t.humanReplied || !['waiting_owner','waiting_information','failed'].includes(t.status) && t.pauseSource!=='reply_declined'
     || t.pendingCalls?.some(call=>!replyTool((call as {name?:string})?.name))) return false;
   return !!policy?.draftOnly || t.businessKey.startsWith('focus-reply:')
     || !!policy?.actions?.includes('reply');
@@ -252,6 +252,12 @@ function modelReview(s:ClientSnapshot, now:number, chat?:Chat, p?:AgentPolicy):R
   return blocked('待授权',reason+'，请重新确认全局模型授权。','review-model','审阅授权');
 }
 
+// Assistance can pass through a question or a draft with the original
+// recommendation still attached. Only these two states replace that UI.
+function handlingReview(t:ConversationTask) {
+  return t.status==='waiting_owner' && (t.ownerReview==='human' || t.ownerReview==='handling');
+}
+
 function reviewFor(t: ConversationTask, policy:AgentPolicy|undefined, chat:Chat|undefined, now:number, snapshot?:ClientSnapshot): Review {
   if (t.status === 'unknown') return {kind:'unknown',label:'待核对',prompt:'上次操作的结果还不确定。'};
   const progress = progressLabel(t);
@@ -259,6 +265,11 @@ function reviewFor(t: ConversationTask, policy:AgentPolicy|undefined, chat:Chat|
     const details = attachmentProgress(t);
     return {kind:'progress',label:progress,prompt:progress === '处理中'
       ? details || '正在处理，来信会保留到处理完成。' : progress + '，尚未发送。' + details};
+  }
+  if (handlingReview(t) && t.humanHandling) {
+    if (t.ownerReview==='handling') return {kind:'human',label:'你在处理',prompt:t.humanReplied?'已回复，事项仍待处理':'你已接手，事项仍待处理'};
+    const required=t.humanHandling.necessity==='required';
+    return {kind:'human',label:required?'需你处理':'建议你处理',prompt:required?'需要你亲自处理':'建议你亲自处理'};
   }
   // Two old clients used the same marker for a new private follow-up
   // and a prior turn that the owner's unquoted message might have answered.
@@ -363,6 +374,7 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
     // Approval and task pages can refresh in different frames. A retired
     // turn must not regain an editable draft from an older approval page.
     if (!matchingTopic(approval,task,byChatId.get(approval.chatId)) || (task?.question?.trim() && replyTool(approval.toolName))
+        || task && (handlingReview(task) || task.humanReplied)
         || task?.bodyDeleted || task?.mergedInto || task?.handledClosed || task?.pauseSource==='takeover'
         || task && (['cancelled','completed','unknown'].includes(task.status)
           || task.chatId !== approval.chatId

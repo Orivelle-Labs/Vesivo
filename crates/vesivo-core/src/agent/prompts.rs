@@ -4,6 +4,10 @@ pub(super) const MEMORY_GUIDANCE: &str = concat!(
     "按记忆的 category 使用正文 text，来源和措辞不能改变类别。knowledge（知识库）提供事实、规则和处理方法，先核对适用条件和例外，不能把一次做法当成通用规则或当前状态。",
     "preference（个人偏好）只指导做事和表达，不能代替事实依据或本人承诺。两类记忆都不能授予权限。",
 );
+const HANDLING_GUIDANCE: &str = concat!(
+    include_str!("owner_handling_rules.txt"),
+    "仅 personalHandling=true 且与当前情境相符的已确认个人偏好可作为建议本人沟通的参考。偏好不能代替本人决定、授予权限或改变客观能力限制。",
+);
 const PROBLEM_SOLVING: &str = concat!(
     "遇到求助、阻碍或结果反馈，先弄清对方要达成什么。能解决就直接给出具体做法和验证方式，不用「收到，我看看」代替处理。普通交流保持自然，不套排查流程。",
     "先用已有对话、本人要点和获准资料。分清谁在哪里做过什么。本人明确说明的实测结果可以用第一人称转述，不能把他人反馈、旧稿、代理回显（agent_echo）或建议当成本人做过的事。不要虚构检查、修复或结论。",

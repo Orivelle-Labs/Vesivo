@@ -843,6 +843,58 @@ function decisionFixture(t,question={}) {
   return {client,initial,draft,calls,view:()=>render(client.queue.decisions[0])};
 }
 
+test('handling displays only the private explanation and binds assistance to the current item, even in auto mode',async t=>{
+  const humanHandling={kind:'physicalAction',necessity:'required',summary:'现场检查工位设备',reason:'请亲自核对实物。'};
+  const {client,initial,draft,calls,view}=decisionFixture(t,{ownerReview:'human',humanHandling,question:undefined});
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/需要你亲自处理.*现场检查工位设备.*请亲自核对实物。.*无需处理.*我已处理.*辅助起草.*我来处理/s);
+  assert.doesNotMatch(shown,/确认发送|<textarea|这次我回复|表示理解|建议方向|无需回复/);
+  assert.deepEqual(calls,[]);
+  ui.beginTracking();
+  assert.equal(ui.title.value,humanHandling.summary);
+  await ui.act('track');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'track',note:humanHandling.summary}]);
+  const assist=view().ui;
+  await assist.act('redraft');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'redraft',note:''}]);
+  client.decisionNotes[client.queue.decisions[0].key]='  请对方提供设备编号  ';
+  await view().ui.act('answer');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'answer',note:'请对方提供设备编号'}]);
+  await view().ui.act('takeover');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'takeover',note:''}]);
+  const after=structuredClone(initial);
+  Object.assign(after.agent.tasks[0],{ownerReview:'handling',humanReplied:true,informationVersion:4});
+  client.snapshot=after;
+  const pending=view();
+  const accepted=await pending.html();
+  assert.match(accepted,/已回复，事项仍待处理.*转为任务.*无需处理.*我已处理/s);
+  assert.doesNotMatch(accepted,/辅助起草|我来处理|补充要点|确认发送/);
+  await pending.ui.act('takeover');
+  await pending.ui.act('redraft');
+  await pending.ui.act('handled');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,version:4,action:'handled',note:''}]]);
+});
+
+test('a recommendation beyond the first task page is still actionable without resuming a conversation-wide handoff',async t=>{
+  const humanHandling={kind:'personalExpression',necessity:'recommended',summary:'💬'.repeat(100),reason:'请本人回应 <b>原话</b>。'};
+  const {client,initial,draft,calls,view}=decisionFixture(t,{ownerReview:'human',humanHandling,question:undefined});
+  const state=structuredClone(initial);
+  state.agent.extraDecisions=state.agent.tasks.splice(0);
+  state.agent.policies[0].takenOver=state.chats[0].takenOver=true;
+  client.snapshot=state;
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/建议你亲自处理.*请本人回应 &lt;b&gt;原话&lt;\/b&gt;。/s);
+  assert.doesNotMatch(shown,/辅助起草|补充要点|恢复代理|确认发送/);
+  await ui.act('redraft');
+  assert.deepEqual(calls,[]);
+  ui.beginTracking();
+  assert.equal(ui.title.value,'💬'.repeat(56));
+  await ui.act('track');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'track',note:ui.title.value}]]);
+});
+
 test('a suggested direction requests one draft without prefilling an answer or approving a send',async t=>{
   const {client,initial,draft,calls,view}=decisionFixture(t);
   client.snapshot={...initial,runtime:{...initial.runtime,paused:true}};

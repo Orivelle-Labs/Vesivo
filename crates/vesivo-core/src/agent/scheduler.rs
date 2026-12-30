@@ -184,6 +184,8 @@ impl Service {
                         "suggestions",
                         "renewedAtMs",
                         "ownerReview",
+                        "humanHandling",
+                        "humanReplied",
                         "cloudDocuments",
                         "mentionsAll",
                     ],
@@ -696,7 +698,7 @@ impl Service {
     fn run_steps(&mut self, initial: &V) -> Result<()> {
         let mut t = initial.clone();
         let id = s(&initial["taskId"]);
-        if text(&t["question"], 1000) {
+        if text(&t["question"], 1000) || human_handling::held(&t) {
             // A restart, policy change or generic resume is not an answer.
             t["status"] = json!("waiting_owner");
             remove(&mut t, &["autoRuleId"]);
@@ -822,10 +824,19 @@ impl Service {
             let delegated = owner_decision::delegated(&t) || is_inbox(&t) && t["trigger"] == "due";
             if draft || is_inbox(&t) && t["trigger"] == "message" || delegated {
                 let choice = reply_choice(&message)?;
+                if choice["basis"] == "humanRequired" {
+                    return self.suggest_human(&mut t, &choice);
+                }
                 // A request to compose or revise is not an answer. This also
                 // lets the writer stop when it discovers another open choice.
                 if owner_decision::is_question(&choice) {
                     return self.ask_owner(&mut t, &choice);
+                }
+                if human_handling::active(&t) && !choice.is_null() {
+                    // A skipped or emoji-only response cannot address an
+                    // explicit request for help writing, or close the work.
+                    self.agent_tx(|| self.return_to_human(&mut t, true))?;
+                    return self.changed();
                 }
                 check(
                     !delegated || choice.is_null(),
@@ -1005,6 +1016,11 @@ impl Service {
                         "imageFollowUps",
                         "cloudGeneration","cloudSources","cloudDocuments",
                         "incoming",
+                        "humanHandling",
+                        "humanAssistance",
+                        "humanAccepted",
+                        "humanFollowUps",
+                        "humanReplied",
                         "ownerNote",
                         "openQuestion",
                         "requiresOwnerFact",

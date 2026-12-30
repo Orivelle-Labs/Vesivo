@@ -142,7 +142,7 @@ export interface MethodMap {
   'tasks.get': {taskId:string};
   'tasks.capture': {title?:string;chatId:string;messageId:string};
   'tasks.handled': {action:'close';chatId:string} | {action:'clear'} | {action:'undo';changeId:string};
-  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'replied'|'dismiss'|'takeover'|'save'|'track';note:string};
+  'tasks.inbox': {taskId:string;version:number;action:'answer'|'redraft'|'replied'|'dismiss'|'takeover'|'save'|'track'|'handled';note:string};
   'tasks.work': {offset?:number;limit?:number};
   'tasks.list': {offset?:number;limit?:number};
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};

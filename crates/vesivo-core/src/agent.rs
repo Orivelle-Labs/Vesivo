@@ -12,6 +12,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 mod schema;
 use schema::*;
+mod human_handling;
 mod owner_decision;
 mod owner_facts;
 mod policy;

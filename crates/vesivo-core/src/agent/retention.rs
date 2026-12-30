@@ -39,6 +39,7 @@ impl Retained {
             &task["imageSources"],
             &task["cloudSources"],
             &task["imageFollowUps"],
+            &task["humanFollowUps"],
             &task["result"]["evidence"]["messageIds"],
             &task["review"]["sourceIds"],
         ] {

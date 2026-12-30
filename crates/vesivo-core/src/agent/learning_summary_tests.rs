@@ -252,6 +252,61 @@ fn conversation_summary_accepts_an_empty_answer_or_only_an_owner_preference() {
 }
 
 #[test]
+fn personal_handling_in_a_selection_needs_complete_owner_quotes_and_survives_only_unchanged_text() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let first = "项目交接我来当面谈。";
+    let second = "我会亲自沟通人员调整。";
+    let peer = "你能跟他们谈谈吗？";
+    let mut messages = [
+        incoming(GROUP, "om_q", peer),
+        mine("om_owner1", first),
+        mine("om_owner2", second),
+    ];
+    h.advance(31_000);
+    for (i, m) in messages.iter_mut().enumerate() {
+        m["chatId"] = json!(GROUP);
+        m["createTimeMs"] = json!(h.now() - 1000 + i as i64 * 100);
+    }
+    h.incoming.lock().unwrap().extend(messages);
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    v.read_window(s(&grant), GROUP).unwrap();
+    let preview = call(
+        &mut v,
+        "data.messages",
+        json!({"chatId":GROUP,"summary":{"mode":"topic"}}),
+    );
+    let choice = chosen(&preview, &[0, 1, 2]);
+    let personal = json!({"category":"preference","indices":[2,1],
+        "text":"项目人员变动时提醒我亲自沟通。","handlingProof":[second,first]});
+    let entries = summarize(
+        &mut v,
+        &h,
+        &choice,
+        json!({"notes":[
+            merged(personal.clone(), &json!({"indices":[0,1],"handlingProof":[peer,first]})),
+            merged(personal.clone(), &json!({"handlingProof":["亲自沟通人员调整。",first]})),
+            personal
+        ]}),
+    );
+    assert_eq!(items(&entries).len(), 1);
+    let id = &entries[0]["memoryId"];
+    assert_eq!(quotes(&mut v, id), json!([first, second]));
+    assert_eq!(
+        v.proposals(&account, None).unwrap()[0]["source"]["personalHandling"],
+        true
+    );
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"action":"confirm","memoryId":id,"category":"preference","text":"简要说明安排。"}),
+    );
+    let saved = &v.memories(&account).unwrap()[0];
+    assert!(saved["source"].get("personalHandling").is_none());
+    assert!(task_memory(saved).get("personalHandling").is_none());
+}
+
+#[test]
 fn conversation_summary_skips_only_misattributed_preferences() {
     for (source, indices) in [
         ("peer", json!([0])),

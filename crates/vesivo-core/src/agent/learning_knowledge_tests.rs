@@ -23,6 +23,73 @@ fn proposals(v: &Service) -> Vec<V> {
 }
 
 #[test]
+fn personal_handling_needs_two_different_requests_and_explicit_owner_confirmation() {
+    let first = "这次争议我亲自和双方谈。";
+    let second = "这件分歧我会当面协调。";
+    let text = "团队成员发生争议时，优先提醒我亲自沟通。";
+    for same_request in [true, false] {
+        let (_dir, h, mut v) = setup();
+        enable(&mut v);
+        ingest(
+            &mut v,
+            &h,
+            vec![
+                incoming(GROUP, "om_a", "关于值班安排的争议怎么处理？"),
+                merged(mine("om_first", first), &json!({"parentId":"om_a"})),
+                incoming(GROUP, "om_b", "关于分工的争议你怎么看？"),
+                merged(
+                    mine("om_second", second),
+                    &json!({"parentId":if same_request {"om_a"} else {"om_b"}}),
+                ),
+            ],
+        );
+        let preference = json!({"category":"preference","text":text,"indices":[1,0],
+                                "handlingProof":[second,first],"conflict":false});
+        let ordinary = json!({"category":"preference","text":"答复以短句为主。","indices":[0],"conflict":false});
+        next(&mut v, &h, &json!({"notes":[
+            merged(preference.clone(), &json!({"text":"单次接手","indices":[0],"handlingProof":[first]})),
+            merged(preference.clone(), &json!({"text":"伪造原话","handlingProof":[second,"我会转交给同事。"]})),
+            merged(preference.clone(), &json!({"text":"重复同一回复","indices":[0,0],"handlingProof":[first,first]})),
+            preference,ordinary
+        ]}).to_string());
+        let account = v.active_key().unwrap();
+        let notes = proposals(&v);
+        assert_eq!(notes.len(), if same_request { 1 } else { 2 }, "{notes:?}");
+        assert!(notes.last().unwrap()["source"]["personalHandling"].is_null());
+        assert!(v.memories(&account).unwrap().is_empty());
+        assert_eq!((h.count(), h.writes()), (1, 0));
+        if same_request {
+            continue;
+        }
+        let pending = &notes[0];
+        assert_eq!(pending["text"], text);
+        assert_eq!(pending["source"]["personalHandling"], true);
+        assert_eq!(
+            pending["source"]["messageIds"],
+            json!(["om_second", "om_first"])
+        );
+        assert!(!pending.to_string().contains("handlingProof"));
+        assert!(!pending.to_string().contains(first));
+        assert!(learning::model_note(pending, text)["personalHandling"].is_null());
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":pending["memoryId"]}),
+        );
+        let approved = &v.memories(&account).unwrap()[0];
+        assert_eq!(approved["allowedChatIds"], json!([GROUP]));
+        assert!(learning::applicable(vec![approved.clone()], PERSON, NOW).is_empty());
+        assert_eq!(
+            learning::model_note(approved, text),
+            json!({"category":"preference","text":text,"personalHandling":true})
+        );
+        assert_eq!(task_memory(approved)["personalHandling"], true);
+        assert!(learning::model_note(approved, "截短")["personalHandling"].is_null());
+        assert!(task_memory(approved)["source"].get("messageIds").is_none());
+    }
+}
+
+#[test]
 fn only_a_matching_frozen_existing_note_can_receive_an_update_offer() {
     for (index, edit, offer) in [(0, false, true), (0, true, false), (9, false, false)] {
         let (_dir, h, mut v) = setup();

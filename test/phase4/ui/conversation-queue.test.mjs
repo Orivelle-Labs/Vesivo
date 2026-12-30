@@ -457,6 +457,31 @@ test('a real question, a first draft, a discarded draft and an unknown result ar
   assert.equal(review({question:'旧问题'},'unknown').kind,'unknown');
 });
 
+test('personal handling holds one turn through takeover and a verified reply without hiding requested assistance', () => {
+  const humanHandling={kind:'physicalAction',necessity:'required',summary:'现场查验设备',reason:'需要在场核对实物。'};
+  const item=job('onsite','waiting_owner',{humanHandling,ownerReview:'human'});
+  const second=job('other','waiting_owner',{question:'几点开会？'});
+  const stale=approval(item.taskId);
+  const queue=conversationQueue([item,second],[stale]);
+  assert.equal(queue.count,1);
+  assert.equal(queue.replies.length,0);
+  assert.deepEqual(queue.conversations[0].issues.map(i=>i.review.kind),['human','question']);
+  assert.equal(noReplyDecision(queue.decisions[0]),undefined);
+  const view=patch=>conversationQueue([{...item,...patch}],[stale]).all[0];
+  assert.equal(view({}).review.prompt,'需要你亲自处理');
+  assert.equal(view({humanHandling:{...humanHandling,necessity:'recommended'}}).review.prompt,'建议你亲自处理');
+  const handling=view({ownerReview:'handling',humanReplied:true});
+  assert.equal(handling.review.prompt,'已回复，事项仍待处理');
+  assert.equal(canRequestDraft(handling.task,{draftOnly:true}),false);
+  assert.equal(view({ownerReview:undefined,question:'几点过去？'}).review.kind,'question');
+  assert.equal(view({ownerReview:undefined}).approval,stale);
+  assert.equal(view({status:'unknown'}).review.kind,'unknown');
+  const done=conversationQueue([{...item,status:'completed'}],[]);
+  assert.equal(done.count,0);
+  assert.equal(done.done.length,1);
+  assert.equal(done.done[0].task.humanHandling,undefined);
+});
+
 test('only current model options are offered and stale approvals cannot replace a question', () => {
   const question = job('release','waiting_owner',{question:'什么时候可以上线？', incoming:'有两项还没测完，怎么安排？'});
   const status=(t,draftOnly)=>conversationQueue([t],[],[],[{chatId:t.chatId,draftOnly}]).decisions[0].review.label;

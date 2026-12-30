@@ -8,7 +8,7 @@ import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
 import { approvalFields, dateLabel, toolLabels } from '../agent';
-const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; topicName?:string; messageCount?:number; redraft?: boolean; canClose?:boolean }>();
+const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; topicName?:string; messageCount?:number; redraft?: boolean; canClose?:boolean; assisted?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
 const busy = computed(() => client.busyFor('chat', props.approval));
@@ -195,6 +195,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || busy"/>
     <p v-else class="vs-preserve-text vc-review">{{ body }}</p>
     <p v-if="suffix" class="vs-field-help">{{ suffix }}</p>
+    <p v-if="assisted" class="assisted-hint">确认发送后，这件事仍会保留在「待处理」。</p>
     <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
     <div v-if="!revising && approval.previousDraft" class="revision-result" role="status">
       <span>{{redo ? '已恢复原稿' : '已按要求改写'}}</span>
@@ -217,8 +218,8 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       </div>
     </form>
     <div v-else class="draft-actions">
-      <button v-if="canClose" class="plain" type="button" title="本轮由你自行回复，不影响后续来信" :disabled="busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>这次我回复</button>
-      <button v-if="canClose" class="plain" type="button" title="结束本轮处理，不发消息" :disabled="busy || !canDecide" @click="emit('dismiss')">无需回复</button>
+      <button v-if="canClose" class="plain" type="button" :title="assisted?'放弃草稿，保留在待处理':'本轮由你自行回复，不影响后续来信'" :disabled="busy || !canDecide" @click="emit('takeover')"><Icon name="hand"/>{{assisted?'由我处理':'这次我回复'}}</button>
+      <button v-if="canClose" class="plain" type="button" title="结束本轮处理，不发消息" :disabled="busy || !canDecide" @click="emit('dismiss')">{{assisted?'无需处理':'无需回复'}}</button>
       <button v-if="!canClose" class="plain" type="button" :disabled="busy || !canDecide" @click="decide('reject')">放弃草稿</button>
       <span class="spacer"></span>
       <button v-if="redraft" ref="rewriteButton" class="plain rewrite-action" type="button" :disabled="!canRewrite" @click="startRewrite"><Icon name="edit"/>按要求改写</button>

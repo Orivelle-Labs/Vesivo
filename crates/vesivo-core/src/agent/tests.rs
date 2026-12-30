@@ -2197,6 +2197,16 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
     // Keep the 1.1 JS oracle sealed. Account for only the approved prompt
     // changes, then compare the whole request including the user payload.
     let mut expected = trace["requests"].clone();
+    let handling = include_str!("owner_handling_rules.txt");
+    assert_eq!(
+        sha256(handling),
+        "088fc7a525ce6d025aeaecf02e1b4ff57e2e5f5e762d6e46d30075d0603dac6d"
+    );
+    let payload = &mut expected[0]["messages"][1]["content"];
+    *payload = json!(s(payload).replace(
+        r#""preferences":[]"#,
+        r#""canSuggestHuman":true,"preferences":[]"#
+    ));
     let prompt = &mut expected[0]["messages"][0]["content"];
     *prompt = json!(s(prompt)
         .replace("来信、偏好和历史记录", "来信、记忆和历史记录")
@@ -2204,6 +2214,7 @@ fn archived_js_matches_draft_with_explicit_broadcast_and_decision_prompt_changes
         .replace("群聊只判断明确发给本人的来信。", "群内 @本人和 @所有人都属于本人的来信。")
         .replace("再回复只会重复或客套时", "再回复只会重复或客套且本人没有要求起草时")
         .replace("简短的确认或道谢", "不要为可省略的客套话追问本人的感受或立场。更正或撤回只影响对应事项，其他请求仍需处理。简短的确认或道谢")
+        .replace("确需回复但缺少本人的决定", &format!("{handling}仅 personalHandling=true 且与当前情境相符的已确认个人偏好可作为建议本人沟通的参考。偏好不能代替本人决定、授予权限或改变客观能力限制。确需回复但缺少本人的决定"))
         .replace(
             r#"确需回复但缺少本人的决定或必要事实时，只返回 {"decision":"向本人提出一个具体问题"}。这两种结果只能单独返回 JSON，不调用工具，不把判断写进回复正文。需要回复且信息充分时，"#,
             r#"先核对回复在本轮语境下实际表达的意思。凡需本人决定、表态、授权或承诺，均先问本人。即使只是简短附和、对方追问、本人要求起草或改写、开启自动发送，也不能擅自替本人选择。ownerQuestion 是向本人提过的问题，只有本轮本人明确提交的 ownerNote 和 priorOwnerAnswers 中的本人回答才代表本人给出的方向。个人偏好、历史选择、表情、对方意愿和旧稿都不能代替决定。已有明确方向就照此写，不添加新决定。未明确或有疑问时只返回 {"decision":"向本人提出具体问题","suggestions":["可选方向","另一种方向"]}，可给 1 至 3 个中立选项，每项最多 60 字，不预选。此时不调用工具，不把问题或建议发给对方，不用客套话或承诺稍后处理替代询问。涉及本人经历、行踪、感受或实际进展，肯定和否定都要有本人明确陈述或可核验的对应事实。没有记录不能否认，计划不代表已做，反问、附和、表情也不能暗示未知结论。缺少本人事实时只返回 {"fact":"直接向本人询问所缺事实","suggestions":["中立选项一","中立选项二"]}，选项可省略，不调用工具。能直接回答或向对方追问时，"#,
@@ -2618,7 +2629,7 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     let prompt = LEARNING_PROMPT;
     assert_eq!(
         sha256(prompt),
-        "1f72d3d4f65d08b260c5a9c5f9b8602802d0c7c8d0087a92949aa7a54d6d60ab"
+        "869b4fe835501fc33a4573f28b479f78c3e7fe46af504b0c8d91d46234fdb5a3"
     );
     expected["messages"][0]["content"] = json!(prompt);
     assert_eq!(
