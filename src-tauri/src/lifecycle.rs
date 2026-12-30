@@ -89,6 +89,34 @@ pub fn show_pending(app: &tauri::AppHandle, count: u32) {
     *state.pending.lock().unwrap_or_else(|e| e.into_inner()) = applied.then_some(count);
 }
 
+#[cfg(target_os = "macos")]
+fn replay_badge(pending: &Mutex<Option<u32>>, mut set: impl FnMut(Option<String>)) {
+    // A suppressed label can still be cached by AppKit as the current label.
+    // Release the lock before calling AppKit, which can reenter the app.
+    let current = *pending.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(count) = current {
+        set(None);
+        if count > 0 {
+            set(badge(count));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_dock_badge(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // The count may have changed while the system was asking for permission.
+        if let Some(state) = handle.try_state::<TrayState>()
+            && let Some(window) = handle.get_webview_window("main")
+        {
+            replay_badge(&state.pending, |label| {
+                let _ = window.set_badge_label(label);
+            });
+        }
+    });
+}
+
 #[cfg(windows)]
 pub fn show_pending(app: &tauri::AppHandle, count: u32) {
     tray_windows::update(app, tray_windows::Change::Pending(count));
@@ -684,6 +712,29 @@ pub fn close_all_isolated_auth(app: &tauri::AppHandle) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn permission_callback_replays_the_current_count_even_if_the_label_was_cached() {
+        let pending = Mutex::new(None);
+        let redraw = || {
+            let mut labels = vec![];
+            replay_badge(&pending, |label| {
+                assert!(pending.try_lock().is_ok());
+                labels.push(label);
+            });
+            labels
+        };
+        assert!(redraw().is_empty());
+        *pending.lock().unwrap() = Some(2);
+        assert_eq!(redraw(), [None, Some("2".into())]);
+        *pending.lock().unwrap() = Some(3);
+        assert_eq!(redraw(), [None, Some("3".into())]);
+        *pending.lock().unwrap() = Some(100);
+        assert_eq!(redraw(), [None, Some("99+".into())]);
+        *pending.lock().unwrap() = Some(0);
+        assert_eq!(redraw(), [None]);
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
