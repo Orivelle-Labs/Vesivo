@@ -526,7 +526,6 @@ impl Service {
                             "question",
                             "questionKind",
                             "suggestions",
-                            "noReplyOption",
                             "ownerReview",
                             "ownerNote",
                             "openQuestion",

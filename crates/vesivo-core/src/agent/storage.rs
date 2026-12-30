@@ -300,8 +300,8 @@ impl Service {
                 }
                 dirty = true;
             }
-            // Retire stale buttons copied from the old prompt without
-            // rerunning inference, changing a draft or accepting a choice.
+            // Replace outdated question controls without rerunning inference,
+            // changing a draft or accepting a choice.
             if !unknown
                 && is_inbox(&t)
                 && t["status"] == "waiting_owner"
@@ -310,7 +310,7 @@ impl Service {
                 && t["ownerReview"].is_null()
                 && t["rewrite"].is_null()
                 && items(&t["pendingCalls"]).is_empty()
-                && owner_decision::repair_template(&mut t)
+                && owner_decision::repair_question(&mut t)
             {
                 inc(&mut t, "informationVersion", 1);
                 dirty = true;

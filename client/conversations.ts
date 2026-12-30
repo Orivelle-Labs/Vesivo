@@ -191,6 +191,7 @@ export function progressLabel(t?: ConversationTask) {
   if (!t || (t.status !== 'queued' && t.status !== 'running')) return '';
   if (t.rewriting) return t.status === 'queued' ? '等待改写' : '正在按要求改写草稿';
   if (t.renewedAtMs && !t.hasPendingCalls && !t.pendingCalls?.length) {
+    if (t.canReconsiderReply) return t.status === 'queued' ? '等待判断是否需要回复' : '正在判断是否需要回复';
     return t.status === 'queued' ? '等待起草' : '正在生成草稿';
   }
   return '处理中';

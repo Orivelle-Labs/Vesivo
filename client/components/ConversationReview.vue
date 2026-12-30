@@ -33,10 +33,9 @@ const handling = computed(() => task.value?.ownerReview==='handling');
 const question = computed(() => review.value?.kind === 'question');
 const fact = computed(() => question.value && task.value?.questionKind === 'fact');
 const reconsider = computed(() => question.value && !fact.value && task.value?.canReconsiderReply);
-const silentChoice = computed(() => reconsider.value ? task.value?.noReplyOption?.trim() : undefined);
 const choices = computed(() => question.value
-  ? replyDirections(task.value).filter(choice => choice !== '其他' && choice !== '其它' && choice !== silentChoice.value) : []);
-const hasChoices = computed(() => choices.value.length > 0 || !!silentChoice.value);
+  ? replyDirections(task.value).filter(choice => choice !== '其他' && choice !== '其它') : []);
+const hasChoices = computed(() => choices.value.length > 0);
 const choiceLabel = computed(() => fact.value ? '实际情况' : '建议方向');
 const notePlaceholder = computed(() => {
   if (!question.value) return '写下希望回复的要点（选填）';
@@ -98,7 +97,7 @@ async function confirmReaction(event: MouseEvent) {
 const resumeDraft = computed(() => takenOver.value && !!policy.value?.takenOver && draftable.value && task.value?.ownerReview==='owner_speaking'
   && task.value.status==='waiting_owner' && task.value.informationVersion!==undefined);
 const hasNote = computed(() => !!client.decisionNotes[props.item.key]?.trim());
-const quick = computed(() => props.inCard && client.quickNoReply(props.item));
+const quick = computed(() => client.quickNoReply(props.item));
 const details = ref(false);
 const checkReply = computed(() => review.value?.kind==='check-reply');
 const canClose = computed(()=>task.value?.businessKey.startsWith('inbox:') || task.value?.businessKey.startsWith('focus-reply:'));
@@ -183,7 +182,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
     </div>
   </form>
   <div v-else-if="submitting || review?.kind==='progress'" class="done drafting" role="status">
-    <Icon name="spark"/>{{submitting ? '正在提交起草请求，尚未发送。' : review?.prompt}}
+    <Icon name="spark"/>{{submitting ? (reconsider ? '正在提交决定，尚未发送。' : '正在提交起草请求，尚未发送。') : review?.prompt}}
   </div>
   <article v-else-if="reaction" class="draft reaction-draft" aria-label="表情回应">
     <div class="editor-title">
@@ -208,21 +207,22 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
   <ApprovalCard v-else-if="approval" ref="draftCard" :key="item.key" :approval="approval" inline :in-card="inCard" :recipient="recipient" :message-count="count" :topic-name="topicName" :assisted="!!task?.humanHandling"
     v-model:edit="client.replyEdits[item.key]" :redraft="canDraft" :can-close="canClose"
     @redraft="act('redraft')" @dismiss="act('dismiss')" @takeover="act('takeover')" @track="beginTracking"/>
-  <article v-else-if="quick" class="skip-review">
+  <article v-else-if="quick && (inCard || !editing)" class="skip-review">
     <div class="skip-row">
       <strong><Icon name="spark"/>{{review?.prompt}}</strong>
       <div class="skip-actions">
-        <button type="button" class="plain" :aria-expanded="details" @click="details=!details">{{details?'收起详情':'查看详情'}}</button>
+        <button v-if="inCard" type="button" class="plain" :aria-expanded="details" @click="details=!details">{{details?'收起详情':'查看详情'}}</button>
         <button type="button" class="primary" title="结束本轮处理，不发送消息"
           :disabled="busy" @click="client.confirmNoReply(item)"><Icon name="check"/>确认无需回复</button>
       </div>
     </div>
-    <template v-if="details">
+    <template v-if="overview || details">
       <p class="vs-field-help">确认后，{{scope}}会标记为已处理，不会发送回复。</p>
       <div class="draft-actions">
         <button type="button" class="plain" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>这次我回复</button>
         <button v-if="canClose" type="button" class="plain" :disabled="busy || !client.feishuReady" @click="beginTracking"><Icon name="addTask"/>转为任务</button>
         <span class="spacer"></span>
+        <button v-if="overview && canDraft" type="button" class="plain" :disabled="busy" @click="toggleNote"><Icon name="edit"/>补充要点</button>
         <button v-if="canDraft" type="button" class="plain" :disabled="busy || !running" @click="act('redraft')"><Icon name="spark"/>起草回复</button>
       </div>
     </template>
@@ -253,8 +253,6 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
         <span v-if="!inCard">{{choiceLabel}}</span>
         <button v-for="choice in choices" :key="choice" type="button" class="choice"
           :disabled="busy || !running" @click="act('answer', choice)">{{ choice }}</button>
-        <button v-if="silentChoice" type="button" class="choice" title="结束本轮，不起草也不发送消息"
-          :disabled="busy" @click="act('dismiss')">{{silentChoice}} · 无需回复</button>
         <button type="button" class="choice" :aria-expanded="editing" :disabled="busy" @click="toggleNote">其他</button>
       </div>
       <textarea v-if="editing" ref="noteEditor" v-model="client.decisionNotes[item.key]" aria-label="补充信息"
@@ -271,7 +269,7 @@ async function act(action:'answer'|'dismiss'|'redraft'|'replied'|'takeover'|'tra
       <div v-else class="draft-actions">
         <button v-if="checkReply" class="plain" :title="'将'+scope+'标为已回复，不发送消息'" :disabled="busy" @click="act('replied')"><Icon name="check"/>我已回复</button>
         <button v-else class="plain" :title="task.humanHandling?'停止辅助起草，保留在待处理':scope+'由你自行回复，不影响后续来信'" :disabled="busy" @click="act('takeover')"><Icon name="hand"/>{{task.humanHandling?'由我处理':'这次我回复'}}</button>
-        <button v-if="!silentChoice || !canDraft" class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="busy" @click="act('dismiss')">{{task.humanHandling?'无需处理':'无需回复'}}</button>
+        <button class="plain" :title="'结束'+scope+'的处理，不发送消息'" :disabled="busy" @click="act('dismiss')">{{task.humanHandling?'无需处理':'无需回复'}}</button>
         <span class="spacer"></span>
         <ModelReviewAction v-if="review.recovery && (!overview || review.recovery.target!=='overview')" :item="item"/>
         <button v-else-if="resumeDraft" class="primary"

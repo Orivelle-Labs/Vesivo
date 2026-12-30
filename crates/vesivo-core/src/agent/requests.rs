@@ -931,7 +931,6 @@ impl Service {
                 "question",
                 "questionKind",
                 "suggestions",
-                "noReplyOption",
                 "decisionAnswerVersion",
                 "autoRuleId",
             ],

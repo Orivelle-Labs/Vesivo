@@ -138,24 +138,11 @@ pub(super) fn reply_choice(m: &V) -> Result<V> {
     let v = parse(&raw).map_err(|_| err())?;
     // Older models may still ask a question without offering options.
     let skip = v == json!({"skip":true}) || v == json!({"skip":true,"reactionResolved":true});
-    let silent = v.get("noReplyOption");
-    let decision = (text(&v["decision"], 1000)
-        && fields(&v, &["decision"], &["suggestions", "noReplyOption"]).is_ok()
-        || text(&v["fact"], 1000) && fields(&v, &["fact"], &["suggestions"]).is_ok())
-        && silent.is_none_or(|label| {
-            let label = s(label).trim();
-            !label.is_empty()
-                && label.chars().count() <= 60
-                && !label.chars().any(char::is_control)
-                && !matches!(label, "其他" | "其它")
-                && items(&v["suggestions"])
-                    .iter()
-                    .all(|x| s(x).trim() != label)
-        })
-        && v.get("suggestions").is_none_or(|options| {
-            !items(options).is_empty()
-                && list(options, |x| text(x, 240), 3 - usize::from(silent.is_some()))
-        });
+    let decision = ["decision", "fact"]
+        .into_iter()
+        .any(|field| text(&v[field], 1000) && fields(&v, &[field], &["suggestions"]).is_ok())
+        && v.get("suggestions")
+            .is_none_or(|options| !items(options).is_empty() && list(options, |x| text(x, 240), 3));
     let reaction = reaction_type(&v["reaction"]) && fields(&v, &["reaction"], &[]).is_ok();
     let human = v["basis"] == "humanRequired"
         && serde_json::from_str::<HumanChoice>(&raw).is_ok_and(|choice| choice.valid());
@@ -631,11 +618,11 @@ fn draft_context(
     let (intent, guidance) = if t["rewrite"].is_object() {
         ("按本人本次修改要求改写一条待确认的回复。",
          "current=true 是本轮来信。previousDraft 是当前草稿，可能有误，只作为待修改的正文。ownerNote 是本人本次修改要求或最新回答，在内容和指代上优先于旧稿、先前要点 priorOwnerNote 和个人偏好。若有 rewriteInstruction，请结合原修改要求和最新回答。按要求修正事实、人物和语气，保留有依据且未要求改动的内容。可表达本人明确给出的安排，不擅自加人、日期或承诺。正文不复述修改要求、解释过程或添加代回复标识。".to_owned())
-    } else if owner_decision::decision_answer(t) {
+    } else if owner_decision::decision_answer(t) && yes(&t["mentionsAll"]) {
         (
             "本人回答了你的问题，请重新判断是否需要回信。",
             format!(
-                "{GUIDANCE}ownerNote 表示本人对 ownerQuestion 的决定。若对方只要求有意者回应且本人不参与，或本人选择不回应，整轮也没有别的待办，返回 {{\"skip\":true}}。不擅自把选择写成对外声明。本人决定在此报名、对方直接等本人答复、要求全员回执或本人要求告知时，按实际决定起草。"
+                "{GUIDANCE}ownerNote 是本人对 ownerQuestion 的决定。若本人不参加、无需回执且整轮没有其他待办，返回 {{\"skip\":true}}。需要在此报名、对方等本人答复或本人要求转告时，按实际决定起草。"
             ),
         )
     } else if t["renewedAtMs"].is_i64() {
@@ -1324,6 +1311,7 @@ mod tests {
             r#"{"decision":"问题","suggestions":["  "]}"#,
             r#"{"decision":"问题","suggestions":["一"],"send":true}"#,
             r#"{"fact":"去过了吗？","noReplyOption":"没去"}"#,
+            r#"{"decision":"报名吗？","suggestions":["报名"],"noReplyOption":"不报名"}"#,
             r#"{"decision":"报名吗？","suggestions":["报名","不报名"],"noReplyOption":" 不报名 "}"#,
             r#"{"decision":"报名吗？","suggestions":["一","二","三"],"noReplyOption":"不报名"}"#,
             r#"{"decision":"报名吗？","noReplyOption":" "}"#,
