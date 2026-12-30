@@ -1,6 +1,6 @@
 //! Only the interactive desktop owns notifications. Keep WinRT and shell
 //! calls off the snapshot reader and out of the Feishu service.
-use super::{BODY, Event, TITLE, event, running};
+use super::{Event, event, running, wording};
 use ::windows::{
     Data::Xml::Dom::XmlDocument,
     Foundation::{DateTime, IReference, PropertyValue},
@@ -48,11 +48,12 @@ fn now() -> i64 {
     ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64
 }
 
-fn toast() -> WinResult<ToastNotification> {
+fn toast(kind: Event) -> WinResult<ToastNotification> {
     // There are no user-controlled substitutions, launch arguments or links.
     let document = XmlDocument::new()?;
+    let (title, body) = wording(kind);
     document.LoadXml(&HSTRING::from(format!(
-        r#"<toast duration="short"><visual><binding template="ToastGeneric"><text>{TITLE}</text><text>{BODY}</text></binding></visual></toast>"#
+        r#"<toast duration="short"><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual></toast>"#
     )))?;
     let item = ToastNotification::CreateToastNotification(&document)?;
     item.SetGroup(&GROUP.into())?;
@@ -70,16 +71,19 @@ fn toast() -> WinResult<ToastNotification> {
 // A request can inspect the OS setting. It never displays a toast or
 // changes the user's choice. The in-app feed is independent of delivery.
 fn can_show(kind: Event, installed: bool, setting: Option<NotificationSetting>) -> bool {
-    installed && kind == Event::Urgent && setting == Some(NotificationSetting::Enabled)
+    installed
+        && matches!(kind, Event::Urgent | Event::Delegation)
+        && setting == Some(NotificationSetting::Enabled)
 }
 
-fn account(s: &Value) -> Option<u64> {
+fn account(s: &Value, delegation: bool) -> Option<u64> {
     if s["connection"]["identityState"] != "verified"
         || !running(s)
-        || !s["agent"]["focus"]["rules"]
-            .as_array()?
-            .iter()
-            .any(|rule| rule["active"] == true && rule["notify"] == true)
+        || !delegation
+            && !s["agent"]["focus"]["rules"]
+                .as_array()?
+                .iter()
+                .any(|rule| rule["active"] == true && rule["notify"] == true)
     {
         return None;
     }
@@ -96,6 +100,7 @@ fn account(s: &Value) -> Option<u64> {
 
 #[derive(Default)]
 struct Queue {
+    delegation: bool,
     account: Option<u64>,
     generation: u64,
     pending: Option<Event>,
@@ -108,14 +113,18 @@ impl Queue {
         if self.stopping {
             return false;
         }
-        let next = account(snapshot);
+        let kind = event(snapshot);
+        if matches!(kind, Some(Event::Delegation | Event::Urgent)) {
+            self.delegation = kind == Some(Event::Delegation);
+        }
+        let next = account(snapshot, self.delegation);
         if self.account != next {
             self.account = next;
             self.generation = self.generation.wrapping_add(1);
             self.pending = None;
             self.clear = true;
         }
-        if let Some(kind) = event(snapshot)
+        if let Some(kind) = kind
             && (kind == Event::Request || self.account.is_some())
             && self.pending != Some(Event::Urgent)
         {
@@ -245,7 +254,7 @@ fn dispatch(queue: Arc<Mutex<Queue>>, rx: Receiver<()>) {
         if installed
             && let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&id)
             && can_show(kind, installed, notifier.Setting().ok())
-            && let Ok(item) = toast()
+            && let Ok(item) = toast(kind)
             // Recheck after the potentially slow COM calls. A logout, pause
             // or account switch cancels even an event already in flight.
             && queue.lock().is_ok_and(|state| state.current(generation))

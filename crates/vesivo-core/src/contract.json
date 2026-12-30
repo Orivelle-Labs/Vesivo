@@ -250,6 +250,25 @@
       "entries",
       "changeId"
     ],
+    "tasks.deleteCompleted": [
+      "workVersion",
+      "taskIds",
+      "selection",
+      "selectionDigest"
+    ],
+    "tasks.delegate": [
+      "action",
+      "instruction",
+      "chatId",
+      "messageId",
+      "focusItemId",
+      "sourceTaskId",
+      "suggestionId",
+      "taskId",
+      "version",
+      "text",
+      "note"
+    ],
     "tasks.create": [
       "chatId",
       "title",

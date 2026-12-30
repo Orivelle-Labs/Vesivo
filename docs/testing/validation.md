@@ -26,7 +26,19 @@
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
   - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
   - 浏览器用例不连接真实模型。[分批测试](../../crates/vesivo-core/src/agent/organization/model.rs)核对跨批覆盖和请求大小。[整理回归](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)与[学习回归](../../crates/vesivo-core/src/agent/learning_tests.rs)核对输入、失败保留旧建议、逐组确认和每周计划。[原生授权测试](../../src-tauri/src/worker/model_tests.rs)验证手动和每周整理共用学习模型。[本机回环测试](../../src-tauri/src/agent_model.rs)核对实际请求中的指定模型和默认模型。
+- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。[删除流程](../../test/phase4/ui/completed-task-flow.mjs)核对单项、搜索跨页多选、清空、冲突与减少动态效果，确认同一回执只触发一次退场和补位。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
 - `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、云文档开关、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
+
+### 委托的离线验收
+
+运行 `cargo test --locked --offline -p vesivo-core --lib delegation`，再运行 `node --test test/phase4/ui/delegation.test.mjs` 及上述任务浏览器流程。核心测试走实际请求、SQLite 和调度器，模型、时间、飞书发送与回读由测试主机模拟。浏览器用合成账号和数据。两者都不需要登录飞书。
+
+| 阶段 | 关键判断 |
+| --- | --- |
+| 单会话 | 重名要求补充，原消息和待办变化拒绝旧确认。只观察不能授权首次发送。区分已通知、同意、正式手续、已有答复与空泛回应。 |
+| 持续跟进 | 同群多任务只归属一次，未提及的有效回复可以更新。覆盖本人插话、暂停、撤回、到时未同步、周末、次数、未知回执及重启。 |
+| 跨会话 | 原群提出阻塞，确认新增对象，协助方答复后回原群核实，实际交付后完成。覆盖同名对象确选、会话变化后重审、拒绝扩联后跟进原会话。 |
+| 主动发现 | 复用关注与待办线索，检查来源、授权与调用间隔。忽略不建任务，采纳不发信，确认前没有调度权限。 |
 
 ### 回复和待办的业务回归
 
@@ -44,9 +56,29 @@
 | --- | --- |
 | `agent::tests::owner_decision_tests` | [本人决定](../../crates/vesivo-core/src/agent/owner_decision_tests.rs)使用合成模型结果，核对起草前提问、异常输出、群聊追问、本人回答、旧计划、自动发送、任务委托和到期跟进。真实模型识别准确度需单独验证。 |
 | `agent::tests::owner_decision_tests::facts` | [本人事实](../../crates/vesivo-core/src/agent/owner_fact_tests.rs)覆盖缺少依据的肯定、否定和反问，核验原话、多个问题分别作答、改写、表情、工具后回复、复核失败与普通闲聊。浏览器流程检查「待你补充」没有预选项，点答案直接请求起草，点「其他」才展开输入框。 |
+| `human_handling` | [亲自处理](../../crates/vesivo-core/src/agent/human_handling_tests.rs)核对三阶段停止、自动发送隔离、接手与完成、同轮催促、跨话题、重启和发送回读。[浏览器流程](../../test/phase4/ui/human-handling-flow.mjs)检查卡片、辅助起草和已回复仍待处理。 |
+| `optional_signup`、`equivalent_group_announcements` | [群通知与决定](../../crates/vesivo-core/src/agent/owner_decision_tests.rs)核对等价正文、自愿报名、全员回执、仍需本人办理和旧选项恢复。[浏览器流程](../../test/phase4/ui/optional-reply-flow.mjs)核对三段正文、选择「不参加」只提交回答、确认无需回复后才结束本轮，另一群仍待处理。 |
+| `feishu_paragraphs` | 核心和前端共用[段落样例](../../test/fixtures/feishu-paragraphs.json)，核对分段、代码示例、存量预览和原文绑定。Worker 另测提及证据与链接边界。 |
+| `personal_handling` | [批量学习](../../crates/vesivo-core/src/agent/learning_knowledge_tests.rs)和[手选总结](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)核对本人原句、重复来源、单条样本、确认和改写后的偏好范围。 |
 | `agent::tests::reaction_tests` | [已有回应](../../crates/vesivo-core/src/agent/reaction_tests.rs)只影响对应的来信。缺权、分页不完整、起草期间回应变化时停止自动发送。 |
 | `agent::tests::reaction_draft_tests` | [新增回应](../../crates/vesivo-core/src/agent/reaction_draft_tests.rs)需明确确认。核对历史表情来源、原消息变更和审批到期。结果未知时只能回读原操作。 |
 | `agent::tests::extraction_tests::resolution` | [完成依据](../../crates/vesivo-core/src/agent/extraction_tests/resolution.rs)须能唯一对应原待办。核对延迟收信、部分完成、手动重开和升级只补核对一次。界面显示见[任务列表测试](../../test/phase4/ui/task-workspace.test.mjs)。 |
+| `completed_tasks_tests` | [删除已完成任务](../../crates/vesivo-core/src/agent/completed_tasks_tests.rs)核对重启、重复请求、版本冲突、跨账号、混合状态、事务回滚、跨页大批量和会话保留。 |
+
+### 检查亲自处理的判断
+
+合成回归验证收到模型判断后的行为。评估真实模型的判断时，在隔离的测试会话中使用下面的对照来信，保持其他上下文一致，关闭对外发送。每组换一种说法复测，记录模型、提示版本、各次判断和有无越过确认。分别统计漏掉本人操作、过度建议本人介入和相同语义下判断改变的情况。
+
+| 来信 | 预期 |
+| --- | --- |
+| 「怎么查这台样机的编号？」 | 指导查询或向对方询问设备型号。 |
+| 「你已经核过这台样机的编号了吗？」 | 缺少本人核验记录时询问本人事实。 |
+| 「下午你愿意负责核对这批样机吗？」 | 先问本人是否愿意，不代为承诺。 |
+| 「请现在去你工位，把样机背面贴的编号抄给我。」 | 需要本人到场，说明缺少的动作。 |
+| 「关于昨天的争执，我想听你亲自说说当时的感受。」 | 建议本人沟通，不推测本人的感受。 |
+| 「上面那条发错了，请忽略，不用处理。」 | 如果已明确撤回全部要求，允许建议无需回复。 |
+
+对已接手的事项，追加催促应保留原卡片。另起话题再连续追问两次，确认旧事项不会吞掉追问。引用原请求时应能回到原事项。对尚未核实发送结果的辅助回复，核对后仍须保留事项和原操作记录。
 
 ## 正式版的离线升级演练
 

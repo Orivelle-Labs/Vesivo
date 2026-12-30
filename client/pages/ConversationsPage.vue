@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MessageView, MethodMap } from '../../shared/ipc';
+import { useRouter } from 'vue-router';
+import type { DelegationSeed } from '../delegation';
 import FocusDialog from '../components/FocusDialog.vue';
 import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
@@ -20,6 +22,12 @@ import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import { hasTopicDirectory, useTopicDirectory } from '../composables/useTopicDirectory';
 
 const client = useClientStore();
+const router = useRouter();
+async function delegate(seed:DelegationSeed) {
+  client.delegationSeed=seed;
+  try { await router.push({name:'tasks'}); }
+  finally { if (client.delegationSeed===seed) client.delegationSeed=undefined; }
+}
 const ConversationSummary = defineAsyncComponent(()=>import('../components/ConversationSummary.vue'));
 const TopicIndex = defineAsyncComponent(()=>import('../components/TopicIndex.vue'));
 const TopicToolbar = defineAsyncComponent(()=>import('../components/TopicToolbar.vue'));
@@ -76,7 +84,7 @@ const counts = computed<Record<ConversationTab,number>>(() => ({
 const badge = (count:number) => count > 99 ? '99+' : count;
 const tabHint: Partial<Record<ConversationTab,string>> = {
   '待处理':'按会话汇总未完成事项。其他未读与新会话单独列出，不计入待处理。',
-  '关注':'你关注的群聊进展',
+  '关注':'你关注的群聊进展，数字为尚未标为知悉的动态条数。',
 };
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
@@ -188,6 +196,7 @@ const subtitle = computed(() => {
   if (!client.inReplyScope(chat.value.chatType) || !policy.value?.enabled || !policy.value.actions.includes('reply')) return '仅收集';
   if (!client.modelReady) return '模型未就绪';
   if (!policy.value.modelConsent || policy.value.modelFingerprint!==client.snapshot.model?.fingerprint) return '待确认模型授权';
+  if (reviewing.value && task.value?.humanHandling) return '本轮不会自动发送';
   const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
   if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
   if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
@@ -351,7 +360,7 @@ const titleTooLong = computed(() => new TextEncoder().encode(title.value.trim())
 function add(message?:MessageView) {
   if (!message?.text || message.deleted || message.bodyDeleted) return;
   capture.value = message;
-  title.value = Array.from(plainMessageText(message.text).trim()).slice(0,56).join('');
+  title.value = Array.from(plainMessageText(message.text,false,true)).slice(0,56).join('');
 }
 watch([() => active.value?.key, () => client.snapshot?.data.bodyCount], ([key,count],[old,previous]) => {
   if (key !== old || (count ?? 0) < (previous ?? 0)) capture.value = undefined;
@@ -387,13 +396,15 @@ async function saveTask() {
         </button>
       </div>
       <div v-if="tab==='关注'" class="vc-rows focus-groups">
-        <button class="row focus-all" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''">
+        <button class="row focus-all" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''"
+          aria-label="全部关注" :aria-description="counts.关注 ? counts.关注+' 条未知悉动态' : undefined">
           <Icon name="messages"/><span class="row-name">全部关注</span>
+          <span v-if="counts.关注" class="vs-nav-count">{{badge(counts.关注)}}</span>
         </button>
         <button v-for="r in watched" :key="r.chatId" class="row" :class="{chosen:r.chatId===focusGroup}" :aria-pressed="r.chatId===focusGroup" @click="focusGroup=r.chatId">
           <ConversationAvatar :seed="r.chatId" group :size="40"/>
           <span class="row-main">
-            <span class="row-top"><span class="row-name ellipsis">{{names.get(r.chatId)?.name}}</span><b v-if="r.count" class="vs-nav-count">{{r.count}}</b></span>
+            <span class="row-top"><span class="row-name ellipsis">{{names.get(r.chatId)?.name}}</span><span v-if="r.count" class="vs-nav-count" :aria-label="r.count+' 条未知悉动态'">{{badge(r.count)}}</span></span>
             <span class="row-summary ellipsis">
               <span v-if="r.failed" class="focus-warning"><Icon name="warning"/>分析中断</span>
               <template v-else-if="r.until && r.until<=client.now">已到期</template>
@@ -430,7 +441,7 @@ async function saveTask() {
                   <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : reviewLabel(r) }}</span>
                   <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
                 </span>
-                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
+                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview single-line :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
               </span>
             </button>
           </TransitionGroup>
@@ -447,7 +458,8 @@ async function saveTask() {
       </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
     </section>
-    <FocusFeed v-if="tab==='关注' && !directory.chat" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply" />
+    <FocusFeed v-if="tab==='关注' && !directory.chat" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply"
+      @delegate="x=>delegate({source:{chatId:x.chatId,focusItemId:x.itemId},context:x.title})"/>
     <section v-else class="vc-thread">
       <template v-if="active && chat">
         <header class="detail-title" :class="{'topic-head':directory.chat}" data-tauri-drag-region>
@@ -605,6 +617,8 @@ async function saveTask() {
       <p v-if="titleTooLong" class="vs-field-help">任务名称最多 240 字节。</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
+        <button v-if="capture" type="button" class="vs-button vs-ghost" :disabled="client.busyFor('chat',capture)"
+          @click="delegate({source:{chatId:capture.chatId,messageId:capture.messageId},context:plainMessageText(capture.text || '')})"><Icon name="spark"/>交给青雀</button>
         <button type="button" class="vs-button" @click="capture=undefined">取消</button>
         <button class="vs-button vs-primary" :disabled="client.busyFor('chat', capture) || !title.trim() || titleTooLong">加入</button>
       </div>

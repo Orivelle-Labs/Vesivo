@@ -12,8 +12,9 @@ use std::{
 mod agent;
 pub use agent::{
     MAX_REPLY_CHARS, MEMORY_ORGANIZATION_PROMPT, OWNER_DECISION_PROMPT, OWNER_FACT_REVIEW_PROMPT,
-    REPLY_REVIEW_BYTES, REPLY_REVIEW_PROMPT, TASK_EXTRACTION_PROMPT, memory_organization_input,
-    memory_organization_weekly_slot, owner_decision_turn, valid_local_task_change,
+    REPLY_REVIEW_BYTES, REPLY_REVIEW_PROMPT, TASK_EXTRACTION_PROMPT, is_delegation_prompt,
+    memory_organization_input, memory_organization_weekly_slot, owner_decision_turn,
+    valid_completed_deletion, valid_delegation_request, valid_local_task_change,
     valid_memory_resolution, valid_reply_text,
 };
 mod diagnostics;
@@ -36,7 +37,7 @@ mod storage;
 mod topic;
 pub use topic::valid as valid_thread_id;
 pub mod vision;
-pub use inbox::reconcile_account_set;
+pub use inbox::{feishu_paragraph_text, reconcile_account_set};
 pub use learning::conversation::{
     SUMMARY_PROMPT, matches_summary_prompt, retired_summary_policy, valid_summary_filter,
     valid_summary_selection,

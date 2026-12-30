@@ -62,6 +62,21 @@ test('topic group modes, simultaneous turns and temporary owner pauses keep each
   assert.equal(conversationQueue([oldTask],[oldReply],[{...chat,chatMode:'group',groupMessageType:'thread'}],[policy],200).replies.length,0);
 });
 
+test('conversation badge counts each pending or unseen focus chat once without adding a pending decision', () => {
+  const rules = [{chatId:'oc_shared',count:2}, {chatId:'oc_focus',count:3}, {chatId:'oc_seen',count:0}];
+  const pending = [job('question','waiting_information',{question:'哪天？'})];
+  const queue = tasks => conversationQueue(tasks, [], [], [], 100, {agent:{focus:{rules}}});
+  assert.equal(queue([]).badgeCount, 2);
+  assert.equal(queue(pending).badgeCount, 2);
+  assert.equal(queue(pending).count, 1);
+  assert.equal(queue([]).all.length, 0);
+  rules[1].count = 0;
+  assert.equal(queue(pending).badgeCount, 1);
+  rules[0].count = 0;
+  assert.equal(queue([]).badgeCount, 0);
+  assert.equal(conversationQueue(pending, []).badgeCount, 1);
+});
+
 test('group pending drafts and owner decisions without counting work, removed bodies or the same approval twice', () => {
   const tasks = [
     job('reply','waiting_owner'), job('action','waiting_owner'), job('question','waiting_information',{question:'哪天？'}),
@@ -248,12 +263,28 @@ test('one handled row per chat retains all turns, even alongside a pending reply
   assert.deepEqual(done[0].records.map(t=>t.taskId),['a3','a2','a1']);
   assert.deepEqual(done[0].records.map(t=>issueThread(done[0],t)),['omt_a','omt_b','']);
   assert.equal(done[0].task.taskId,'a3');
-  assert.equal(done[0].summary,'已忽略 · 第三条');
-  assert.equal(done[1].summary,'已回复 · 合成消息');
+  assert.equal(done[0].summary,'第三条');
+  assert.equal(done[0].task.reason,'已忽略');
+  assert.equal(done[1].summary,'合成消息');
+  assert.equal(done[1].task.reason,'已回复');
   assert.equal(count,1);
   assert.equal(replies[0].task.taskId,'a4');
   const next=conversationQueue([...tasks,job('a5','completed',{updatedAtMs:35})],[]);
   assert.equal(next.done[0].key,done[0].key);
+});
+
+test('handled previews show only the message and keep the outcome in the original record',()=>{
+  const incoming='<p>第一段</p><p>第二段</p>';
+  const {done}=conversationQueue([job('old','cancelled',{reason:'本人确认无需处理',incoming})],[]);
+  assert.equal(done[0].summary,'第一段\n第二段');
+  assert.equal(done[0].records[0].reason,'无需回复');
+  assert.equal(done[0].records[0].incoming,incoming);
+});
+
+test('a handled turn without message text does not show its outcome as a preview',()=>{
+  const {done}=conversationQueue([job('empty','completed',{incoming:undefined})],[]);
+  assert.equal(done[0].summary,'');
+  assert.equal(done[0].task.reason,'已完成');
 });
 
 test('closed chats keep pending work and regain earlier records when a new result arrives',()=>{
@@ -455,6 +486,31 @@ test('a real question, a first draft, a discarded draft and an unknown result ar
   assert.equal(review({pauseSource:'reply_declined'},'paused').kind,'redraft');
   assert.equal(review({hasPendingCalls:true}).kind,'redraft');
   assert.equal(review({question:'旧问题'},'unknown').kind,'unknown');
+});
+
+test('personal handling holds one turn through takeover and a verified reply without hiding requested assistance', () => {
+  const humanHandling={kind:'physicalAction',necessity:'required',summary:'现场查验设备',reason:'需要在场核对实物。'};
+  const item=job('onsite','waiting_owner',{humanHandling,ownerReview:'human'});
+  const second=job('other','waiting_owner',{question:'几点开会？'});
+  const stale=approval(item.taskId);
+  const queue=conversationQueue([item,second],[stale]);
+  assert.equal(queue.count,1);
+  assert.equal(queue.replies.length,0);
+  assert.deepEqual(queue.conversations[0].issues.map(i=>i.review.kind),['human','question']);
+  assert.equal(noReplyDecision(queue.decisions[0]),undefined);
+  const view=patch=>conversationQueue([{...item,...patch}],[stale]).all[0];
+  assert.equal(view({}).review.prompt,'需要你亲自处理');
+  assert.equal(view({humanHandling:{...humanHandling,necessity:'recommended'}}).review.prompt,'建议你亲自处理');
+  const handling=view({ownerReview:'handling',humanReplied:true});
+  assert.equal(handling.review.prompt,'已回复，事项仍待处理');
+  assert.equal(canRequestDraft(handling.task,{draftOnly:true}),false);
+  assert.equal(view({ownerReview:undefined,question:'几点过去？'}).review.kind,'question');
+  assert.equal(view({ownerReview:undefined}).approval,stale);
+  assert.equal(view({status:'unknown'}).review.kind,'unknown');
+  const done=conversationQueue([{...item,status:'completed'}],[]);
+  assert.equal(done.count,0);
+  assert.equal(done.done.length,1);
+  assert.equal(done.done[0].task.humanHandling,undefined);
 });
 
 test('only current model options are offered and stale approvals cannot replace a question', () => {

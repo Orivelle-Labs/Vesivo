@@ -1,0 +1,102 @@
+/* The list, personal tasks and delegations share the same split pane. */
+#vesivo-ui .vt .head h1 {flex:none}
+#vesivo-ui .vt .head .btn {flex:none}
+#vesivo-ui .vt .delegation {
+  --gap:22px; --pad:var(--hpad); --label:13.5px;
+  overflow-wrap:anywhere;container-type:inline-size;
+}
+#vesivo-ui .vt .delegation .details {padding:25px var(--pad)}
+#vesivo-ui .vt .delegation :is(.delegate-heading,.delegate-row,.delegate-person,.delegate-actions,.delegate-hint) {display:flex;align-items:center;gap:9px}
+#vesivo-ui .vt .delegate-heading {margin-bottom:var(--gap);flex-wrap:wrap}
+#vesivo-ui .vt .delegate-heading h2 {font-size:22px;font-weight:630;line-height:1.4;letter-spacing:-.35px}
+#vesivo-ui .vt .delegate-heading .textbtn {margin-right:-4px}
+#vesivo-ui .vt .delegation :is(h3,.delegate-label) {display:block;font-size:var(--label);font-weight:600;line-height:1.5;margin-bottom:9px}
+#vesivo-ui .vt .delegation .details :is(h3,.delegate-label) {margin-top:var(--gap)}
+#vesivo-ui .vt .delegation .copy + .copy {margin-top:4px}
+#vesivo-ui .vt .delegation .vs-input {
+  border:1px solid var(--edge);border-radius:9px;background:var(--paper);color:var(--ink);
+  display:block;width:100%;font-size:14px;line-height:1.7;padding:11px 13px;resize:vertical;min-height:72px;
+}
+#vesivo-ui .vt .delegation .vs-input:focus {border-color:var(--vs-blue);outline:2px solid var(--select)}
+#vesivo-ui .vt .delegate-origin {background:var(--quiet);padding:11px 14px;border-radius:9px;color:var(--body)}
+#vesivo-ui .vt .delegate-origin strong {display:block;font-size:13px;font-weight:560;color:var(--dim);margin-bottom:5px}
+#vesivo-ui .vt .delegate-origin p {max-height:8em;overflow:auto}
+#vesivo-ui .vt .delegation :is(.delegate-hint,small) {font-size:12px;color:var(--sub);font-weight:430;line-height:1.6}
+#vesivo-ui .vt .delegation .delegate-hint {margin-top:10px}
+#vesivo-ui .vt .delegation .delegate-hint[role=alert] {color:var(--gold)}
+#vesivo-ui .vt .delegation .delegate-hint svg {width:14px;height:14px;flex:none;color:var(--vs-blue)}
+#vesivo-ui .vt .delegation .foot .delegate-hint {flex:1 1 175px;margin:0}
+#vesivo-ui .vt .delegate-examples {margin-top:30px}
+#vesivo-ui .vt .delegation .delegate-tools {margin:13px 0 0 -6px;font-size:13px}
+#vesivo-ui .vt .delegate-examples button {
+  display:flex;align-items:flex-start;gap:10px;width:100%;padding:12px 14px;margin-bottom:9px;
+  color:var(--body);text-align:left;border:1px solid var(--edge);border-radius:9px;font-size:14px;line-height:1.6;
+}
+#vesivo-ui .vt .delegate-examples svg {margin-top:3px;flex:none;color:var(--vs-blue);width:16px;height:16px}
+#vesivo-ui .vt .delegation .details .delegate-person {border:1px solid var(--edge);padding:12px;border-radius:9px;width:100%;text-align:left}
+#vesivo-ui .vt .delegation .delegate-person b {font-size:14px;font-weight:570}
+#vesivo-ui .vt .delegation .delegate-person small {display:block;margin-top:2px}
+#vesivo-ui .vt .delegation .delegate-reason {margin-top:4px;font-size:13px;line-height:1.5;color:var(--body)}
+#vesivo-ui .vt .delegation .vs-input + .vs-choice {margin-top:12px}
+#vesivo-ui .vt .delegate-candidates {display:grid;gap:9px;margin:10px 0}
+#vesivo-ui .vt .delegate-candidates .delegate-person[aria-pressed=true] {background:var(--select);border-color:var(--accent)}
+#vesivo-ui .vt .delegation :is(.delegate-candidates,.delegate-examples) button:not(:disabled):hover {background:var(--quiet);border-color:var(--vs-blue)}
+#vesivo-ui .vt .delegate-schedule {
+  padding:14px;background:var(--quiet);border-radius:10px;display:flex;gap:12px;align-items:center;justify-content:space-between;
+  margin-bottom:13px;font-size:12px;color:var(--dim);
+}
+#vesivo-ui .vt .delegate-schedule svg {display:inline-block;width:14px;height:14px;flex:none;vertical-align:-2px;margin-right:4px}
+#vesivo-ui .vt .delegate-schedule strong {display:block;margin-top:3px;color:var(--ink);font-size:14px;font-weight:570}
+#vesivo-ui .vt .delegate-schedule strong.risk {color:var(--gold)}
+#vesivo-ui .vt .delegate-schedule .upcoming:not(:first-child) {border-left:1px solid var(--edge);padding-left:15px}
+#vesivo-ui .vt .delegate-schedule .upcoming strong {color:var(--accent)}
+#vesivo-ui .vt .delegate-history {margin-top:17px}
+#vesivo-ui .vt .delegation .delegate-history .delegate-row h3 {margin:0}
+#vesivo-ui .vt .delegate-history ol {list-style:none;padding-left:6px;margin:14px 0 0}
+#vesivo-ui .vt .delegate-history li {padding:0 0 14px 19px;position:relative}
+#vesivo-ui .vt .delegate-history li:not(:last-child)::before {position:absolute;content:'';inset:9px auto -8px 0;border-left:1px solid var(--edge)}
+#vesivo-ui .vt .delegate-history li::after {position:absolute;content:'';top:6px;left:-3px;border-radius:50%;width:7px;height:7px;background:var(--vs-blue);box-shadow:0 0 0 3px var(--paper)}
+#vesivo-ui .vt .delegate-history li:last-child {padding-bottom:0}
+#vesivo-ui .vt .delegate-history li:last-child::after {background:var(--accent);box-shadow:0 0 0 3px var(--select)}
+#vesivo-ui .vt .delegate-history li .delegate-row {font-size:12px;color:var(--dim);gap:6px;margin-bottom:3px}
+#vesivo-ui .vt .delegate-history li strong {font-weight:560;color:var(--body)}
+#vesivo-ui .vt .delegate-history li time {font-variant-numeric:tabular-nums;white-space:nowrap}
+#vesivo-ui .vt .delegate-review {padding:18px var(--pad);background:var(--quiet);border-top:1px solid var(--edge);overflow:auto;max-height:64%;flex:none}
+#vesivo-ui .vt .delegate-review .delegate-person {margin-bottom:12px}
+#vesivo-ui .vt .delegate-review .delegate-person .pill {margin-left:8px;font-size:11.5px;line-height:21px;vertical-align:1px}
+#vesivo-ui .vt .delegate-actions {margin-top:13px;flex-wrap:wrap}
+#vesivo-ui .vt .delegate-contact {display:flex;align-items:center;gap:8px;min-width:0}
+#vesivo-ui .vt .delegate-contact .vs-choice {flex:1;min-width:0}
+#vesivo-ui .vt .delegate-contact .textbtn {flex:none}
+#vesivo-ui .vt .delegate-actions .textbtn {margin-left:-6px}
+#vesivo-ui .vt .delegate-suggestions {margin:12px 2px 0;padding:10px 12px;color:var(--accent);font-size:13px;border-radius:9px;background:var(--quiet)}
+#vesivo-ui .vt .delegate-suggestions summary {cursor:pointer;font-weight:550}
+#vesivo-ui .vt .delegate-suggestions article {padding-top:12px;overflow-wrap:anywhere}
+#vesivo-ui .vt .delegate-suggestions article + article {margin-top:7px;border-top:1px solid var(--edge)}
+#vesivo-ui .vt .delegate-suggestions h4 {font-size:13.5px;color:var(--ink);font-weight:550}
+#vesivo-ui .vt .delegate-suggestions p {font-size:12px;margin:4px 0;color:var(--sub)}
+#vesivo-ui .vt .delegate-suggestions .textbtn {display:inline-flex;padding-inline:0;margin-right:12px}
+@media (max-height:800px), (max-width:1120px) {
+  #vesivo-ui .vt .delegation {--gap:16px;--label:13px}
+  #vesivo-ui .vt .delegation .details {padding-block:19px}
+  #vesivo-ui .vt .delegate-heading h2 {font-size:20px}
+  #vesivo-ui .vt .delegate-review {padding-block:14px}
+  #vesivo-ui .vt .delegate-actions {margin-top:10px}
+}
+@container (max-width:440px) {
+  #vesivo-ui .vt .delegation .delegate-heading h2 {font-size:18px}
+  #vesivo-ui .vt .delegate-schedule {padding:10px;gap:6px}
+  #vesivo-ui .vt .delegate-schedule strong {font-size:13px}
+  #vesivo-ui .vt .delegate-schedule .upcoming:not(:first-child) {padding-left:8px}
+  #vesivo-ui .vt .delegate-actions .btn {padding-inline:10px;font-size:12px}
+}
+@container (max-width:340px) {
+  #vesivo-ui .vt .delegate-review {max-height:71%}
+  #vesivo-ui .vt .delegate-review textarea.vs-input {min-height:96px}
+}
+@media (max-width:660px) {
+  #vesivo-ui .vt {grid-template-rows:auto minmax(0,1fr)}
+  #vesivo-ui .vt .head {flex-wrap:wrap;padding-block:10px}
+  #vesivo-ui .vt .search {order:1;width:100%;height:32px}
+  #vesivo-ui .vt .head .btn {gap:5px}
+}

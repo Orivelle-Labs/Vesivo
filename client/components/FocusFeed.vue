@@ -14,7 +14,7 @@ import MessageText from './MessageText.vue';
 import Icon from './Icon.vue';
 
 const props=defineProps<{chatId:string}>();
-const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string]}>();
+const emit=defineEmits<{configure:[chatId:string];pending:[chatId:string,taskId?:string];delegate:[item:FocusItem]}>();
 const client=useClientStore();
 const busy = computed(() => client.busyFor('focus', {chatId:props.chatId}));
 const focus=computed(()=>client.snapshot?.agent.focus);
@@ -169,11 +169,11 @@ async function capture(x:FocusItem){
               <DropdownMenuTrigger class="more-actions" aria-label="更多" title="更多"><Icon name="moreh"/></DropdownMenuTrigger>
               <DropdownMenuPortal to="#vesivo-ui">
                 <DropdownMenuContent class="focus-menu" align="end" :side-offset="6" :collision-padding="10" hide-when-detached>
-                  <DropdownMenuItem :disabled="busy" @select="act(x,'track')">
-                    <Icon name="eye"/>{{x.tracking?'停止跟踪':'继续关注'}}
-                  </DropdownMenuItem>
                   <DropdownMenuItem :disabled="busy||client.busyFor('chat',x)" @select="capture(x)">
                     <Icon name="addTask"/>加入任务
+                  </DropdownMenuItem>
+                  <DropdownMenuItem :disabled="busy||client.busyFor('chat',x)" @select="emit('delegate',x)">
+                    <Icon name="spark"/>交给青雀
                   </DropdownMenuItem>
                   <DropdownMenuSeparator/>
                   <DropdownMenuRadioGroup :model-value="x.feedback??''" aria-label="反馈">
@@ -219,6 +219,7 @@ async function capture(x:FocusItem){
               <template v-else>
                 <span v-if="x.seen"><Icon name="check"/>已知悉</span>
                 <button v-else :disabled="busy" @click="act(x,'seen')"><Icon name="check"/>标为知悉</button>
+                <button :disabled="busy" @click="act(x,'track')"><Icon name="eye"/>{{x.tracking?'停止跟踪':'继续关注'}}</button>
                 <span v-if="ownerReplies.has(x.chatId)"><Icon name="hand"/>由你回复</span>
                 <button v-else-if="pendingReply(x)" class="compose" @click="emit('pending',x.chatId,pendingReply(x))"><Icon name="reply"/>查看待处理</button>
                 <button v-else class="compose" :disabled="busy||client.busyFor('chat',x)||!!status||!client.inReplyScope('group')||!focus?.rules.find(r=>r.chatId===x.chatId)?.active"

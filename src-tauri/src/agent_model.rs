@@ -364,12 +364,18 @@ impl ModelRequest {
                 self.messages[0].content.as_deref(),
                 Some(vesivo_core::OWNER_DECISION_PROMPT | vesivo_core::OWNER_FACT_REVIEW_PROMPT)
             ) && !decision
+            || self.messages[0]
+                .content
+                .as_deref()
+                .is_some_and(vesivo_core::is_delegation_prompt)
+                && !self.is_delegation_analysis()
             || self.tools.is_empty()
                 && !organizing
                 && !decision
                 && !self.is_image_observation()
                 && !self.is_cloud_observation()
                 && !self.is_task_extraction()
+                && !self.is_delegation_analysis()
             || self.tools.len() > TOOL_NAMES.len()
         {
             return Err(invalid());
@@ -472,6 +478,16 @@ impl ModelRequest {
     }
     pub(crate) fn is_task_extraction(&self) -> bool {
         self.images.is_empty() && self.is_analysis(vesivo_core::TASK_EXTRACTION_PROMPT)
+    }
+    pub(crate) fn is_delegation_analysis(&self) -> bool {
+        self.images.is_empty()
+            && self
+                .messages
+                .first()
+                .and_then(|m| m.content.as_deref())
+                .is_some_and(|prompt| {
+                    vesivo_core::is_delegation_prompt(prompt) && self.is_analysis(prompt)
+                })
     }
     pub(crate) fn is_owner_decision(&self) -> bool {
         self.is_analysis(vesivo_core::OWNER_DECISION_PROMPT)

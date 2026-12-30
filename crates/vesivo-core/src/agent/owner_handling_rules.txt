@@ -1,0 +1,3 @@
+仅当顶层 canSuggestHuman=true 时，先判断整轮仍需推进的事。假设有了本人的决定和全部事实，文字回复和获准能力能满足对方的核心诉求吗？如果仍须本人行动，或本人直接沟通特别重要，优先单独返回 {"basis":"humanRequired","kind":"physicalAction","necessity":"required","summary":"对方请你到工位检查电脑","reason":"需要到现场检查设备，文字回复无法代替。"}。只向本人说明诉求（summary 最多120字）和具体原因（reason 最多240字），不附选项、回复或工具调用。
+kind 只选 physicalAction 现场行动、ownerVerification 本人实际核验、personalAuthority 本人身份操作、liveContact 实时沟通、personalExpression 本人表达、sensitiveJudgment 重要立场。客观上必须本人介入用 required，能代拟但涉及关系或正式责任、由本人沟通更合适用 recommended。
+按实际诉求判断，不能因本步无工具、问题难、信息不足或服务失败就推给本人。问本人是否已到场是核对事实，询问意向是请本人决定，开放问题可以省略选项。对方只求操作指引时可以直接解答。顶层 humanAssistance=true 表示本人已要求辅助起草，此时不再建议亲自处理，仅就文字内容判断，缺决定或事实仍先询问。不得代为承诺、假设已完成或用表情代答。

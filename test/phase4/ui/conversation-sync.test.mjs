@@ -9,6 +9,7 @@ import { renderToString } from 'vue/server-renderer';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
+import * as agent from '../../../client/agent.ts';
 import * as modelState from '../../../client/model-state.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
@@ -755,7 +756,7 @@ function reviewRenderer(client) {
   const component=componentScript(descriptor,{
     vue:Vue,'../stores/client':{useClientStore:()=>client},'../message-text':messageText,'../revision':revision,
     '../composables/useGrowingTextarea':{useGrowingTextarea},
-    '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,'./ModelReviewAction.vue':stub,
+    '../conversations':conversations,'../agent':agent,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,'./ModelReviewAction.vue':stub,
   });
   const render=Vue.compile(descriptor.template.content);
   return item=>{
@@ -842,6 +843,94 @@ function decisionFixture(t,question={}) {
   client.call=async(method,params)=>{calls.push([method,params]);return true;};
   return {client,initial,draft,calls,view:()=>render(client.queue.decisions[0])};
 }
+
+test('handling displays only the private explanation and binds assistance to the current item, even in auto mode',async t=>{
+  const humanHandling={kind:'physicalAction',necessity:'required',summary:'现场检查工位设备',reason:'请亲自核对实物。'};
+  const {client,initial,draft,calls,view}=decisionFixture(t,{ownerReview:'human',humanHandling,question:undefined});
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/需要你亲自处理.*现场检查工位设备.*请亲自核对实物。.*无需处理.*我已处理.*辅助起草.*我来处理/s);
+  assert.doesNotMatch(shown,/确认发送|<textarea|这次我回复|表示理解|建议方向|无需回复/);
+  assert.deepEqual(calls,[]);
+  ui.beginTracking();
+  assert.equal(ui.title.value,humanHandling.summary);
+  await ui.act('track');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'track',note:humanHandling.summary}]);
+  const assist=view().ui;
+  await assist.act('redraft');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'redraft',note:''}]);
+  client.decisionNotes[client.queue.decisions[0].key]='  请对方提供设备编号  ';
+  await view().ui.act('answer');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'answer',note:'请对方提供设备编号'}]);
+  await view().ui.act('takeover');
+  assert.deepEqual(calls.pop(),['tasks.inbox',{...draft,action:'takeover',note:''}]);
+  const after=structuredClone(initial);
+  Object.assign(after.agent.tasks[0],{ownerReview:'handling',humanReplied:true,informationVersion:4});
+  client.snapshot=after;
+  const pending=view();
+  const accepted=await pending.html();
+  assert.match(accepted,/已回复，事项仍待处理.*转为任务.*无需处理.*我已处理/s);
+  assert.doesNotMatch(accepted,/辅助起草|我来处理|补充要点|确认发送/);
+  await pending.ui.act('takeover');
+  await pending.ui.act('redraft');
+  await pending.ui.act('handled');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,version:4,action:'handled',note:''}]]);
+});
+
+test('a recommendation beyond the first task page is still actionable without resuming a conversation-wide handoff',async t=>{
+  const humanHandling={kind:'personalExpression',necessity:'recommended',summary:'💬'.repeat(100),reason:'请本人回应 <b>原话</b>。'};
+  const {client,initial,draft,calls,view}=decisionFixture(t,{ownerReview:'human',humanHandling,question:undefined});
+  const state=structuredClone(initial);
+  state.agent.extraDecisions=state.agent.tasks.splice(0);
+  state.agent.policies[0].takenOver=state.chats[0].takenOver=true;
+  client.snapshot=state;
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/建议你亲自处理.*请本人回应 &lt;b&gt;原话&lt;\/b&gt;。/s);
+  assert.doesNotMatch(shown,/辅助起草|补充要点|恢复代理|确认发送/);
+  await ui.act('redraft');
+  assert.deepEqual(calls,[]);
+  ui.beginTracking();
+  assert.equal(ui.title.value,'💬'.repeat(56));
+  await ui.act('track');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'track',note:ui.title.value}]]);
+});
+
+test('declining submits one answer and leaves the independent no-reply action available',async t=>{
+  const {client,initial,draft,calls,view}=decisionFixture(t,{question:'你要参加吗？',canReconsiderReply:true,
+    suggestions:['参加','不参加']});
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/>参加<\/button>.*>不参加<\/button>.*>其他<\/button>.*>无需回复<\/button>.*只在需要回复时起草/s);
+  assert.doesNotMatch(shown,/不参加 · 无需回复|选择方向后自动起草|>确认发送<|<textarea/);
+  ui.toggleNote();
+  assert.match(await html(),/<textarea.*提交决定/s);
+  const submitted=ui.act('answer','不参加');
+  assert.match(await html(),/正在提交决定，尚未发送/);
+  await submitted;
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'不参加'}]]);
+  client.snapshot={...initial,runtime:{...initial.runtime,paused:true}};
+  const paused=view();
+  assert.match(await paused.html(),/<button[^>]*disabled[^>]*>不参加<\/button>/);
+  assert.doesNotMatch(await paused.html(),/<button[^>]*disabled[^>]*>无需回复<\/button>/);
+  await paused.ui.act('answer','不参加');
+  await paused.ui.act('dismiss');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'不参加'}],
+    ['tasks.inbox',{...draft,action:'dismiss',note:''}]]);
+});
+
+test('a free decision is reassessed, including when it comes from an older pending page',async t=>{
+  const {client,initial,draft,calls,view}=decisionFixture(t,{question:'这条来信需要回复吗？',
+    canReconsiderReply:true,suggestions:undefined});
+  const state=structuredClone(initial);
+  state.agent.extraDecisions=state.agent.tasks.splice(0);
+  client.snapshot=state;
+  const {ui,html}=view();
+  assert.match(await html(),/这条来信需要回复吗？.*<textarea.*无需回复.*提交决定/s);
+  client.decisionNotes[client.queue.decisions[0].key]='不参加';
+  await ui.act('answer');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'不参加'}]]);
+});
 
 test('a suggested direction requests one draft without prefilling an answer or approving a send',async t=>{
   const {client,initial,draft,calls,view}=decisionFixture(t);

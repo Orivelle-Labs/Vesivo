@@ -9,12 +9,14 @@ pub(crate) mod conversation;
 mod dedup;
 mod events;
 mod experience;
+mod handling;
 mod images;
 mod knowledge;
 pub use batches::LEARNING_BATCH_LIMIT;
 pub use batches::plan_binding;
 pub(crate) use dedup::learning_hint_origins;
 pub use dedup::learning_hints;
+pub(crate) use handling::project_handling;
 pub(crate) use images::attach_image;
 pub(crate) use knowledge::edit_metadata;
 mod review;
@@ -74,6 +76,7 @@ pub(crate) fn project_knowledge(note: &V, out: &mut V) {
 pub(crate) fn model_note(note: &V, text: &str) -> V {
     let mut out = json!({"category":note["category"],"text":text});
     project_knowledge(note, &mut out);
+    project_handling(note, &mut out);
     out
 }
 fn can_use_global(m: &V) -> bool {
@@ -536,7 +539,11 @@ impl Service {
         {
             return Ok(None);
         }
-        if yes(&note["disabled"]) {
+        // Do not mix ordinary preference citations with proof of repeated
+        // personal handling, even when two suggestions have similar wording.
+        if yes(&note["disabled"])
+            || yes(&note["source"]["personalHandling"]) != yes(&arg["source"]["personalHandling"])
+        {
             return Ok(None);
         }
         let ids = distinct(&note["source"]["messageIds"], refs);
@@ -630,6 +637,13 @@ impl Service {
                 if let Some(source) = m["source"].as_object_mut() {
                     source.remove("feedback");
                     source.remove("citations");
+                    if before["category"] != "preference"
+                        || edit
+                            && (p["category"] != "preference"
+                                || s(&p["text"]).trim() != before["text"])
+                    {
+                        source.remove("personalHandling");
+                    }
                 }
                 let link = m.as_object_mut().unwrap().remove("relatedMemory");
                 let evidence_only = link.as_ref().is_some_and(|link| yes(&link["evidenceOnly"]));
@@ -1442,6 +1456,10 @@ impl Service {
                 if !valid_category(category) {
                     return Err(invalid("记忆建议的分类无效。"));
                 }
+                let handling = category == "preference" && note.get("handlingProof").is_some();
+                if handling && !handling::supported(note, items(examples), false) {
+                    continue;
+                }
                 if indices.is_empty() {
                     return Err(invalid("记忆建议缺少来源样本。"));
                 }
@@ -1486,7 +1504,8 @@ impl Service {
                 } else {
                     // Old response formats never assert verification metadata.
                     let allowed = note.as_object().is_some_and(|fields| fields.keys().all(|k|
-                        matches!(k.as_str(),"category"|"case"|"text"|"indices"|"conflict")));
+                        matches!(k.as_str(),"category"|"case"|"text"|"indices"|"conflict")
+                            || handling && k == "handlingProof"));
                     if !allowed {return Err(invalid("记忆建议包含未知字段。"));}
                     experience::note_text(note,outcome || feedback.is_object())
                         .filter(|text| nonempty_text(text,500))
@@ -1494,6 +1513,7 @@ impl Service {
                 }.ok_or_else(||invalid("记忆建议的内容为空、过长或格式无效。"))?;
                 if !skip && knowledge::useful(note,&body) && sources.iter().any(|sample|knowledge::supports_learning(sample)) {
                     let mut source = json!({"type":"scheduled","messageIds":refs,"citations":citations});
+                    if handling {source["personalHandling"]=json!(true);}
                     if category=="knowledge" && feedback.is_object() {source["feedback"]=feedback;}
                     let mut proposal=merged(json!({"accountKey":a,"chatId":job["chatId"],"category":category,"conflict":note["conflict"],"source":source}), &body);
                     if let Some(mut link)=knowledge::related(note,hints,s(&job["chatId"])) {

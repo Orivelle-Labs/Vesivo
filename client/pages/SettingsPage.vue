@@ -3,7 +3,6 @@ import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, ref, watch } from 'vue';
 import type { Appearance, CloseBehavior } from '../../shared/ipc';
 import Icon from '../components/Icon.vue';
-import Toggle from '../components/Toggle.vue';
 import Modal from '../components/Modal.vue';
 import ModelSettings from '../components/ModelSettings.vue';
 import UpdatePanel from '../components/UpdatePanel.vue';
@@ -83,12 +82,6 @@ async function confirm() {
             :disabled="!client.snapshot || client.busyFor('preferences')"
             :options="[{value:'keep_running',label:client.isWindows?'收起到系统托盘':'收起到菜单栏'},{value:'quit',label:'退出 Vesivo'}]"
             @update:model-value="saveCloseBehavior" />
-        </div>
-        <div class="pref">
-          <span class="name"><Icon name="tag"/>显示代回复标识</span>
-          <Toggle :model-value="client.snapshot?.preferences.defaultMarker ?? false" label="显示代回复标识"
-            :disabled="!client.snapshot || client.busyFor('preferences')"
-            @update:model-value="client.call('preferences.save', { appearance: client.snapshot?.preferences.appearance ?? 'system', defaultMarker: $event })"/>
         </div>
       </section>
       <section class="card lower">

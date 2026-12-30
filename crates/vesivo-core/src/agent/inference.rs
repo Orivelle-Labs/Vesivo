@@ -303,8 +303,8 @@ impl Service {
                     // skip. Never forward model-supplied flags or tool calls.
                     return Ok(json!({"role":"assistant","content":r#"{"skip":true}"#}));
                 }
-                owner_decision::Outcome::Ask(question) => {
-                    return Ok(json!({"role":"assistant","content":question.to_string()}));
+                owner_decision::Outcome::Hold(choice) => {
+                    return Ok(json!({"role":"assistant","content":choice.to_string()}));
                 }
                 owner_decision::Outcome::Proceed { personal: required } => personal = required,
             }
@@ -329,8 +329,8 @@ impl Service {
             let response =
                 self.infer_once(t, expected, &review, None, ImageInput::FactReview, None)?;
             self.agent_base(t, Some(expected), false)?;
-            if let Some(question) = owner_facts::question(t, &review, &response, personal)? {
-                return Ok(json!({"role":"assistant","content":question.to_string()}));
+            if let Some(choice) = owner_facts::hold(t, &review, &response, personal)? {
+                return Ok(json!({"role":"assistant","content":choice.to_string()}));
             }
         }
         Ok(message)
@@ -395,6 +395,18 @@ impl Service {
             allow(
                 owner_decision::required(t, &p, messages),
                 "本人决定的判断范围已变化。",
+            )?;
+            tools.clear();
+        }
+        if let Some(job) = t.get("delegationAnalysis") {
+            allow(
+                images.is_empty()
+                    && !staged
+                    && items(messages).len() == 2
+                    && is_delegation_prompt(s(&messages[0]["content"]))
+                    && job["promptHash"] == text_hash(&messages[0]["content"])
+                    && job["inputHash"] == text_hash(&messages[1]["content"]),
+                "委托分析输入已变化。",
             )?;
             tools.clear();
         }

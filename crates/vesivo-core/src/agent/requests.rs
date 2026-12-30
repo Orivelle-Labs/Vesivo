@@ -5,7 +5,7 @@ impl Service {
     pub(super) fn current_task(&self, id: &str) -> Result<V> {
         let mut t = self.agent_task(id)?;
         allow(
-            !t.is_null() && t["accountKey"] == self.active_key()?,
+            !t.is_null() && !yes(&t["taskDeleted"]) && t["accountKey"] == self.active_key()?,
             "任务不属于当前本人账号。",
         )?;
         self.count_missing(&mut t, "task")?;
@@ -303,6 +303,8 @@ impl Service {
                     }))
                 })?;
             }
+            "tasks.delegate" => return self.delegation_request(p),
+            "tasks.deleteCompleted" => return self.delete_completed(p),
             "tasks.local" => {
                 let receipt = self.change_local_tasks(p)?;
                 self.changed()?;
@@ -366,7 +368,7 @@ impl Service {
                 let id = s(&p["taskId"]);
                 let mut t = self.current_task(id)?;
                 allow(
-                    is_work(&t) && t["learning"].is_null(),
+                    is_work(&t) && t["learning"].is_null() && !delegation::managed(&t),
                     "请从任务列表选择待办。",
                 )?;
                 valid(
@@ -400,7 +402,13 @@ impl Service {
                 valid(stable_id(&p["taskId"]), "任务标识无效。")?;
                 let mut task = self.current_task(s(&p["taskId"]))?;
                 rewrite::present_rewrite(&mut task);
-                if is_work(&task) && !yes(&task["bodyDeleted"]) {
+                allow(
+                    task["delegationAnalysis"].is_null(),
+                    "请从任务列表选择待办。",
+                )?;
+                if delegation::managed(&task) {
+                    self.present_delegation(&mut task, true)?;
+                } else if is_work(&task) && !yes(&task["bodyDeleted"]) {
                     self.present_task_sources(&mut task)?;
                 }
                 return Ok(task);
@@ -458,7 +466,7 @@ impl Service {
             }
             "tasks.inbox" => {
                 self.agent_tx(|| self.inbox_action(p))?;
-                if p["action"] == "track" {
+                if !one_of(&p["action"], &["answer", "redraft"]) {
                     // This owner action is entirely local, even when the agent is paused.
                     self.changed()?;
                     return Ok(V::Null);
@@ -594,17 +602,16 @@ impl Service {
         // History can span multiple pages. Decode only the requested page,
         // preserving the same reverse insertion order as the snapshot.
         if m == "tasks.list" {
-            let total: i64 = self.db.query_row(
-                "SELECT count(*) FROM agent_tasks WHERE account_key=?",
-                [account],
-                |r| r.get(0),
-            )?;
+            let total = self.task_history_count(account)?;
             let mut tasks = self.a_rows(
-                "SELECT task_json FROM agent_tasks WHERE account_key=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                &format!(
+                    "SELECT task_json FROM {TASK_HISTORY} ORDER BY rowid DESC LIMIT ? OFFSET ?"
+                ),
                 params![account, limit, offset],
             )?;
             for t in &mut tasks {
                 rewrite::present_rewrite(t);
+                self.present_delegation(t, false)?;
                 self.count_missing(t, "task")?;
             }
             self.present_incoming(tasks.iter_mut())?;
@@ -651,6 +658,7 @@ impl Service {
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
         for t in page.iter_mut() {
+            self.present_delegation(t, false)?;
             if yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) {
                 t["localVersion"] = json!(digest(t));
                 if legacy_candidate(t) {
@@ -670,6 +678,10 @@ impl Service {
         let id = s(&p["taskId"]);
         let mut t = self.current_task(id)?;
         allow(
+            !delegation::managed(&t) && t["delegationAnalysis"].is_null(),
+            "请在委托详情中处理。",
+        )?;
+        allow(
             t["focusAnalysis"].is_null()
                 && (t["focusDraft"].is_null()
                     || p["action"] == "cancel"
@@ -685,6 +697,10 @@ impl Service {
         if p["action"] == "resume" && self.uncertain(id)? {
             return self.reconcile_task(t);
         }
+        allow(
+            !human_handling::active(&t),
+            "请在待处理会话中确认本人事项。",
+        )?;
         allow(
             p["action"] != "resume" || !t["question"].is_string() || t["status"] == "paused",
             "请先回答本轮问题。",
@@ -750,14 +766,22 @@ impl Service {
                 && match action {
                     "answer" => text(&p["note"], 1000),
                     "track" => text(&p["note"], 240),
-                    "redraft" | "save" | "dismiss" | "takeover" | "replied" => p["note"] == "",
+                    "redraft" | "save" | "dismiss" | "takeover" | "replied" | "handled" => {
+                        p["note"] == ""
+                    }
                     _ => false,
                 },
             "操作无效。",
         )?;
         self.local_owner()?;
         let mut t = self.current_task(id)?;
+        allow(
+            !delegation::managed(&t) && t["delegationAnalysis"].is_null(),
+            "请在委托详情中处理。",
+        )?;
         let answering = action == "answer" && text(&t["question"], 1000);
+        let reconsider = answering && owner_decision::may_reconsider(&t);
+        let human = human_handling::active(&t);
         let delegated =
             owner_decision::delegated(&t) && answering && t["status"] == "waiting_owner";
         check(
@@ -781,7 +805,15 @@ impl Service {
             "conflict",
             "这条消息已处理。",
         )?;
+        if human && action == "takeover" {
+            t["humanAccepted"] = json!(true);
+            return self.return_to_human(&mut t, false);
+        }
+        let resume_edit = human_handling::held(&t)
+            && t["rewrite"].is_object()
+            && matches!(action, "answer" | "redraft");
         if action == "answer" || action == "redraft" {
+            allow(!yes(&t["humanReplied"]), "这条回复已发送并核验。")?;
             allow(
                 action != "redraft" || !t["question"].is_string(),
                 "请先选择或填写你的决定。",
@@ -807,6 +839,17 @@ impl Service {
                 self.renew_unsent_reply(&mut t)?;
                 t["renewedAtMs"] = json!(self.now());
             }
+            if human {
+                t["humanAssistance"] = json!(true);
+                if resume_edit {
+                    let counter = if action == "answer" {
+                        "answerCount"
+                    } else {
+                        "reviewSteps"
+                    };
+                    inc(&mut t["rewrite"], counter, 1);
+                }
+            }
             if answering {
                 owner_decision::record_question(&mut t);
                 if t["rewrite"].is_object() {
@@ -826,7 +869,26 @@ impl Service {
                         selected(&t, &["taskId", "chatId", "incoming", "source", "title"]);
                     self.present_incoming(std::iter::once(&mut copy))?;
                     self.save_commitment(&copy, s(&p["note"]).trim(), true)?;
-                    "已转为任务，未发送回复"
+                    if yes(&t["humanReplied"]) {
+                        "已回复，事项已转为任务"
+                    } else if human {
+                        "已转为任务"
+                    } else {
+                        "已转为任务，未发送回复"
+                    }
+                }
+                "handled" => {
+                    check(
+                        human_handling::held(&t)
+                            && t["status"] == "waiting_owner"
+                            && one_of(&t["ownerReview"], &["human", "handling"]),
+                        "conflict",
+                        "来信已更新，请重新查看。",
+                    )?;
+                    t["result"]["summary"] = json!("本人确认已处理。");
+                    t["result"]["evidence"]["confirmedBy"] = json!("owner_gui");
+                    t["result"]["evidence"]["confirmedAtMs"] = json!(self.now());
+                    "本人已处理"
                 }
                 "replied" => {
                     check(
@@ -837,17 +899,45 @@ impl Service {
                     "本人已回复"
                 }
                 "takeover" => "已接管",
+                "dismiss" if human => "无需处理",
                 _ => "本人确认无需处理",
             };
-            extend(&mut t, json!({"status":"cancelled","reason":reason}))
+            let status = if action == "handled" {
+                "completed"
+            } else {
+                "cancelled"
+            };
+            extend(&mut t, json!({"status":status,"reason":reason}));
+            if human {
+                remove(
+                    &mut t,
+                    &[
+                        "humanAssistance",
+                        "humanAccepted",
+                        "ownerReview",
+                        "ownerNote",
+                        "ownerQuestion",
+                        "priorOwnerAnswers",
+                    ],
+                );
+            }
         }
         extend(&mut t, json!({"updatedAtMs":self.now(),"pendingCalls":[]}));
         inc(&mut t, "informationVersion", 1);
         remove(
             &mut t,
-            &["question", "questionKind", "suggestions", "autoRuleId"],
+            &[
+                "question",
+                "questionKind",
+                "suggestions",
+                "decisionAnswerVersion",
+                "autoRuleId",
+            ],
         );
-        if !answering {
+        if reconsider {
+            t["decisionAnswerVersion"] = t["informationVersion"].clone();
+        }
+        if !answering && !resume_edit {
             remove(&mut t, &["rewrite"]);
         }
         // Dismissing a turn may confirm that the owner's *actual* reaction

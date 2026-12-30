@@ -19,7 +19,7 @@ impl Status {
         };
         let mut text = format!("Vesivo · {activity}");
         if let Some(count) = badge(self.pending) {
-            text.push_str(&format!(" · {count} 个会话待处理"));
+            text.push_str(&format!(" · {count} 个会话有提醒"));
         }
         text
     }
@@ -134,10 +134,10 @@ mod tests {
         assert_eq!(status.tooltip(), "Vesivo · 个人代理");
         status.paused = Some(true);
         status.pending = 99;
-        assert_eq!(status.tooltip(), "Vesivo · 已全部停止 · 99 个会话待处理");
+        assert_eq!(status.tooltip(), "Vesivo · 已全部停止 · 99 个会话有提醒");
         status.paused = Some(false);
         status.pending = u32::MAX;
-        assert_eq!(status.tooltip(), "Vesivo · 代理活动就绪 · 99+ 个会话待处理");
+        assert_eq!(status.tooltip(), "Vesivo · 代理活动就绪 · 99+ 个会话有提醒");
         status.pending = 0;
         assert_eq!(status.tooltip(), "Vesivo · 代理活动就绪");
     }

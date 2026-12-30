@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as Vue from 'vue';
+import * as agent from '../../../client/agent.ts';
 import { parse } from 'vue/compiler-sfc';
 import { componentScript } from './component-script-fixture.mjs';
 import { progressLabel, conversationQueue } from '../../../client/conversations.ts';
@@ -21,14 +22,14 @@ function setup(t, changes = {}, edit) {
   const stub = { default: () => null }, calls = [], edits = [];
   const props = Vue.reactive({inline:true,redraft:true,edit,approval:{...approval,...changes}});
   const client = Vue.reactive({
-    busy:false,busyFor(){return this.busy;},canRunAgent:true,snapshot:{connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
+    busy:false,busyFor(){return this.busy;},canRunAgent:true,snapshot:{chats:[],connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
       agent:{enabled:true,policies:[],approvals:[props.approval],tasks:[]}},
     call: async (method,params) => { calls.push([method,params]); return true; },
     notify() {},refresh() {},
   });
   const component = componentScript(descriptor, {
     vue:{...Vue,onBeforeUnmount:Vue.onScopeDispose}, '../stores/client':{useClientStore:()=>client},
-    '../agent':{},'./Icon.vue':stub,'./CloudSources.vue':stub,'./Modal.vue':stub,'./MessageText.vue':stub,
+    '../agent':agent,'./Icon.vue':stub,'./CloudSources.vue':stub,'./Modal.vue':stub,'./MessageText.vue':stub,
   });
   const ui = scope.run(() => component.setup(props,{expose(){},emit:(_name,value)=>edits.push(value)}));
   return {ui,client,props,calls,edits};
@@ -45,7 +46,7 @@ test('the generic approval dialog cannot approve or edit a reaction',async t=>{
   assert.deepEqual(calls,[]);
 });
 
-test('saving and confirming a task draft counts 4000 body code points, with or without the fixed marker', async t => {
+test('saving and confirming a task draft counts 4000 body code points, with or without a legacy marker', async t => {
   for (const [unit,suffix] of [['汉',marker],['𠮷',''],['🙂',marker]]) {
     const {ui,props,calls}=setup(t,{arguments:{...approval.arguments,text:'原稿'+suffix}});
     Object.assign(props,{inline:false,taskView:true});
@@ -61,14 +62,14 @@ test('saving and confirming a task draft counts 4000 body code points, with or w
     ui.saveDraft();
     assert.equal(ui.editing.value,false);
     assert.equal(ui.body.value,limit);
-    assert.equal(ui.finalText.value,limit+suffix);
+    assert.equal(ui.edited.value,true);
     ui.show();
     await ui.decide('approve');
     assert.deepEqual(calls,[],'saving still requires explicit review');
     ui.reviewed.value=true;
     await ui.decide('approve');
     assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve',
-      replyText:limit+suffix,review:true}]]);
+      replyText:limit,review:true}]]);
   }
 });
 
@@ -100,19 +101,20 @@ test('inline send and rewrite validate the editable body before starting and sub
   ui.body.value=limit;
   await ui.submitRewrite();
   assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'rewrite',
-    replyText:limit+marker,instruction}]]);
+    replyText:limit,instruction}]]);
 });
 
-test('an unchanged full-length approval sends only its ID and decision, never a second marker', async t => {
+test('an unchanged full-length approval sends only its ID and decision, and hides the legacy marker', async t => {
   const body='🙂'.repeat(4000);
   const {ui,calls}=setup(t,{arguments:{...approval.arguments,text:body+marker}});
   assert.equal(ui.body.value,body);
-  assert.equal(ui.finalText.value,body+marker);
+  assert.equal(ui.fields.value.find(field=>field.label==='最终发送正文').value,body);
+  assert.equal(ui.edited.value,false);
   await ui.decide('approve',true);
   assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve'}]]);
 });
 
-test('rewrite uses the visible draft and exact marker, never sends, and permits only one outstanding request', async t => {
+test('rewrite uses only the visible draft, never sends, and permits only one outstanding request', async t => {
   const {ui,calls} = setup(t);
   ui.body.value = '手改稿';
   ui.startRewrite();
@@ -131,7 +133,7 @@ test('rewrite uses the visible draft and exact marker, never sends, and permits 
   await ui.submitRewrite();
   await pending;
   assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'rewrite',
-    replyText:'手改稿'+marker,instruction:'补充我下周安排复测'}]]);
+    replyText:'手改稿',instruction:'补充我下周安排复测'}]]);
   assert.equal(ui.instruction.value,'');
   assert.equal(ui.revising.value,false);
 });
@@ -173,18 +175,18 @@ test('a rejected rewrite preserves the edit and instruction for an explicit retr
 });
 
 test('restore is an editable local change and does not silently opt in to review', async t => {
-  const {ui,calls,edits}=setup(t,{previousDraft:'上一稿'});
+  const {ui,calls,edits}=setup(t,{previousDraft:'上一稿'+marker});
   ui.body.value='最新手改';
   ui.restoreDraft();
-  assert.equal(ui.finalText.value,'上一稿'+marker);
+  assert.equal(ui.body.value,'上一稿');
   assert.deepEqual(edits.at(-1),{body:'上一稿',learn:false,redo:{body:'最新手改',learn:true}});
   ui.restoreDraft();
-  assert.equal(ui.finalText.value,'最新手改'+marker);
+  assert.equal(ui.body.value,'最新手改');
   assert.deepEqual(calls,[]);
   ui.restoreDraft();
   await ui.decide('approve',true);
   assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve',
-    replyText:'上一稿'+marker,review:false}]]);
+    replyText:'上一稿',review:false}]]);
 });
 
 test('a second click on the generate button cannot send the replacement approval',()=>{

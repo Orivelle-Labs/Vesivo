@@ -330,12 +330,18 @@ impl Service {
         let chat = s(&p["chatId"]);
         self.save_policy(p)?;
         self.invalidate(account, chat, None)?;
+        self.delegation_policy_changed(account, chat)?;
         for mut t in self.agent_tasks(account, Some(chat))? {
-            if final_state(&t)
+            if delegation::managed(&t)
+                || final_state(&t)
                 || t["status"] == "unknown"
                 || yes(&t["bodyDeleted"])
                 || yes(&t["localOnly"])
             {
+                continue;
+            }
+            if human_handling::active(&t) {
+                self.return_to_human(&mut t, false)?;
                 continue;
             }
             extend(
@@ -373,6 +379,9 @@ impl Service {
         Ok(())
     }
     pub(super) fn takeover(&self, p: &mut V, taken: bool, owner: Option<&V>) -> Result<()> {
+        if taken {
+            self.delegation_takeover(p, owner)?;
+        }
         let timed = owner.is_some()
             && contains(&p["actions"], "reply")
             && (!yes(&p["takenOver"]) || !p["autoUntil"].is_null());
@@ -445,6 +454,9 @@ impl Service {
             }
         }
         for mut t in tasks {
+            if delegation::managed(&t) {
+                continue;
+            }
             let conversation = is_reply_task(&t);
             if (final_state(&t) && !(conversation && t["status"] == "failed"))
                 || t["status"] == "unknown"
@@ -475,6 +487,15 @@ impl Service {
                 }
                 let id = s(&t["taskId"]).to_owned();
                 remove(&mut t, &["autoRuleId"]);
+                if human_handling::active(&t) {
+                    // Speaking can supersede the unsent text, but says
+                    // nothing about completion of the separate real work.
+                    if !human_handling::held(&t) || t["rewrite"].is_object() {
+                        self.return_to_human(&mut t, false)?;
+                        changed = true;
+                    }
+                    continue;
+                }
                 if !conversation {
                     // A delegated task can itself be waiting for a message.
                     // Drop the draft, keep the task, its due date and receipts.
@@ -666,8 +687,10 @@ impl Service {
             self.save_policy(&p)?
         }
         self.invalidate(&account, chat, None)?;
+        self.delegation_policy_changed(&account, chat)?;
         for mut t in self.agent_tasks(&account, Some(chat))? {
-            if final_state(&t)
+            if delegation::managed(&t)
+                || final_state(&t)
                 || t["status"] == "unknown"
                 || t["status"] == "paused" && !t["rewrite"].is_object()
             {

@@ -789,7 +789,7 @@ fn setup_services(app: &tauri::AppHandle, data_dir: PathBuf) -> NativeResult<Ser
             }
             lifecycle::set_tray_paused(&app_event, paused);
             lifecycle::observe_feishu_page(&app_event, &snapshot);
-            focus_notification::observe(&snapshot);
+            focus_notification::observe(&app_event, &snapshot);
             if merge_snapshot(&mut snapshot, &model_event).is_ok() {
                 let _ = app_event.emit_to("main", "vesivo://state", snapshot);
             }
@@ -1036,7 +1036,10 @@ pub fn run() {
             // model publication and update activation must both finish first.
             if let Some(s) = &app.state::<HostState>().services {
                 #[cfg(target_os = "macos")]
-                power::install(s);
+                {
+                    power::install(s);
+                    focus_notification::restore_badge(app.handle());
+                }
                 // State events update the tray on the main thread before the reply.
                 let worker = s.worker.clone();
                 #[cfg(all(windows, feature = "windows-acceptance"))]

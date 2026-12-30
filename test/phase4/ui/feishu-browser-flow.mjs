@@ -12,6 +12,8 @@ import { FeishuCli } from '../../../src/cli/adapter.js';
 import { syntheticRuntimeEnvironment } from '../backend/owned-runtime-fixture.mjs';
 import { deferred, syntheticScopes, syntheticMessage, ok } from '../../phase2/fixtures.mjs';
 import { focusRecoveryFixture } from './focus-recovery-flow.mjs';
+import { humanHandlingFixture } from './human-handling-flow.mjs';
+import { optionalReplyFixture } from './optional-reply-flow.mjs';
 import { memorySuggestionsFixture } from './memory-suggestions-flow.mjs';
 import { topicFixture, checkTopicDirectory } from './topic-directory-flow.mjs';
 
@@ -224,6 +226,7 @@ try {
   let queuedDraft;
   let focusRecovery;
   let reactionReview;
+  let conversationReview;
   let topicHistory;
   let reauthorizations=0;
   const reactionScope='im:message.reactions:read';
@@ -257,6 +260,8 @@ try {
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
     if (topicHistory && ['data.messages','data.topics','reading.mentions'].includes(request.method)) return local(topicHistory(request));
     if (reactionReview && ['snapshot','approvals.decide','tasks.inbox'].includes(request.method)) return local(reactionReview(request));
+    const reviewData=conversationReview?.reply(request);
+    if (reviewData!==undefined) return local(reviewData);
     // The archived JS service predates reactions. Project the native grant
     // without changing its saved scopes or opening a real authorization URL.
     if (request.method==='connection.authorizeTools' && request.params.capabilities.includes('reactions')) {
@@ -629,6 +634,7 @@ try {
       invoke: async (cmd, args) => {
         if (cmd === 'plugin:event|listen') { listeners[args.event] = handlers[args.handler]; return args.handler; }
         if (cmd === 'plugin:event|unlisten') return;
+        if (cmd === 'menubar_publish') { globalThis.menuSummary=args.summary; return; }
         if (cmd !== 'vesivo_call') throw Error('Unexpected IPC');
         return globalThis.callService(args.request);
       },
@@ -785,6 +791,7 @@ try {
   assert.equal(await chat('产品讨论群').count(), 0); await search.fill('');
   await manage();await click('联系人 2'); await contact('李明').waitFor(); await contact('林悦').click();
   assert.equal(await exclude.isChecked(), false);
+  assert.equal(await dialog.getByRole('switch',{name:'显示代回复标识',exact:true}).count(),0);
   await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
   await click('刷新会话'); await until(() => syncCount() === 4);
   await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
@@ -1147,7 +1154,7 @@ try {
   assert.equal(service.snapshot().data.proposalCount,2);
   await nav('设置');assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/人工接管|操作账本/);
   assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/消息发送记录|查看消息|默认显示代回复标识/);
-  await page.getByRole('switch',{name:'显示代回复标识',exact:true}).waitFor();
+  assert.equal(await page.getByRole('switch',{name:'显示代回复标识',exact:true}).count(),0);
   const ledger=await service.handle({requestId:randomUUID(),method:'data.operations',params:{offset:0,limit:20}});
   assert.equal(ledger.data.operations[0].status,'verified');
   const proposals=page.locator('.proposed');
@@ -1564,6 +1571,12 @@ try {
     await page.locator('.vo').waitFor();
     reactionReview=undefined;
   }
+  conversationReview=humanHandlingFixture(page,work,groupNotice,notice.taskId);
+  await conversationReview.check(nav);
+  conversationReview=optionalReplyFixture(page,work,groupNotice,notice.taskId);
+  await conversationReview.check();
+  conversationReview=undefined;
+  assert.deepEqual([sends.length,modelRequests.length],[1,6]);
   viewAttached=true;
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await click('近 7 天');assert.equal(await page.locator('.vo .bin').count(),7);
@@ -2597,11 +2610,16 @@ try {
   const ownerItem=page.locator('.focus-item');
   const moreFocus=ownerItem.getByRole('button',{name:'更多',exact:true});
   const focusMenu=page.getByRole('menu');
+  const focusActions=ownerItem.locator('.focus-actions .handle');
+  const focusLabels=()=>focusActions.locator(':scope > *').allTextContents();
+  const trackFocus=focusActions.getByRole('button',{name:'继续关注',exact:true});
   await ownerItem.getByText('由你回复',{exact:true}).waitFor();
+  assert.deepEqual(await focusLabels(),['标为知悉','继续关注','由你回复']);
+  assert.ok(await trackFocus.isEnabled());
   assert.equal(await button('起草回复').count(),0);
   await moreFocus.click();
   assert.ok(await focusMenu.getByRole('menuitem',{name:'加入任务'}).isEnabled());
-  assert.ok(await focusMenu.getByRole('menuitem',{name:'继续关注'}).isEnabled());
+  assert.equal(await focusMenu.getByRole('menuitem',{name:'继续关注'}).count(),0);
   await page.screenshot({path:join(work,'focus-owner.png'),animations:'disabled'});
   await page.keyboard.press('Escape');
   await focusMenu.waitFor({state:'hidden'});
@@ -2618,9 +2636,17 @@ try {
   const reasons=ownerItem.locator('.focus-details');
   await reasons.getByText('需要发布负责人评估影响。').waitFor();
   assert.deepEqual(await reasons.locator('dt').allTextContents(),['关注原因','处理建议']);
+  assert.deepEqual(await focusLabels(),['标为知悉','继续关注','起草回复']);
   await click('收起详情');
   await reasons.waitFor({state:'hidden'});
   await page.screenshot({path:join(work,'focus-feed.png')});
+  await page.setViewportSize({width:960,height:700});
+  assert.ok(await focusActions.evaluate(el=>{
+    const [seen,track,draft]=Array.from(el.children,b=>b.getBoundingClientRect());
+    return el.scrollWidth<=el.clientWidth+1 && seen.top===track.top && track.top===draft.top
+      && seen.right<=track.left && track.right<=draft.left;
+  }));
+  await page.setViewportSize({width:1248,height:900});
   await click('展开详情');
   await reasons.getByText('确认新的上线时间。').waitFor();
   await page.screenshot({path:join(work,'focus-reasons.png')});
@@ -2636,14 +2662,18 @@ try {
   await page.getByText('反馈将用于该群后续分析。',{exact:true}).waitFor();
   await moreFocus.click();
   await focusMenu.getByRole('menuitemradio',{name:'有用',checked:true}).waitFor();
-  await focusMenu.getByRole('menuitem',{name:'继续关注'}).click();
+  await page.keyboard.press('Escape');
+  await focusMenu.waitFor({state:'hidden'});
+  await trackFocus.click();
   await page.getByText('跟踪中',{exact:true}).waitFor();
   await ownerItem.getByText('已知悉',{exact:true}).waitFor();
+  assert.deepEqual(await focusLabels(),['已知悉','停止跟踪','起草回复']);
   const digestPicker=page.getByRole('combobox',{name:'查看每日简报'});
   await digestPicker.click();await page.getByRole('listbox',{name:'查看每日简报'}).getByRole('option').nth(1).click();
   await page.getByText('每日简报 · 当天各事项的最新进展').waitFor();
   await ownerItem.getByRole('button',{name:'查看原文，共 1 条'}).waitFor();
   assert.equal(await moreFocus.count(),0);
+  assert.equal(await focusActions.count(),0);
   assert.equal(await button('标为知悉').count(),0);
   assert.equal(await button('起草回复').count(),0);
   await digestPicker.click();await page.getByRole('option',{name:'动态与每日简报'}).click();
@@ -2653,6 +2683,10 @@ try {
   await click('关注');
   await button('查看待处理').waitFor();
   assert.equal(await button('起草回复').count(),0);
+  assert.deepEqual(await focusLabels(),['已知悉','停止跟踪','查看待处理']);
+  await focusActions.getByRole('button',{name:'停止跟踪',exact:true}).click();
+  await trackFocus.waitFor();
+  assert.deepEqual(await focusLabels(),['已知悉','继续关注','查看待处理']);
   await click('查看待处理');
   assert.equal(await inline.inputValue(),'我先核实影响范围。');
   assert.equal(modelRequests.length,12);

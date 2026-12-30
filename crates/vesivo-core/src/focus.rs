@@ -20,6 +20,12 @@ static DATE: LazyLock<Regex> =
 fn excerpt(t: &V, len: usize) -> String {
     s(t).chars().take(len).collect()
 }
+fn incoming_excerpt(m: &V, len: usize) -> String {
+    feishu_paragraph_text(vision::content(m))
+        .chars()
+        .take(len)
+        .collect()
+}
 fn prior_context(x: &V) -> V {
     json!({"topic":x["topic"],"status":x["status"],"summary":excerpt(&x["summary"],96),"tracking":x["tracking"]})
 }
@@ -268,7 +274,20 @@ impl Service {
         }
         Ok(())
     }
-    pub(crate) fn focus_view(&self, policies: &[V]) -> Result<V> {
+    // A paused analysis rule can still have readable cards. Use the same
+    // read grant for the badge and feed, independently of model availability.
+    fn focus_readable(&self, rule: &V, chat: &V, grants: &[V]) -> bool {
+        yes(&chat["selected"])
+            && chat["decision"] == "allowed"
+            && yes(&chat["actions"]["read_context"])
+            && grants.iter().any(|g| {
+                g["decision"] == "allowed"
+                    && g["grantId"] == rule["grantId"]
+                    && inbox::read_deadline(g) > self.now()
+                    && items(&g["chatIds"]).contains(&rule["chatId"])
+            })
+    }
+    pub(crate) fn focus_view(&self, policies: &[V], chats: &[V], grants: &[V]) -> Result<V> {
         let a = self.active_key()?;
         let mut view = json!({"version":*self.focus_version.borrow(),"rules":[],"count":0});
         if a.is_empty() || !self.verified_connection() {
@@ -276,7 +295,6 @@ impl Service {
         }
         let mut count = 0;
         let mut rules = vec![];
-        let chats = self.chats()?;
         for mut r in self.focus_rows("SELECT data FROM focus_rules WHERE account=?", [&a])? {
             let c = s(&r["chatId"]);
             let Some(chat) = chats
@@ -286,7 +304,18 @@ impl Service {
                 continue;
             };
             let (pending,failed):(i64,i64)=self.db.query_row("SELECT count(*),count(*) FILTER(WHERE state='failed') FROM focus_pending WHERE account=? AND chat=?",params![a,c],|row|Ok((row.get(0)?,row.get(1)?)))?;
-            let unseen:i64=self.db.query_row("SELECT count(*) FROM focus_items WHERE account=? AND chat=? AND json_extract(data,'$.seen')=0 AND json_extract(data,'$.ignored')=0 AND json_extract(data,'$.level') IN ('urgent','important')",params![a,c],|row|row.get(0))?;
+            let unseen: i64 = if self.focus_readable(&r, chat, grants) {
+                self.db.query_row(
+                    "SELECT count(*) FROM focus_items WHERE account=? AND chat=?
+                     AND json_extract(data,'$.seen')=0 AND json_extract(data,'$.ignored')=0
+                     AND json_extract(data,'$.deleted') IS NOT 1
+                     AND json_extract(data,'$.level') IN ('urgent','important','info')",
+                    params![a, c],
+                    |row| row.get(0),
+                )?
+            } else {
+                0
+            };
             let active = policies
                 .iter()
                 .any(|p| p["chatId"] == c && self.focus_scope(&a, &r, p, chat));
@@ -546,11 +575,7 @@ impl Service {
                 // Leave it pending for an independent analysis.
                 continue;
             }
-            let size = json!(excerpt(&json!(vision::content(m)), 1100))
-                .to_string()
-                .len()
-                + id.len()
-                + 90;
+            let size = json!(incoming_excerpt(m, 1100)).to_string().len() + id.len() + 90;
             if !fresh.is_empty() && bytes + size > 11000 {
                 break;
             }
@@ -568,7 +593,7 @@ impl Service {
             let from = senders
                 .entry(s(&m["sender"]["id"]).to_owned())
                 .or_insert(next);
-            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&json!(vision::content(m)),len)})
+            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":incoming_excerpt(m,len)})
         };
         let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
         let image_count: usize = fresh.iter().map(vision::count).sum();
@@ -810,17 +835,9 @@ impl Service {
         let chats = self.chats()?;
         let mut rules = self.focus_rows("SELECT data FROM focus_rules WHERE account=?", [a])?;
         rules.retain(|r| {
-            chats.iter().any(|c| {
-                c["chatId"] == r["chatId"]
-                    && yes(&c["selected"])
-                    && c["decision"] == "allowed"
-                    && yes(&c["actions"]["read_context"])
-            }) && grants.iter().any(|g| {
-                g["decision"] == "allowed"
-                    && inbox::read_deadline(g) > self.now()
-                    && g["grantId"] == r["grantId"]
-                    && items(&g["chatIds"]).contains(&r["chatId"])
-            })
+            chats
+                .iter()
+                .any(|c| c["chatId"] == r["chatId"] && self.focus_readable(r, c, &grants))
         });
         Ok(rules)
     }

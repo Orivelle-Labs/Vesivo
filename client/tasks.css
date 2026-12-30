@@ -5,12 +5,14 @@
   --sub:#596778; --dim:#68788b; --select:#eaf2fa; --accent:#345b81;
   --edge:#dbe2ea; --faint:#e7edf3; --quiet:#f6f9fc; --body:#435369;
   --warm:#fff1da; --draft:#fffcf6; --success:#e6f4ef;
+  --delete:#b74446; --delete-bg:#fcf0ef; --delete-fill:#b94144;
   --hpad:32px;
 }
 :root[data-vs-theme="dark"] #vesivo-ui .vt-content {
   --sub:#b0bdcc; --dim:#a0afc0; --select:#2a4259; --accent:#a4c9ef;
   --edge:var(--line); --faint:#333e49; --quiet:#27303a; --body:#d5dfeb;
   --warm:#473823; --draft:#322e29; --success:#223e36;
+  --delete:#ffaba6; --delete-bg:#452e35; --delete-fill:#bc4244;
 }
 #vesivo-ui .vt-content>:is(.vs-error-banner,.vs-notice-banner,.vs-native-notice) {margin:12px 0 0;flex-shrink:0}
 #vesivo-ui .vt {min-width:0;min-height:0;flex:1;display:grid;grid-template-rows:82px minmax(0,1fr);font-size:14px;line-height:1.55}
@@ -41,7 +43,7 @@
   border:1px solid var(--edge);box-shadow:0 2px 5px #152e5104;background:var(--paper);border-radius:14px;
   display:grid;grid-template-columns:clamp(330px,33.2%,400px) minmax(0,1fr);overflow:hidden;min-height:0;
 }
-#vesivo-ui .vt .left {border-right:1px solid var(--line);display:grid;grid-template-rows:57px minmax(0,1fr) auto;min-width:0;min-height:0}
+#vesivo-ui .vt .left {border-right:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:57px minmax(0,1fr) auto;min-width:0;min-height:0}
 #vesivo-ui .vt .tabbar {border-bottom:1px solid var(--faint);padding:0 22px;gap:clamp(12px,2.1vw,32px)}
 #vesivo-ui .vt .tab {height:100%;padding-top:2px;gap:6px;color:var(--sub);position:relative;font-size:14px;font-weight:510;white-space:nowrap}
 #vesivo-ui .vt .tab b {font-size:11px;color:var(--sub);border-radius:6px;background:var(--soft);min-width:19px;padding:1px 5px;line-height:17px;font-weight:560;font-variant-numeric:tabular-nums}
@@ -50,7 +52,7 @@
 #vesivo-ui .vt .tab[aria-pressed=true]::after {content:"";height:2.5px;width:100%;background:var(--accent);bottom:-1px;position:absolute;border-radius:3px;left:0}
 #vesivo-ui .vt .tab[aria-pressed=true] b {color:var(--accent);background:var(--select)}
 #vesivo-ui .vt .tab[data-tab=confirm] b {color:var(--gold);background:var(--warm)}
-#vesivo-ui .vt .feed {padding:0 10px 20px;min-height:0;overflow:auto;scrollbar-width:thin}
+#vesivo-ui .vt .feed {position:relative;padding:0 10px 20px;min-height:0;overflow:auto;scrollbar-width:thin}
 #vesivo-ui .vt .group {color:var(--dim);gap:8px;font-size:12px;font-weight:550;padding:20px 12px 8px}
 #vesivo-ui .vt .group.overdue {color:var(--gold)}
 #vesivo-ui .vt .group b {font-variant-numeric:tabular-nums;font-weight:450}
@@ -148,6 +150,61 @@
 #vesivo-ui .vt .snack .sqr {height:19px;width:19px;color:white;display:grid;place-items:center;border-radius:6px}
 #vesivo-ui .vt .snack .sqr:hover {background:#ffffff26}
 
+/* Completed work. Keep the management menu scoped to the visible results. */
+#vesivo-ui .vt .tabbar.manageable {justify-content:space-between;gap:5px;padding-inline:19px 12px}
+#vesivo-ui .vt .tabbar.manageable .tab b {padding-inline:3px}
+#vesivo-ui .vt .manage,#vesivo-ui .vt .batch .textbtn {padding:5px 7px;gap:3px;min-height:30px}
+#vesivo-ui .vt .batch .textbtn {margin-left:auto}
+#vesivo-ui .vt .manage svg {width:14px;height:14px;stroke-width:2}
+#vesivo-ui .vt .textbtn.manage:is([aria-expanded=true],:hover) {background:var(--select)}
+#vesivo-ui .vt .manage[aria-expanded=true] svg {transform:rotate(180deg)}
+#vesivo-ui .vt-select-icon {border:1.4px solid currentColor;border-radius:4px;padding:1px;stroke-width:2.3}
+#vesivo-ui .vt-manage-menu {
+  width:154px;padding:5px;background:var(--paper);border:1px solid var(--edge);border-radius:12px;
+  box-shadow:0 12px 34px -7px #1b344928,0 2px 7px #1b34490c;z-index:20;
+}
+#vesivo-ui .vt-manage-menu [role=menuitem] {
+  display:flex;align-items:center;gap:10px;min-height:37px;padding:0 11px;cursor:pointer;
+  font-size:13.5px;font-weight:470;border-radius:7px;white-space:nowrap;
+}
+#vesivo-ui .vt-manage-menu [data-disabled] {opacity:.5;cursor:default}
+#vesivo-ui .vt-manage-menu [data-highlighted] {outline:none;background:var(--quiet)}
+#vesivo-ui .vt-manage-menu [role=separator] {border-top:1px solid var(--faint);margin:4px 6px}
+#vesivo-ui .vt-manage-menu svg,#vesivo-ui .vt .foot .delete-task svg {display:block;width:16px;height:16px}
+#vesivo-ui .vt-manage-menu .clear,#vesivo-ui .vt .foot .delete-task {color:var(--delete)}
+#vesivo-ui .vt-manage-menu .clear[data-highlighted],#vesivo-ui .vt .foot .delete-task:not(:disabled):hover {background:var(--delete-bg)}
+#vesivo-ui .vt .btn.vt-danger,#vesivo-ui .vt-content .vs-dialog .vs-button.vt-danger {
+  color:white;background:var(--delete-fill);border-color:transparent;font-weight:540;
+}
+#vesivo-ui .vt .btn.vt-danger:not(:disabled):hover,#vesivo-ui .vt-content .vs-dialog .vs-button.vt-danger:not(:disabled):hover {
+  background:color-mix(in srgb,var(--delete-fill) 88%,black);border-color:transparent;
+}
+#vesivo-ui .vt .tabbar.batch {padding-inline:23px 15px;gap:12px;justify-content:flex-start}
+#vesivo-ui .vt .toggle-all {display:flex;align-items:center;gap:9px;white-space:nowrap;font-size:13px;color:var(--accent);font-weight:530}
+#vesivo-ui .vt .batch .selected-total {font-variant-numeric:tabular-nums;color:var(--sub);font-size:12px;border-left:1px solid var(--edge);padding-left:12px;white-space:nowrap}
+#vesivo-ui .vt .square {
+  flex:none;width:16px;height:16px;display:grid;place-items:center;border-radius:4px;background:var(--paper);
+  border:1.35px solid color-mix(in srgb,var(--dim),var(--paper) 29%);
+}
+#vesivo-ui .vt .task .square {margin-top:3px}
+#vesivo-ui .vt .square:has(svg) {color:var(--vs-accent-ink);background:var(--accent);border-color:var(--accent)}
+#vesivo-ui .vt .square svg {width:12px;height:12px;stroke-width:2.6}
+#vesivo-ui .vt .task.picked {background:var(--select)}
+#vesivo-ui .vt .task.picked strong {color:var(--accent)}
+#vesivo-ui .vt .pick-item {display:flex;align-items:center;gap:13px;border-bottom:1px solid var(--faint);min-height:74px;padding:12px 0}
+#vesivo-ui .vt .pick-item:last-child {border-bottom:0}
+#vesivo-ui .vt .pick-item .number {display:grid;place-items:center;min-width:26px;height:26px;background:var(--quiet);color:var(--sub);font-size:12px;border-radius:7px;font-variant-numeric:tabular-nums}
+#vesivo-ui .vt .pick-item strong {font-size:14.5px;font-weight:550}
+#vesivo-ui .vt .pick-item .meta {margin-top:4px;gap:9px}
+#vesivo-ui .vt .pick-item button {width:30px;height:30px;flex:none;display:grid;place-items:center;color:var(--dim);border-radius:7px}
+#vesivo-ui .vt .pick-item button:hover {background:var(--quiet);color:var(--ink)}
+#vesivo-ui .vt .pick-item button svg {width:16px;height:16px}
+#vesivo-ui .vt .foot .hint {font-size:13px;display:flex;align-items:center;gap:7px;color:var(--sub)}
+#vesivo-ui .vt .foot .hint svg {width:15px;height:15px}
+#vesivo-ui .vt .pick-empty {display:flex;align-items:center;flex-direction:column;gap:12px;padding:92px 14px;color:var(--dim);font-size:13px;text-align:center}
+#vesivo-ui .vt .pick-empty svg {width:26px;height:26px;stroke-width:1.6;color:var(--vs-blue)}
+#vesivo-ui .vt .compact-selection {display:none}
+
 /* Task dialogs use the shared focus trap, escape handling and overlay. */
 #vesivo-ui .vt-content .vs-overlay {background:#25334355;backdrop-filter:blur(2px)}
 #vesivo-ui .vt-content .vs-reka-dialog {width:min(580px,92vw);max-width:unset;max-height:92dvh;box-shadow:0 24px 90px -28px #1b355c55;border-radius:17px;padding:23px 27px}
@@ -159,9 +216,7 @@
 #vesivo-ui .vt-content .vs-form-actions {justify-content:flex-end}
 #vesivo-ui .vt-content .vs-dialog .vs-input {border-radius:8px;font-size:14px;color:var(--ink);font-weight:400;background:var(--paper);margin-top:6px;min-height:38px;resize:vertical;min-width:0}
 #vesivo-ui .vt-form .vs-field, #vesivo-ui .vt-form .vs-label {display:block;color:var(--ink);font-size:13px;font-weight:530}
-#vesivo-ui .vt-form .vt-options {margin-top:18px}
 #vesivo-ui .vt-form .vt-pause {margin-right:auto}
-#vesivo-ui .vt-form .vt-options button {padding-inline:20px;font-size:13px}
 #vesivo-ui .vt-form .vt-date {display:flex;flex-wrap:wrap;gap:0 12px}
 #vesivo-ui .vt-form .vt-date label {flex:1 1 130px;min-width:0}
 #vesivo-ui .vt-form .vt-quick {margin-top:6px;display:flex;gap:15px}
@@ -188,6 +243,19 @@
 #vesivo-ui .vt-review-actions {flex-shrink:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--edge);padding:16px 27px;margin:0 -27px;font-size:12px;color:var(--dim)}
 #vesivo-ui .vt-review-actions span {flex:1}
 #vesivo-ui .vt-content [role=alert] {color:var(--gold)}
+#vesivo-ui .vt-content .vs-reka-dialog:has(.vt-delete-icon) {width:min(436px,calc(100vw - 36px));padding:25px 26px 23px;border-radius:18px}
+#vesivo-ui .vt-delete-icon {float:left;display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--delete-bg);color:var(--delete);margin-right:12px}
+#vesivo-ui .vt-delete-icon svg {width:19px;height:19px;stroke-width:1.85}
+#vesivo-ui .vt-delete-icon+.vs-modal-title {display:flex;align-items:center;min-height:36px;margin:0;font-size:19px;font-weight:620;line-height:1.4;text-wrap:balance}
+#vesivo-ui .vt-delete-scope {margin-top:18px;background:var(--quiet);border:1px solid var(--faint);border-radius:9px;padding:12px 14px;line-height:1.55;overflow-wrap:anywhere;overflow:auto;max-height:min(224px,32dvh)}
+#vesivo-ui .vt-delete-scope strong {font-weight:550;font-size:14px}
+#vesivo-ui .vt-delete-scope small {display:block;color:var(--dim);font-size:12px;margin-top:4px}
+#vesivo-ui .vt-delete-scope li {font-size:13.5px;font-weight:510}
+#vesivo-ui .vt-delete-scope li+li {border-top:1px solid var(--edge);margin-top:8px;padding-top:8px}
+#vesivo-ui .vt-content .vt-delete-icon~p {font-size:14px;line-height:1.8;margin-top:16px;text-wrap:pretty}
+#vesivo-ui .vt-content .vt-delete-icon~p:not([role=alert]) {color:var(--body)}
+#vesivo-ui .vt-delete-icon~.vs-form-actions {margin-top:24px;gap:10px}
+#vesivo-ui .vt-delete-icon~.vs-form-actions .vs-button {min-width:76px}
 
 @media(min-width:1500px) {
   #vesivo-ui .vt-content {--hpad:38px}
@@ -215,6 +283,11 @@
   #vesivo-ui .vt-content {--hpad:23px;padding-inline:20px}
   #vesivo-ui .vt .board {grid-template-columns:304px minmax(0,1fr)}
   #vesivo-ui .vt .tabbar {gap:18px;padding-inline:18px}
+  #vesivo-ui .vt .tabbar.manageable {padding-inline:14px 7px}
+  #vesivo-ui .vt .tabbar.manageable .tab {gap:4px;font-size:13px}
+  #vesivo-ui .vt .tabbar.manageable .tab b {padding-inline:2px}
+  #vesivo-ui .vt .manage {padding-inline:5px}
+  #vesivo-ui .vt .tabbar.batch {padding-inline:21px 10px}
   #vesivo-ui .vt .task {padding-inline:11px}
   #vesivo-ui .vt .hero h2 {font-size:22px}
   #vesivo-ui .vt .foot {gap:8px}
@@ -224,6 +297,12 @@
   #vesivo-ui .vt-content {--hpad:18px;padding-inline:14px}
   #vesivo-ui .vt .board {grid-template-columns:272px minmax(0,1fr)}
   #vesivo-ui .vt .tabbar {padding-inline:12px;gap:13px;justify-content:space-around}
+  #vesivo-ui .vt .tabbar.manageable {padding-inline:9px 6px}
+  #vesivo-ui .vt .tabbar.manageable .tab {gap:2px;font-size:12px}
+  #vesivo-ui .vt .tabbar.manageable .tab b {min-width:16px;font-size:10px}
+  #vesivo-ui .vt .manage {padding-inline:3px;gap:2px;font-size:12px}
+  #vesivo-ui .vt .tabbar.batch {gap:9px}
+  #vesivo-ui .vt .foot .hint {font-size:12px}
   #vesivo-ui .vt .tab {font-size:13px;gap:4px}
   #vesivo-ui .vt .msg {padding:14px 12px;gap:10px}
   #vesivo-ui .vt .foot {padding-inline:14px}
@@ -235,6 +314,7 @@
   #vesivo-ui .vt {grid-template-rows:64px minmax(0,1fr)}
   #vesivo-ui .vt .board {grid-template-columns:minmax(0,1fr)}
   #vesivo-ui .vt .left {border-right:0}
+  #vesivo-ui .vt .compact-selection {display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:12px 18px;gap:8px;color:var(--sub);font-size:12px}
   #vesivo-ui .vt .board.split .left,#vesivo-ui .vt .board:not(.split)>.right,#vesivo-ui .vt .board>.blank {display:none}
   #vesivo-ui .vt .small-back {display:flex;margin:7px 12px;align-self:flex-start}
   #vesivo-ui .vt h1 {font-size:21px}
@@ -252,9 +332,12 @@
 @media(max-width:570px) {
   #vesivo-ui .vs-window:has(.vt-content) {grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr)}
   #vesivo-ui .vs-window:has(.vt-content) .vs-sidebar {padding:6px 12px}
-  #vesivo-ui .vs-window:has(.vt-content) :is(.vs-brand,.vs-toolbar) {display:none}
+  #vesivo-ui .vs-window:has(.vt-content) .vs-brand {display:none}
   #vesivo-ui .vs-main:has(.vt-content) {height:100%}
   #vesivo-ui .vt-content .vs-reka-dialog {padding:18px 17px;max-height:94dvh}
+  #vesivo-ui .vt-content .vs-reka-dialog:has(.vt-delete-icon) {padding:22px 19px 20px}
+  #vesivo-ui .vt-delete-icon+.vs-modal-title {font-size:17px}
+  #vesivo-ui .vt-delete-icon~.vs-form-actions {margin-top:19px}
   #vesivo-ui .vt-review {margin-inline:-17px;padding:15px 17px 20px}
   #vesivo-ui .vt-entry {padding:12px}
   #vesivo-ui .vt-review-actions {margin-inline:-17px;padding:14px 17px;justify-content:flex-end}

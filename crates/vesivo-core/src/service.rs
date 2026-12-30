@@ -50,7 +50,9 @@ impl Service {
     }
     pub fn snapshot(&self) -> Result<V> {
         let account = self.active_key()?;
-        let mut agent = self.agent_snapshot()?;
+        let mut chats = self.chats()?;
+        let grants = self.grants()?;
+        let (mut agent, task_count) = self.agent_snapshot_with_count(&chats, &grants)?;
         if let Some(policies) = agent["policies"].as_array_mut() {
             for p in policies {
                 p["usage"]["unknownTokenReservations"] = json!(n(&p["reservedTokens"]))
@@ -61,8 +63,6 @@ impl Service {
                 self.task_usage(t)?
             }
         }
-        let mut chats = self.chats()?;
-        let grants = self.grants()?;
         let verified = self.verified_connection();
         if verified && !account.is_empty() {
             self.activity_previews(&mut chats)?;
@@ -161,11 +161,8 @@ impl Service {
             runtime["mentionInbox"] = self.mention_inbox_view(&account, &chats, &grants)?;
         }
         let mut data = self.data_counts()?;
+        data["taskCount"] = json!(if account.is_empty() { 0 } else { task_count });
         for (name, sql) in [
-            (
-                "taskCount",
-                "SELECT count(*) FROM agent_tasks WHERE account_key=?",
-            ),
             (
                 "memoryCount",
                 "SELECT count(*) FROM agent_memories WHERE account_key=? AND deleted=0",

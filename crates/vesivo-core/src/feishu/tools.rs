@@ -248,6 +248,27 @@ impl Service {
         }) {
             return fail("permission", "回复必须引用实际读取且获准披露的准确来源。");
         }
+        if auth["delegationType"] == "automatic_follow_up"
+            && automatic["kind"] == "follow_up"
+            && approval.is_null()
+            && stable_id(&automatic["id"])
+            && automatic["id"] == auth["replyRuleId"]
+            && n(&automatic["expiresAtMs"]) > self.now()
+            && task["autoRuleId"] == automatic["id"]
+            && s(&task["businessKey"]).starts_with("delegate:")
+            && task["delegation"]["stage"] == "sending"
+            && task["delegationDelivery"]["kind"] == "follow"
+            && automatic["binding"] == auth["followUpBinding"]
+            && automatic["ownerOperationId"] == auth["ownerOperationId"]
+            && auth["policyId"] == p["policyId"]
+            && auth["policyVersion"] == p["version"]
+            && auth["parametersSha256"] == hash
+            && task["cloudGeneration"].is_null()
+            && read.is_empty()
+            && items(sources).is_empty()
+        {
+            return Ok(());
+        }
         if auth["delegationType"] == "automatic_reply"
             && task["cloudGeneration"].is_null()
             && !s(&automatic["id"]).is_empty()

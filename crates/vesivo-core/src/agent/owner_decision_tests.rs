@@ -2,10 +2,330 @@ use super::*;
 
 #[path = "owner_fact_tests.rs"]
 mod facts;
+#[path = "human_handling_tests.rs"]
+mod human_handling_tests;
 
 const QUESTION: &str =
     r#"{"decision":"这次你希望怎么安排？","suggestions":["先保留原状","采用新方案","暂不决定"]}"#;
 const NO_REPLY: &str = r#"{"basis":"noReply"}"#;
+
+const SIGNUP: &str = r#"{"decision":"这次活动你打算报名吗？","suggestions":["参加","不参加"]}"#;
+
+fn announcement(body: &str) -> V {
+    merged(
+        incoming(GROUP, "om_signup", body),
+        &json!({"mentionsAll":true}),
+    )
+}
+
+#[test]
+fn equivalent_group_announcements_reach_the_first_pass_with_identical_paragraphs() {
+    let plain = "春季内购来啦！ @_all\n名额抢完即止。\n确认收货后再评价 https://team.feishu.cn/wiki/Example123?from=from_copylink";
+    let post = "<p>春季内购来啦！ @_all </p><p>名额抢完即止。</p><p>确认收货后再评价 https://team.feishu.cn/wiki/Example123?from=from_copylink</p>";
+    let mut inputs = Vec::new();
+    for body in [plain, post] {
+        let (_dir, h, mut v) = setup();
+        automatic(&mut v);
+        h.decide(answer(NO_REPLY));
+        h.feed(&mut v, announcement(body));
+        let held = no_reply_suggestion(&v, &h, 1);
+        assert_eq!(held["incoming"], plain.replace("@_all", "@所有人"));
+        let req = h.decision_requests.lock().unwrap()[0].clone();
+        let data = parse(s(&req["messages"][1]["content"])).unwrap();
+        let row = &data["messages"][0];
+        assert_eq!(row["text"], plain);
+        assert_eq!(row["mentionsAll"], true);
+        assert_eq!(row["current"], true);
+        inputs.push(data);
+    }
+    assert_eq!(inputs[0], inputs[1]);
+}
+
+#[test]
+fn optional_signup_can_end_without_drafting_even_after_an_owner_answer() {
+    for stage in ["decision", "writer", "review"] {
+        let (dir, h, mut v) = setup();
+        automatic(&mut v);
+        h.decide(answer(SIGNUP));
+        h.feed(&mut v, announcement("@_all 周五活动，有意者请在群里报名。"));
+        let old = pending(&v, &h);
+        assert_eq!(old["canReconsiderReply"], true);
+        assert_eq!(old["suggestions"], json!(["参加", "不参加"]));
+        assert!(
+            !h.decision_requests.lock().unwrap()[0]
+                .to_string()
+                .contains("noReplyOption")
+        );
+        let params = respond(&old, "不参加");
+        call(&mut v, "tasks.inbox", params.clone());
+        let queued = first(&v);
+        assert_eq!(queued["status"], "queued");
+        assert_eq!(queued["canReconsiderReply"], true);
+        assert!(queued["decisionAnswerVersion"].is_null());
+        drop(v);
+        let mut v = restore(&dir, &h);
+        if stage == "decision" {
+            h.decide(answer(NO_REPLY));
+        } else {
+            h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
+            if stage == "writer" {
+                h.push(answer(r#"{"skip":true}"#));
+            } else {
+                h.push(answer("这次不参加了。"));
+                h.fact_answers.lock().unwrap().push_back(answer(NO_REPLY));
+            }
+        }
+        v.agent_tick().unwrap();
+        let t = waiting_for_owner(&v, &h);
+        assert_eq!(t["ownerReview"], "skip", "{stage} {t}");
+        assert_eq!(t["status"], "waiting_owner");
+        for k in [
+            "ownerNote",
+            "ownerQuestion",
+            "suggestions",
+            "noReplyOption",
+            "question",
+            "renewedAtMs",
+        ] {
+            assert!(t[k].is_null(), "{k} {t}");
+        }
+        assert_eq!(
+            (h.checks(), h.count()),
+            (2, usize::from(stage != "decision"))
+        );
+        let input = parse(s(
+            &h.decision_requests.lock().unwrap()[1]["messages"][1]["content"],
+        ))
+        .unwrap();
+        assert_eq!(input["canSuggestNoReply"], true);
+        assert_eq!(input["ownerNote"], "不参加");
+        assert_eq!(input["ownerQuestion"], old["question"]);
+        assert!(input.get("suggestions").is_none());
+        assert_eq!(request(&mut v, "tasks.inbox", params)["ok"], false);
+        call(&mut v, "tasks.inbox", inbox_choice(&t, "dismiss", ""));
+        assert_eq!(first(&v)["status"], "cancelled");
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn optional_signup_only_drafts_when_a_response_is_due() {
+    for (message, note, expected) in [
+        ("有意参加周五活动的请在群里报名。", "参加", "我报名参加。"),
+        ("参加与否每个人都请在群里回复。", "不参加", "这次不参加了。"),
+        (
+            "有意参加周五活动的请在群里报名。",
+            "请告诉大家我不参加。",
+            "这次不参加了。",
+        ),
+    ] {
+        let (dir, h, mut v) = setup();
+        automatic(&mut v);
+        h.decide(answer(SIGNUP));
+        h.feed(&mut v, announcement(&format!("@_all {message}")));
+        drop(v);
+        let mut v = restore(&dir, &h);
+        let t = pending(&v, &h);
+        assert_eq!(t["suggestions"], json!(["参加", "不参加"]));
+        call(&mut v, "tasks.inbox", respond(&t, note));
+        h.decide(answer(r#"{"basis":"answered","facts":[]}"#));
+        h.push(answer(expected));
+        v.agent_tick().unwrap();
+        assert_eq!(approval(&v)["arguments"]["text"], expected);
+        assert_eq!((h.checks(), h.count()), (2, 1));
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn optional_signup_can_be_declined_in_a_private_invitation_but_a_fact_is_not_a_decision() {
+    for (choice, optional) in [
+        (SIGNUP, true),
+        (
+            r#"{"fact":"你已经报名了吗？","suggestions":["报了","没有"]}"#,
+            false,
+        ),
+    ] {
+        let (_dir, h, mut v) = setup();
+        h.decide(answer(choice));
+        h.feed(
+            &mut v,
+            incoming(PERSON, "om_volunteer", "周五活动，想参加的话告诉我。"),
+        );
+        let asked = pending(&v, &h);
+        assert_eq!(yes(&asked["canReconsiderReply"]), optional);
+        if optional {
+            h.decide(answer(NO_REPLY));
+            call(&mut v, "tasks.inbox", respond(&asked, "这次不去了"));
+            v.agent_tick().unwrap();
+            no_reply_suggestion(&v, &h, 2);
+        }
+    }
+}
+
+#[test]
+fn optional_signup_can_be_dismissed_directly_without_claiming_the_owner_declined() {
+    let (_dir, h, mut v) = setup();
+    h.decide(answer(SIGNUP));
+    h.feed(&mut v, announcement("@_all 周五活动，有意者请在群里报名。"));
+    let t = pending(&v, &h);
+    call(&mut v, "tasks.inbox", inbox_choice(&t, "dismiss", ""));
+    let done = first(&v);
+    assert_eq!(done["status"], "cancelled");
+    assert!(done["ownerNote"].is_null() && done["ownerQuestion"].is_null());
+    assert_eq!((h.checks(), h.count(), h.writes()), (1, 0, 0));
+}
+
+#[test]
+fn optional_signup_changed_to_mandatory_rsvp_invalidates_the_pending_confirmation() {
+    let (_dir, h, mut v) = setup();
+    automatic(&mut v);
+    h.decide(answer(SIGNUP));
+    h.feed(&mut v, announcement("@_all 周五活动，有意者请在群里报名。"));
+    let question = pending(&v, &h);
+    h.decide(answer(NO_REPLY));
+    call(&mut v, "tasks.inbox", respond(&question, "不参加"));
+    v.agent_tick().unwrap();
+    let skip = no_reply_suggestion(&v, &h, 2);
+    h.decide(answer(SIGNUP));
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_rsvp", "@_all 补充一下，不参加的同事也请回复。"),
+            &json!({"mentionsAll":true,"parentId":"om_signup"}),
+        ),
+    );
+    let fresh = pending(&v, &h);
+    assert_eq!(fresh["taskId"], skip["taskId"]);
+    assert_eq!(
+        request(&mut v, "tasks.inbox", inbox_choice(&skip, "dismiss", ""))["ok"],
+        false
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn optional_signup_restores_old_buttons_as_answers_without_running_or_dismissing() {
+    let (dir, h, mut v) = setup();
+    h.decide(answer(SIGNUP));
+    h.feed(&mut v, announcement("@_all 有意参加者请报名。"));
+    let mut old = v.agent_task(s(&first(&v)["taskId"])).unwrap();
+    old["suggestions"] = json!(["参加"]);
+    old["noReplyOption"] = json!("不参加");
+    v.save_task(&old).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    let pending_card = pending(&v, &h);
+    assert_eq!(pending_card["suggestions"], json!(["参加", "不参加"]));
+    assert!(pending_card.get("noReplyOption").is_none());
+    assert_eq!(
+        request(&mut v, "tasks.inbox", inbox_choice(&old, "dismiss", ""))["ok"],
+        false
+    );
+    assert_eq!((h.checks(), h.count(), h.writes()), (1, 0, 0));
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(
+        first(&v)["informationVersion"],
+        pending_card["informationVersion"]
+    );
+    h.decide(answer(NO_REPLY));
+    call(&mut v, "tasks.inbox", respond(&pending_card, "不参加"));
+    v.agent_tick().unwrap();
+    no_reply_suggestion(&v, &h, 2);
+}
+
+#[test]
+fn optional_signup_with_an_outstanding_personal_step_is_not_finished_by_declining() {
+    let (_dir, h, mut v) = setup();
+    automatic(&mut v);
+    h.decide(answer(SIGNUP));
+    h.feed(
+        &mut v,
+        announcement("@_all 下次活动自愿报名。已领取试用品的同事仍需本人核验收货。"),
+    );
+    let t = pending(&v, &h);
+    let note = "下次不参加。这次的试用品我已经领了，还没核验。";
+    call(&mut v, "tasks.inbox", respond(&t, note));
+    h.decide(answer(r#"{"basis":"humanRequired","kind":"ownerVerification","necessity":"required","summary":"核验已领取的试用品","reason":"需要本人核对实物。"}"#));
+    v.agent_tick().unwrap();
+    let held = waiting_for_owner(&v, &h);
+    assert_eq!(held["ownerReview"], "human");
+    assert_eq!(held["humanHandling"]["kind"], "ownerVerification");
+    assert_eq!((h.checks(), h.count()), (2, 0));
+}
+
+#[test]
+fn explicit_redraft_and_answering_its_question_never_enable_silent_disposal() {
+    let (_dir, h, mut v) = setup();
+    h.decide(answer(NO_REPLY));
+    h.feed(&mut v, announcement("@_all 有意者请在群内报名。"));
+    let held = no_reply_suggestion(&v, &h, 1);
+    call(&mut v, "tasks.inbox", inbox_choice(&held, "redraft", ""));
+    h.decide(answer(SIGNUP));
+    v.agent_tick().unwrap();
+    let question = pending(&v, &h);
+    assert!(question["noReplyOption"].is_null() && question["canReconsiderReply"].is_null());
+    call(
+        &mut v,
+        "tasks.inbox",
+        respond(&question, "请告诉大家我不参加。"),
+    );
+    h.decide(answer(NO_REPLY));
+    v.agent_tick().unwrap();
+    let waiting = pending(&v, &h);
+    assert!(waiting["ownerReview"].is_null());
+    let input = parse(s(
+        &h.decision_requests.lock().unwrap()[2]["messages"][1]["content"],
+    ))
+    .unwrap();
+    assert!(input["canSuggestNoReply"].is_null());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn template_questions_are_repaired_without_guessing_or_replaying_old_broadcasts() {
+    let (dir, h, mut v) = setup();
+    automatic(&mut v);
+    let template = "向本人提出具体问题";
+    let options = json!(["要不要在群里简单回复不参加？", "要不要不回复，直接略过？"]);
+    h.decide(answer(
+        &json!({"decision":template,"suggestions":options}).to_string(),
+    ));
+    h.feed(&mut v, announcement("@_all 新品内购，名额抢完即止。"));
+    let current = pending(&v, &h);
+    assert_ne!(current["question"], template);
+    assert!(current["suggestions"].is_null());
+    let mut old = v.agent_task(s(&current["taskId"])).unwrap();
+    extend(
+        &mut old,
+        json!({"question":template,"reason":template,"suggestions":options}),
+    );
+    v.save_task(&old).unwrap();
+    drop(v);
+    let mut v = restore(&dir, &h);
+    v.agent_tick().unwrap();
+    let safe = pending(&v, &h);
+    assert_eq!(safe["question"], current["question"]);
+    assert_eq!(safe["reason"], safe["question"]);
+    assert!(safe["suggestions"].is_null());
+    assert_eq!(
+        request(&mut v, "tasks.inbox", respond(&old, "不参加"))["ok"],
+        false
+    );
+    drop(v);
+    let mut v = restore(&dir, &h);
+    assert_eq!(first(&v)["informationVersion"], safe["informationVersion"]);
+    h.decide(answer(NO_REPLY));
+    call(&mut v, "tasks.inbox", respond(&safe, "不参加"));
+    v.agent_tick().unwrap();
+    no_reply_suggestion(&v, &h, 2);
+    assert!(
+        !h.decision_requests.lock().unwrap()[1]["messages"][1]
+            .to_string()
+            .contains(template)
+    );
+}
 
 fn automatic(v: &mut Service) {
     call(

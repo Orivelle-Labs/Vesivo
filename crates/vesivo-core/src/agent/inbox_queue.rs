@@ -11,6 +11,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
             "question",
             "questionKind",
             "openQuestion",
+            "decisionAnswerVersion",
             "suggestions",
             "autoRuleId",
             "ownerNote",
@@ -34,6 +35,7 @@ pub(super) fn hold_for_owner(t: &mut V, kind: &str, reason: &str, at: i64) {
 // Preserve owner instructions, explicit decisions and independent tool work.
 pub(super) fn reply_only(t: &V) -> bool {
     is_inbox(t)
+        && !human_handling::active(t)
         && t["ownerNote"].is_null()
         && t["pauseSource"].is_null()
         && !yes(&t["bodyDeleted"])
@@ -69,12 +71,12 @@ fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
     {
         return false;
     }
-    let linked = ["parentId", "rootId"]
+    let linked = ["parentId", "rootId"].iter().any(|&k| {
+        stable_id(&m[k])
+            && (has(&t["source"]["messageIds"], &m[k]) || has(&t["humanFollowUps"], &m[k]))
+    }) || keys
         .iter()
-        .any(|&k| stable_id(&m[k]) && has(&t["source"]["messageIds"], &m[k]))
-        || keys
-            .iter()
-            .any(|&k| stable_id(&m[k]) && m[k] == previous[k]);
+        .any(|&k| stable_id(&m[k]) && m[k] == previous[k]);
     if linked {
         return (0..=6 * HOUR).contains(&elapsed);
     }
@@ -88,6 +90,53 @@ fn same_turn(t: &V, m: &V, previous: &V, group: bool) -> bool {
         .all(|&k| s(&m[k]).is_empty() && s(&previous[k]).is_empty());
     // Plain messages share the same quiet interval as a live conversation.
     plain && (0..30 * 60_000).contains(&elapsed) && !starts_new_topic(m)
+}
+
+// A reminder about a held request must not start a second independent draft.
+// Use the existing sender, mention, topic, quote and time boundaries. A pending
+// write with no receipt must keep its exact original sources for readback.
+fn human_follow_up(t: &V) -> bool {
+    is_inbox(t)
+        && human_handling::active(t)
+        && one_of(
+            &t["status"],
+            &["waiting_owner", "queued", "running", "unknown"],
+        )
+        && t["pauseSource"].is_null()
+        && !yes(&t["bodyDeleted"])
+}
+
+fn continues_turn(t: &V, m: &V, history: &[&V], group: bool) -> bool {
+    let last = items(&t["humanFollowUps"])
+        .last()
+        .unwrap_or_else(|| latest(t));
+    let Some(index) = history.iter().rposition(|row| row["messageId"] == *last) else {
+        return false;
+    };
+    let previous = history[index];
+    if !same_turn(t, m, previous, group) {
+        return false;
+    }
+    if !human_handling::active(t) {
+        return true;
+    }
+    // A held request can outlive a newer, already answered conversation.
+    // Only an explicit link can bring a follow-up back across that boundary.
+    if starts_new_topic(m) {
+        return false;
+    }
+    if stable_id(&m["parentId"]) {
+        return m["parentId"] == previous["parentId"]
+            || has(&t["source"]["messageIds"], &m["parentId"])
+            || has(&t["humanFollowUps"], &m["parentId"]);
+    }
+    !history[index + 1..].iter().any(|row| {
+        row["sender"]["id"] == m["sender"]["id"]
+            && row["sender"]["type"] == m["sender"]["type"]
+            && !yes(&row["deleted"])
+            && !yes(&row["bodyDeleted"])
+            && starts_new_topic(row)
+    })
 }
 
 pub(super) fn starts_new_topic(m: &V) -> bool {
@@ -307,6 +356,7 @@ impl Service {
         let mut queued = false;
         let mut focused = false;
         let mut owner_activity = false;
+        let delegated=self.db.exists("SELECT 1 FROM agent_tasks WHERE account_key=? AND business_key GLOB 'delegate:*' AND status NOT IN ('completed','cancelled')", [&account])?;
         for mut p in policies {
             if !yes(&p["enabled"])
                 || yes(&p["revoked"])
@@ -397,7 +447,28 @@ impl Service {
                     let addressed = routable
                         && includes_chat(s(&rule["scope"]), chat)
                         && (!group || mentioned(m, &owner));
+                    let mut clue = false;
+                    if fresh
+                        && routable
+                        && m["source"] == "peer"
+                        && m["sender"]["type"] == "user"
+                        && m["msgType"] == "text"
+                        && !s(&m["text"]).trim().is_empty()
+                        && !yes(&g["collectionPaused"])
+                        && m["sender"]["id"] != owner
+                    {
+                        if delegated {
+                            (task_id, clue) = self.route_delegation(&p, m, group)?;
+                        }
+                        if task_id.is_some() {
+                            queued = true;
+                            disposition = "delegation";
+                        } else if addressed && !clue && at > spoken {
+                            queued |= self.delegation_signal(&p, m)?;
+                        }
+                    }
                     let peer = fresh
+                        && task_id.is_none()
                         && addressed
                         && (at > spoken || !yes(&p["draftOnly"]))
                         && (!yes(&p["draftOnly"]) || m["sender"]["type"] == "user")
@@ -410,6 +481,7 @@ impl Service {
                     if fresh
                         && at > spoken
                         && group
+                        && task_id.is_none()
                         && routable
                         && !addressed
                         && !topic::taken_over(&p, m)
@@ -462,7 +534,7 @@ impl Service {
                         if owner_spoke(m, &owner, &echoes, now) {
                             self.takeover(&mut p, true, Some(m))?;
                         }
-                    } else if peer {
+                    } else if peer || task_id.is_some() && disposition == "delegation" {
                         if let Some(id) = topic_id {
                             if at > spoken
                                 && quiet(&p, m)
@@ -485,6 +557,8 @@ impl Service {
                             };
                             self.save_policy(&p)?;
                         }
+                    }
+                    if peer {
                         // A delayed message predating owner speech can still
                         // answer a delegated task. It cannot start a reply.
                         let held;
@@ -494,11 +568,18 @@ impl Service {
                         } else {
                             &p
                         };
+                        let review;
+                        let delivery = if clue {
+                            review = merged(rule.clone(), &json!({"delivery":"review"}));
+                            &review
+                        } else {
+                            &rule
+                        };
                         task_id = self.queue_incoming(
                             effective,
                             m,
                             &event,
-                            &rule,
+                            delivery,
                             group.then_some(&owner),
                             history,
                         )?;
@@ -542,10 +623,13 @@ impl Service {
             .into_iter()
             .rev()
             .find(|t| {
-                reply_only(t)
+                (reply_only(t) || human_follow_up(t))
                     && topic::same(t, turn[0])
                     && (t["ownerReview"].is_null()
-                        || one_of(&t["ownerReview"], &["skip", "broadcast"]))
+                        || one_of(
+                            &t["ownerReview"],
+                            &["skip", "broadcast", "human", "handling"],
+                        ))
                     && (t["status"] == "queued" || t["status"] == "waiting_owner")
                     && latest(t) == anchor
             })
@@ -561,8 +645,12 @@ impl Service {
                 push(&mut task["imageFollowUps"], m["messageId"].clone())?;
             }
         }
-        inc(&mut task, "informationVersion", 1);
         inc(&mut task, "messageGeneration", 1);
+        if human_handling::active(&task) {
+            self.return_to_human(&mut task, false)?;
+            return Ok(Some(s(&task["taskId"]).to_owned()));
+        }
+        inc(&mut task, "informationVersion", 1);
         if task["ownerReview"] == "broadcast" {
             // Keep supplementary images on the original turn without
             // opening a model request before the owner chooses to draft.
@@ -598,6 +686,57 @@ impl Service {
         self.invalidate(account, chat, Some(id))?;
         Ok(Some(id.to_owned()))
     }
+    // When a tentative correlation proves unrelated, release the event once
+    // to ordinary drafting. Never re-ingest it or authorize a second send.
+    pub(super) fn return_to_inbox(&self, t: &V, m: &V) -> Result<()> {
+        let account = s(&t["accountKey"]);
+        let chat = s(&m["chatId"]);
+        let row = self.agent_chat(chat)?;
+        let owner = &self.binding()?["userOpenId"];
+        let mut rule = self.reply_settings(account)?;
+        let group = row["chatType"] == "group";
+        let p = self.policy(account, chat)?;
+        if !includes_chat(s(&rule["scope"]), &row)
+            || group && !mentioned(m, owner)
+            || !yes(&m["eligibleForReply"])
+            || topic::taken_over(&p, m)
+            || !contains(&p["actions"], "reply")
+        {
+            return Ok(());
+        }
+        let event = digest(&json!({"accountKey":account,"chatId":chat,"messageId":m["messageId"]}));
+        let released=self.db.execute("UPDATE agent_events SET disposition='handled',task_id=NULL WHERE event_id=? AND account_key=? AND task_id=? AND disposition='delegation'",
+            params![event,account,s(&t["taskId"])])?;
+        if released == 0 {
+            return Ok(());
+        }
+        let mut rows = self.list_messages(chat, None)?;
+        rows.retain(|row| topic::same(row, m));
+        if rows.iter().any(|row| {
+            row["source"] == "self_unattributed"
+                && !yes(&row["deleted"])
+                && n(&row["createTimeMs"]) >= n(&m["createTimeMs"])
+        }) {
+            return Ok(());
+        }
+        rows.retain(|row| n(&row["createTimeMs"]) <= n(&m["createTimeMs"]));
+        rows.sort_by_key(|row| n(&row["createTimeMs"]));
+        rule["delivery"] = json!("review");
+        if let Some(id) = self.queue_incoming(
+            &p,
+            m,
+            &event,
+            &rule,
+            group.then_some(owner),
+            &rows.iter().collect::<Vec<_>>(),
+        )? {
+            self.db.execute(
+                "UPDATE agent_events SET disposition='queued',task_id=? WHERE event_id=?",
+                params![id, event],
+            )?;
+        }
+        Ok(())
+    }
     fn queue_incoming(
         &self,
         p: &V,
@@ -628,6 +767,7 @@ impl Service {
                 !awaiting_choice
                     && !yes(&p["draftOnly"])
                     && is_work(t)
+                    && !delegation::managed(t)
                     && !yes(&t["localOnly"])
                     && t["status"] == "waiting_information"
                     && (!group
@@ -641,18 +781,16 @@ impl Service {
             .rev()
             .find(|t| {
                 !owner_replies
-                    && reply_only(t)
-                    && (t["ownerReview"].is_null()
-                        || awaiting_choice && t["ownerReview"] == "broadcast"
-                        || one_of(&t["ownerReview"], &["skip", "draft_failed"]))
-                    && one_of(
-                        &t["status"],
-                        &["running", "queued", "waiting_information", "waiting_owner"],
-                    )
-                    && messages
-                        .iter()
-                        .find(|old| old["messageId"] == *latest(t))
-                        .is_some_and(|old| same_turn(t, m, old, group))
+                    && (human_follow_up(t)
+                        || reply_only(t)
+                            && one_of(
+                                &t["status"],
+                                &["running", "queued", "waiting_information", "waiting_owner"],
+                            )
+                            && (t["ownerReview"].is_null()
+                                || awaiting_choice && t["ownerReview"] == "broadcast"
+                                || one_of(&t["ownerReview"], &["skip", "draft_failed"])))
+                    && continues_turn(t, m, messages, group)
             })
             .or_else(|| {
                 if waiting.len() == 1 {
@@ -667,6 +805,16 @@ impl Service {
             return Ok(None);
         }
         let mut t=match current{Some(t)=>t.clone(),None=>self.new_task(&json!({"chatId":chat,"businessKey":format!("inbox:{event}"),"title":"会话回复","instruction":"结合整轮对话判断是否需要回复，必要时请本人补充。","completionCriteria":"回复已核对、本人接管或本人确认无需处理。","source":{"type":"message","messageIds":[]}}))?};
+        // Keep the dispatch sources and turn unchanged until readback. New
+        // reminders must not open another reply while the first is uncertain.
+        if t["status"] == "unknown" && human_handling::active(&t) {
+            if t["humanFollowUps"].is_null() {
+                t["humanFollowUps"] = json!([]);
+            }
+            push(&mut t["humanFollowUps"], m["messageId"].clone())?;
+            self.save_task(&t)?;
+            return Ok(Some(s(&t["taskId"]).to_owned()));
+        }
         // Adding a clarification to a pending question or draft cannot
         // promote that unfinished conversation to an automatic send.
         let review = quiet(p, m)
@@ -680,8 +828,14 @@ impl Service {
         if let Some(id) = topic::id(m) {
             t["threadId"] = json!(id);
         }
-        inc(&mut t, "informationVersion", 1);
         inc(&mut t, "messageGeneration", 1);
+        if human_handling::active(&t) {
+            t["incoming"] = json!(head(vision::content(m), 600));
+            t["lastMessageMs"] = m["createTimeMs"].clone();
+            self.return_to_human(&mut t, false)?;
+            return Ok(Some(s(&t["taskId"]).to_owned()));
+        }
+        inc(&mut t, "informationVersion", 1);
         if is_inbox(&t) {
             t["dueAtMs"] = V::Null
         }

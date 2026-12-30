@@ -1199,10 +1199,8 @@ fn verified_edit_is_collected_once_and_draft_marker_is_removed() {
     v.agent_tick().unwrap();
     assert_eq!(h.writes(), 1);
     assert_eq!(sample_texts(&mut v), [json!("先核实范围。")]);
-    h.feed(
-        &mut v,
-        mine("om_sent_0", "先核实范围。\n\n（由 Vesivo 代回复）"),
-    );
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], "先核实范围。");
+    h.feed(&mut v, mine("om_sent_0", "先核实范围。"));
     assert_eq!(sample_texts(&mut v), [json!("先核实范围。")]);
     next(
         &mut v,

@@ -662,6 +662,8 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
         }
         "tasks.local" => ensure(vesivo_core::valid_local_task_change(p))?,
+        "tasks.deleteCompleted" => ensure(vesivo_core::valid_completed_deletion(p))?,
+        "tasks.delegate" => ensure(vesivo_core::valid_delegation_request(p))?,
         "tasks.create" => {
             fields(
                 p,
@@ -737,9 +739,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
                     && match p["action"].as_str() {
                         Some("answer") => text(&p["note"], 1000),
                         Some("track") => text(&p["note"], 240),
-                        Some("save" | "dismiss" | "redraft" | "takeover" | "replied") => {
-                            p["note"] == ""
-                        }
+                        Some(
+                            "save" | "dismiss" | "redraft" | "takeover" | "replied" | "handled",
+                        ) => p["note"] == "",
                         _ => false,
                     },
             )?;
@@ -1408,6 +1410,37 @@ mod tests {
         }
     }
     #[test]
+    fn completed_deletion_requires_revision_and_an_explicit_selection() {
+        let mut r = request(
+            "tasks.deleteCompleted",
+            json!({"workVersion":0,"taskIds":["a","b"]}),
+        );
+        assert!(validate_request(&r).is_ok());
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+        let valid = |p| validate_request(&request("tasks.deleteCompleted", p)).is_ok();
+        let digest = "a".repeat(64);
+        assert!(valid(
+            json!({"workVersion":1,"selection":"BQ==","selectionDigest":digest})
+        ));
+        for p in [
+            json!({"taskIds":["a"]}),
+            json!({"workVersion":-1,"taskIds":["a"]}),
+            json!({"workVersion":1,"taskIds":[]}),
+            json!({"workVersion":1,"taskIds":["a","a"]}),
+            json!({"workVersion":1,"taskIds":["bad id"]}),
+            json!({"workVersion":1,"taskIds":["a"],"all":true}),
+            json!({"workVersion":1,"taskIds":["a"],"accountKey":"other"}),
+            json!({"workVersion":1,"taskIds":["a"],"selection":"AQ==","selectionDigest":digest}),
+            json!({"workVersion":1,"selection":"AA==","selectionDigest":digest}),
+            json!({"workVersion":1,"selection":"!!!!","selectionDigest":digest}),
+            json!({"workVersion":1,"selection":"BQ==","selectionDigest":"not-a-digest"}),
+            json!({"workVersion":1,"selection":"1".repeat(60_004),"selectionDigest":digest}),
+        ] {
+            assert!(!valid(p.clone()), "{p}");
+        }
+    }
+    #[test]
     fn approval_and_rewrite_count_reply_characters_without_the_marker() {
         for mut p in [
             json!({"approvalId":"a1","decision":"approve","review":true}),
@@ -1873,11 +1906,16 @@ mod tests {
             "tasks.inbox",
             json!({"taskId":"work1","version":2,"action":"redraft","note":"send"})
         ));
-        for (note, accepted) in [("", true), ("send", false)] {
+        for (action, note, accepted) in [
+            ("replied", "", true),
+            ("replied", "send", false),
+            ("handled", "", true),
+            ("handled", "send", false),
+        ] {
             assert_eq!(
                 valid(
                     "tasks.inbox",
-                    json!({"taskId":"work1","version":2,"action":"replied","note":note})
+                    json!({"taskId":"work1","version":2,"action":action,"note":note})
                 ),
                 accepted
             );
@@ -2390,6 +2428,41 @@ mod tests {
         ] {
             assert!(validate_request(&request(method, json!({}))).is_err());
         }
+    }
+    #[test]
+    fn delegation_ipc_accepts_only_the_current_action_and_revision() {
+        let apply = |p| validate_request(&request("tasks.delegate", p)).is_ok();
+        assert!(apply(
+            json!({"action":"plan","instruction":"跟进发布","messageId":"om_fixture","chatId":"oc_fixture"})
+        ));
+        assert!(apply(
+            json!({"action":"confirm","taskId":"work","version":1,"text":"目前进展如何？"})
+        ));
+        assert!(apply(
+            json!({"action":"decline","taskId":"work","version":1})
+        ));
+        for p in [
+            json!({"action":"plan","instruction":"跟进发布","mode":"auto"}),
+            json!({"action":"plan","instruction":"跟进发布","taskId":"work"}),
+            json!({"action":"plan","instruction":"跟进发布","focusItemId":"f1","sourceTaskId":"t1"}),
+            json!({"action":"plan","instruction":"跟进发布","messageId":"om_fixture"}),
+            json!({"action":"plan","instruction":"跟进发布","chatId":"ou_user"}),
+            json!({"action":"confirm","taskId":"work","version":1,"chatId":"oc_other"}),
+            json!({"action":"confirm","taskId":"work","version":1,"toolName":"messages_reply"}),
+            json!({"action":"confirm","taskId":"work","version":1,"text":"a".repeat(4001)}),
+            json!({"action":"confirm","taskId":"work","version":1,"text":"  "}),
+            json!({"action":"answer","taskId":"work","version":1,"note":"ok","text":"批准"}),
+            json!({"action":"approveAll","taskId":"work","version":1}),
+            json!({"action":"pause","taskId":"work","version":-1}),
+        ] {
+            assert!(!apply(p));
+        }
+        let mut r = request(
+            "tasks.delegate",
+            json!({"action":"plan","instruction":"查一下"}),
+        );
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
     }
     #[test]
     fn task_memory_and_approval_ipc_rejects_changed_target_or_hidden_fields() {

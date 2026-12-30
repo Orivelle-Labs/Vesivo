@@ -47,7 +47,7 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
         .iter()
         .take(3)
         .map(|t| {
-            selected(
+            let mut row = selected(
                 t,
                 &[
                     "taskId",
@@ -58,7 +58,11 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
                     "status",
                     "updatedAtMs",
                 ],
-            )
+            );
+            if delegation::managed(t) {
+                row["delegated"] = json!(true);
+            }
+            row
         })
         .collect::<Vec<_>>();
     let mut notes = memories
@@ -114,7 +118,16 @@ impl Service {
             json!(count.max(n(&v["usage"]["unreportedModelCalls"])));
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn agent_snapshot(&self) -> Result<V> {
+        self.agent_snapshot_with_count(&self.chats()?, &self.grants()?)
+            .map(|(view, _)| view)
+    }
+    pub(crate) fn agent_snapshot_with_count(
+        &self,
+        chats: &[V],
+        grants: &[V],
+    ) -> Result<(V, usize)> {
         let account = self.active_key()?;
         let mut policies = self.policies(&account)?;
         let now = self.now();
@@ -139,7 +152,8 @@ impl Service {
             p["usage"]["unreportedModelCalls"] =
                 json!(count.max(n(&p["usage"]["unreportedModelCalls"])));
         }
-        let all = self.agent_tasks(&account, None)?;
+        let mut all = self.agent_tasks(&account, None)?;
+        all.retain(|t| !yes(&t["taskDeleted"]));
         let mut visible = all
             .iter()
             .filter(|t| t["status"] == "running")
@@ -184,11 +198,16 @@ impl Service {
                         "suggestions",
                         "renewedAtMs",
                         "ownerReview",
+                        "humanHandling",
+                        "humanReplied",
                         "cloudDocuments",
                         "mentionsAll",
                     ],
                 );
                 row["hasPendingCalls"] = json!(!items(&t["pendingCalls"]).is_empty());
+                if owner_decision::show_reconsideration(t) {
+                    row["canReconsiderReply"] = json!(true);
+                }
                 if t["rewrite"].is_object() {
                     row["rewriting"] = json!(true);
                 }
@@ -197,7 +216,11 @@ impl Service {
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
         for t in &mut tasks {
+            if owner_decision::show_reconsideration(t) {
+                t["canReconsiderReply"] = json!(true);
+            }
             rewrite::present_rewrite(t);
+            self.present_delegation(t, false)?;
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
                 t["imageRequest"] = stage.clone();
@@ -306,11 +329,18 @@ impl Service {
             "idle"
         };
         let rule = self.reply_settings(&account)?;
-        let mut snapshot = json!({"focus":self.focus_view(&policies)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
+        let mut snapshot = json!({"focus":self.focus_view(&policies, chats, grants)?,"replySettings":selected(&rule,&["scope","delivery"]),"learning":learning,"overview":overview,
             "workCount":work.len(),"defaultPolicy":self.default_policy(&account)?,"enabled":enabled,"status":status,"modelFingerprint":self.model["fingerprint"],
             "policies":policies,"tasks":tasks,"memories":memories,"approvals":approvals});
         if !suggestions.is_empty() {
             snapshot["memorySuggestions"] = V::Array(suggestions);
+        }
+        let proposed = self.delegation_suggestions(&account)?;
+        if let Some(alert) = self.agent.delegation_alert.borrow().as_ref() {
+            snapshot["delegationAlert"] = alert.clone();
+        }
+        if !proposed.is_empty() {
+            snapshot["delegationSuggestions"] = V::Array(proposed);
         }
         if !self.agent.organization.status.is_null() {
             snapshot["memoryOrganization"] = self.agent.organization.status.clone();
@@ -339,9 +369,12 @@ impl Service {
         if !extra_decisions.is_empty() {
             snapshot["extraDecisions"] = V::Array(extra_decisions);
         }
-        Ok(snapshot)
+        // Count the same history once, before the UI cap, without another JSON scan.
+        Ok((snapshot, all.len()))
     }
     pub(crate) fn agent_stop(&mut self) {
+        self.agent.delegation_deliveries.get_mut().clear();
+        self.agent.delegation_resumed_at = 0;
         self.agent.organization = Default::default();
         self.agent.memory_change.take();
         self.agent.images.get_mut().clear();
@@ -416,6 +449,9 @@ impl Service {
         result
     }
     fn agent_cycle(&mut self) -> Result<()> {
+        if self.agent.delegation_resumed_at == 0 {
+            self.agent.delegation_resumed_at = self.now();
+        }
         self.agent.requested = false;
         self.agent.next = None;
         let epoch = self.epoch;
@@ -541,10 +577,15 @@ impl Service {
                 || !t["learning"].is_null()
                 || !t["focusAnalysis"].is_null()
                 || !t["extraction"].is_null()
+                || !t["delegationAnalysis"].is_null()
             {
                 continue;
             }
             let mut t = self.agent_task(s(&t["taskId"]))?;
+            if delegation::managed(&t) {
+                self.tick_delegation(t)?;
+                continue;
+            }
             if t["status"] == "paused" && t["pauseSource"] == "runtime" {
                 t["status"] = json!("queued");
                 remove(&mut t, &["pauseSource"]);
@@ -593,6 +634,9 @@ impl Service {
         }
         if self.continuing(epoch)? {
             self.extract_next(&account)?;
+        }
+        if self.continuing(epoch)? {
+            self.delegation_discover(&account)?;
         }
         if self.continuing(epoch)? {
             let next = self.learning_next(false)?;
@@ -696,7 +740,7 @@ impl Service {
     fn run_steps(&mut self, initial: &V) -> Result<()> {
         let mut t = initial.clone();
         let id = s(&initial["taskId"]);
-        if text(&t["question"], 1000) {
+        if text(&t["question"], 1000) || human_handling::held(&t) {
             // A restart, policy change or generic resume is not an answer.
             t["status"] = json!("waiting_owner");
             remove(&mut t, &["autoRuleId"]);
@@ -822,10 +866,19 @@ impl Service {
             let delegated = owner_decision::delegated(&t) || is_inbox(&t) && t["trigger"] == "due";
             if draft || is_inbox(&t) && t["trigger"] == "message" || delegated {
                 let choice = reply_choice(&message)?;
+                if choice["basis"] == "humanRequired" {
+                    return self.suggest_human(&mut t, &choice);
+                }
                 // A request to compose or revise is not an answer. This also
                 // lets the writer stop when it discovers another open choice.
                 if owner_decision::is_question(&choice) {
                     return self.ask_owner(&mut t, &choice);
+                }
+                if human_handling::active(&t) && !choice.is_null() {
+                    // A skipped or emoji-only response cannot address an
+                    // explicit request for help writing, or close the work.
+                    self.agent_tx(|| self.return_to_human(&mut t, true))?;
+                    return self.changed();
                 }
                 check(
                     !delegated || choice.is_null(),
@@ -837,7 +890,9 @@ impl Service {
                     return self.changed();
                 }
                 if !choice.is_null() {
-                    if t["renewedAtMs"].is_i64() {
+                    if t["renewedAtMs"].is_i64()
+                        && !(owner_decision::decision_answer(&t) && choice == json!({"skip":true}))
+                    {
                         extend(
                             &mut t,
                             json!({"status":"waiting_owner","ownerReview":"draft_failed","reason":"未生成回复。来信已保留，可重新起草。"}),
@@ -905,6 +960,13 @@ impl Service {
                         "模型工具调用缺少稳定标识或合法参数。",
                     )?;
                     validate_model_tool(s(&call["name"]), &call["arguments"], self.now())?;
+                    // A model can echo the footer from an older conversation.
+                    // Settle the unmarked text before hashing or approving it.
+                    if call["name"] == "messages_reply"
+                        && s(&call["arguments"]["text"]).ends_with(MARKER)
+                    {
+                        call["arguments"]["text"] = json!(no_marker(&call["arguments"]["text"]));
+                    }
                     allow(
                         !crate::topic::taken_over(&p, &t) || call["name"] != "messages_reply",
                         "此会话由你回复，代理已暂停发送。",
@@ -922,14 +984,6 @@ impl Service {
                         )?;
                         args["threadId"] = json!(thread);
                         validate_tool("messages_reply", args, self.now())?;
-                    }
-                    if call["name"] == "messages_reply"
-                        && yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
-                        && !s(&call["arguments"]["text"]).ends_with(MARKER)
-                    {
-                        call["arguments"]["text"] =
-                            json!(format!("{}{MARKER}", s(&call["arguments"]["text"])));
-                        validate_tool("messages_reply", &call["arguments"], self.now())?;
                     }
                 }
                 if checked_turn
@@ -991,6 +1045,7 @@ impl Service {
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(true)?;
+            self.clear_delegation_discovery()?;
             self.db.execute("DELETE FROM agent_settings WHERE key GLOB 'taskBatch:*'",[])?;
             for mut t in self.a_rows("SELECT task_json FROM agent_tasks", [])? {
                 self.count_missing(&mut t, "task")?;
@@ -998,6 +1053,7 @@ impl Service {
                     &mut t,
                     &[
                         "review",
+                        "delegation","delegationState","delegationDelivery","delegationAnalysis",
                         "ownerReactions",
                         "reactionResolved",
                         "focusDraft",
@@ -1005,6 +1061,11 @@ impl Service {
                         "imageFollowUps",
                         "cloudGeneration","cloudSources","cloudDocuments",
                         "incoming",
+                        "humanHandling",
+                        "humanAssistance",
+                        "humanAccepted",
+                        "humanFollowUps",
+                        "humanReplied",
                         "ownerNote",
                         "openQuestion",
                         "requiresOwnerFact",
@@ -1014,6 +1075,8 @@ impl Service {
                         "question",
                         "questionKind",
                         "suggestions",
+                        "noReplyOption",
+                        "decisionAnswerVersion",
                         "lastProgress",
                         "note",
                         "extractionGeneration",
@@ -1087,6 +1150,7 @@ impl Service {
         self.agent_stop();
         self.agent_tx(|| {
             self.focus_clear(erase)?;
+            self.clear_delegation_discovery()?;
             self.aset("enabled", &json!(false))?;
             self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'cloudReading:%' OR key LIKE 'taskExtraction:%' OR key LIKE 'taskBatch:%' OR key LIKE 'learning:%'")?;
             for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {

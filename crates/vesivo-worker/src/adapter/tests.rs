@@ -1050,20 +1050,63 @@ fn messages_preserve_milliseconds_parent_and_real_mentions_only() {
         }
     }
 }
+fn read_mentions(kind: &str, content: V, mentions: V) -> V {
+    let mut m = raw();
+    m["msg_type"] = json!(kind);
+    m["body"]["content"] = json!(content.to_string());
+    m["mentions"] = mentions;
+    envelope(
+        "listMessages",
+        &history(),
+        json!({"items":[m],"has_more":false}),
+    )["data"]["items"][0]
+        .clone()
+}
+
+#[test]
+fn feishu_paragraphs_keep_broadcast_proof_and_visible_link_boundaries() {
+    let text = "<p>@_all</p><p>https://team.feishu.cn/wiki/Example123?from=from_copylink</p>";
+    let msg = read_mentions("text", json!({"text":text}), json!([]));
+    assert_eq!(msg["text"], text);
+    assert_eq!(msg["mentionsAll"], true);
+    assert_eq!(msg["unverifiedAll"], true);
+    assert_eq!(
+        msg["cloudLinks"],
+        json!(["https://team.feishu.cn/wiki/Example123"])
+    );
+    let verified = read_mentions(
+        "text",
+        json!({"text":text}),
+        json!([{"key":"@_all","id":"all"}]),
+    );
+    assert_eq!(verified["mentionsAll"], true);
+    assert!(verified.get("unverifiedAll").is_none());
+    let post = read_mentions(
+        "post",
+        json!({"content":[[{"tag":"text","text":text}]]}),
+        json!([]),
+    );
+    assert_eq!(post["richText"], text);
+    assert_eq!(post["cloudLinks"], msg["cloudLinks"]);
+    assert!(post.get("mentionsAll").is_none());
+    for literal in [
+        "<p>@所有人</p>",
+        "讨论 <p>@_all</p> 标签",
+        "\u{60}<p>@_all</p>\u{60}",
+        "<p>@_alliance</p>",
+        "<p>https://team.feishu.cn/wiki/Abcd</p><p>Efgh</p>",
+        "<p>https://team.feishu.cn/wiki/A<br>Bcdefgh</p>",
+    ] {
+        let m = read_mentions("text", json!({"text":literal}), json!([]));
+        assert_eq!(m["text"], literal);
+        assert!(m.get("mentionsAll").is_none(), "{m}");
+        assert!(m.get("cloudLinks").is_none(), "{m}");
+    }
+}
+
 #[test]
 fn broadcasts_keep_real_mentions_separate_from_display_text() {
-    let parse = |kind: &str, content: V, mentions: V| {
-        let mut m = raw();
-        m["msg_type"] = json!(kind);
-        m["body"]["content"] = json!(content.to_string());
-        m["mentions"] = mentions;
-        envelope(
-            "listMessages",
-            &history(),
-            json!({"items":[m],"has_more":false}),
-        )["data"]["items"][0]
-            .clone()
-    };
+    let parse = read_mentions;
     for via in [
         json!({"key":"@_all","id":""}),
         json!({"key":"@_user_1","id":"all","id_type":"open_id"}),

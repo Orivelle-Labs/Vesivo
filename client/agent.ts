@@ -101,6 +101,13 @@ export function taskActivity(task: AgentTask) {
   if (['model', 'model_call', 'model.complete', 'model_inference'].includes(current.name)) return '模型正在推理';
   return toolLabels[current.name] ? `正在${toolLabels[current.name]}` : '正在执行任务步骤';
 }
+// Older pending approvals stored a footer together with the editable body.
+export const legacyReplyFooter = '\n\n（由 Vesivo 代回复）';
+export function replyBody(text: unknown) {
+  if (typeof text !== 'string') return '';
+  return text.endsWith(legacyReplyFooter) ? text.slice(0, -legacyReplyFooter.length) : text;
+}
+
 export interface ApprovalField { label: string; value: string; multiline?: boolean }
 export function approvalFields(approval: AgentApproval, chatName: (id: string) => string, documentSources: Record<string, string> = {}): ApprovalField[] {
   const a = approval.arguments;
@@ -110,7 +117,7 @@ export function approvalFields(approval: AgentApproval, chatName: (id: string) =
   const fields: ApprovalField[] = [{ label: '目标会话', value: `${chatName(target)} · ${target}` }];
   if (approval.toolName === 'messages_reply') {
     if (string('threadId')) fields.push({label:'目标话题',value:string('threadId')});
-    fields.push({ label: '最终发送正文', value: string('text'), multiline: true });
+    fields.push({ label: '最终发送正文', value: replyBody(a.text), multiline: true });
     fields.push({ label: '回复关系', value: string('threadId') ? `在原话题内回复消息 ${string('parentMessageId')}`
       : string('parentMessageId') ? `回复原会话消息 ${string('parentMessageId')}` : '在原会话发送新消息' });
     if (strings('sourceDocumentIds').length) fields.push({ label: '将引用的资料', value: strings('sourceDocumentIds').map(id => documentSources[id] || id).join('\n'), multiline: true });

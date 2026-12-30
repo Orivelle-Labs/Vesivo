@@ -23,6 +23,15 @@ export function focusRecoveryFixture(page,work,initial) {
     if (method==='snapshot') return state;
     if (method==='agent.focusList') return {items,days:[],more:false};
     if (method==='agent.focusAction') {
+      if (params.action==='seen') {
+        const item=items.find(x=>x.itemId===params.itemId);
+        assert.ok(item && !item.seen && item.version===params.version);
+        item.seen=true;
+        item.version++;
+        rule.count=state.agent.focus.count=items.filter(x=>!x.seen).length;
+        state.agent.focus.version='seen-'+item.itemId;
+        return state;
+      }
       deletions.push(params);
       assert.deepEqual(params,{action:'delete',itemId:'focus_window',version:2});
       items=items.filter(x=>x.itemId!==params.itemId);
@@ -48,6 +57,48 @@ export function focusRecoveryFixture(page,work,initial) {
   const summary=group.locator('.row-summary');
   const warning=group.getByText('分析中断',{exact:true});
   const push=()=>page.evaluate(s=>globalThis.pushState(s),state);
+  async function checkFocusCounts() {
+    // Project two unseen info cards from a muted group with no pending reply.
+    Object.assign(state.agent,{tasks:[],extraDecisions:[],approvals:[]});
+    items=['例会时间已确认','新版培训材料已上传'].map((title,index)=>({
+      title,itemId:'focus_info_'+index,chatId:rule.chatId,version:1,at:Date.now()-index*60000,
+      level:'info',summary:index?'请通过群文件查看最新的培训安排。':'周五例会调整至下午三点。',
+      reason:'与你关注的项目有关。',suggestion:'留意时间安排。',sources:['om_info_'+index],
+      status:'open',seen:false,tracking:false,feedback:null,ignored:false,
+    }));
+    const all=button('全部关注');
+    const nav=page.locator('.vs-nav-item').filter({hasText:'会话'});
+    const check=async count=>{
+      const expected=count?[String(count)]:[];
+      for(const row of [button('关注'),all,group]) {
+        assert.deepEqual(await row.locator('.vs-nav-count').allTextContents(),expected);
+      }
+      assert.equal(await button('待处理').locator('.vs-nav-count').count(),0);
+      assert.deepEqual(await nav.locator('.vs-nav-count').allTextContents(),count?['1']:[]);
+      const summary=await page.evaluate(()=>globalThis.menuSummary);
+      assert.equal(summary.badge,count?1:0);
+      assert.equal(summary.pending,0);
+    };
+    rule.count=state.agent.focus.count=items.length;
+    state.agent.focus.version='new-info';
+    await push();
+    await page.getByText(items[0].title,{exact:true}).waitFor();
+    await check(2);
+    await all.click();
+    await page.getByText(items[1].title,{exact:true}).waitFor();
+    await check(2);
+    await page.screenshot({path:join(work,'focus-info-all.png'),animations:'disabled'});
+    await group.click();
+    await page.getByText(items[0].title,{exact:true}).waitFor();
+    await check(2);
+    await page.screenshot({path:join(work,'focus-info-group.png'),animations:'disabled'});
+    for(const item of items) {
+      const card=page.locator('.focus-item').filter({hasText:item.title});
+      await card.getByRole('button',{name:'标为知悉'}).click();
+      await card.getByText('已知悉',{exact:true}).waitFor();
+      await check(item===items[0]?1:0);
+    }
+  }
   async function checkDelete() {
     await button('全部关注').click();
     const item={itemId:'focus_window',chatId:rule.chatId,version:1,at:Date.now(),title:'发布窗口待确认',
@@ -200,6 +251,7 @@ export function focusRecoveryFixture(page,work,initial) {
     assert.equal(await summary.innerText(),rule.instruction);
     await page.emulateMedia({colorScheme:'light'});
     await page.setViewportSize(viewport);
+    await checkFocusCounts();
     await checkDelete();
   }
   return {reply,check};

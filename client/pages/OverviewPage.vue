@@ -7,6 +7,7 @@ import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
+import { replyBody } from '../agent';
 import { memoryTypes } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -48,7 +49,7 @@ const reviewGlobal = computed(() => client.snapshot?.agent.enabled && !client.sn
   && expanded.value?.review?.recovery?.target!=='review-model' && needsGlobalModelReview(client.snapshot,client.now));
 const noReply = computed(() => client.quickNoReply(expanded.value));
 const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
-const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value));
+const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value && !t.delegated));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
 // Never transfer an open editor or a completion action to a replacement row.
 watch(review, r => { if (!r) reviewKey.value=''; });
@@ -84,8 +85,9 @@ function sender(row:ConversationItem) {
 function prompt(row:ConversationItem) {
   const reaction = reactionFor(row);
   if (reaction) return reactionLabel(reaction.arguments.emojiType);
-  if (reply(row)) return client.replyEdits[row.key]?.body ?? String((row.approval ?? row.heldDraft)?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
+  if (reply(row)) return client.replyEdits[row.key]?.body ?? replyBody((row.approval ?? row.heldDraft)?.arguments.text);
   if (row.approval) return row.approval.reason;
+  if (row.review?.kind==='human') return row.task?.humanHandling?.summary || row.summary;
   if (row.review?.kind === 'question') return client.decisionNotes[row.key] || row.summary;
   return row.summary;
 }
@@ -107,7 +109,12 @@ function reviewAction(row:ConversationItem) {
   return '查看详情';
 }
 function canComplete(t:UpcomingTask) {
-  return !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
+  return !t.delegated && !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
+}
+function taskTiming(t:UpcomingTask) {
+  if (t.delegated && t.status==='waiting_owner') return '待确认';
+  if (t.delegated && t.status==='unknown') return '待核对';
+  return dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进');
 }
 async function complete() {
   const t = task.value;
@@ -150,7 +157,7 @@ async function complete() {
                 <strong><span>{{reviewName(r)}}</span>
                   <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
-                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview/></span>
+                <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview single-line/></span>
               </span>
               <span class="detail">
                 <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
@@ -163,7 +170,7 @@ async function complete() {
                   <div class="proposal">
                     <div>
                       <div class="cap">
-                        <Icon :name="reply(r) || reactionFor(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner'?'hand':'decision'"/>
+                        <Icon :name="reply(r) || reactionFor(r) || progressLabel(r.task)?'spark':r.review?.kind==='owner' || r.review?.kind==='human'?'hand':'decision'"/>
                         {{reactionFor(r)?'建议表情回应':reply(r)?'回复草稿':reviewLabel(r)}}<template v-if="noReply && turnSize(r.task)>1"> · {{turnSize(r.task)}} 条消息</template>
                       </div>
                       <p :title="reactionFor(r) ? String(reactionFor(r)?.arguments.emojiType) : undefined">{{prompt(r)}}</p>
@@ -193,10 +200,11 @@ async function complete() {
         </div>
         <div class="upcoming">
           <div v-for="t in tasks" :key="t.taskId" class="job">
-            <button class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
-            <RouterLink class="jobinfo" :to="{name:'tasks',query:{task:t.taskId}}">
-              <div><strong>{{t.title}}</strong><small class="source">{{chatName(t.chatId)}}</small></div>
-              <span :class="{today:dueLabel(t,client.now).startsWith('今天')}">{{dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进')}}</span>
+            <button v-if="!t.delegated" class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
+            <RouterLink class="jobinfo" :class="{delegated:t.delegated}" :to="{name:'tasks',query:{task:t.taskId}}">
+              <Icon v-if="t.delegated" name="spark"/>
+              <div><strong>{{t.title}}</strong><small class="source">{{t.delegated && !t.chatId?'青雀委托':chatName(t.chatId)}}</small></div>
+              <span :class="{today:taskTiming(t).startsWith('今天')}">{{taskTiming(t)}}</span>
             </RouterLink>
           </div>
           <div v-if="!tasks.length" class="empty"><Icon name="tasks"/>暂无待办任务</div>

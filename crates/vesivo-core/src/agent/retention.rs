@@ -39,6 +39,7 @@ impl Retained {
             &task["imageSources"],
             &task["cloudSources"],
             &task["imageFollowUps"],
+            &task["humanFollowUps"],
             &task["result"]["evidence"]["messageIds"],
             &task["review"]["sourceIds"],
         ] {
@@ -47,6 +48,15 @@ impl Retained {
         add(&mut self.messages, &task["review"]["messageId"]);
         add(&mut self.operations, &task["review"]["operationId"]);
         add(&mut self.tasks, &task["review"]["origin"]);
+        let state = &task["delegationState"];
+        for e in items(&state["history"])
+            .iter()
+            .chain(items(&state["pending"]))
+            .chain(items(&state["contacts"]))
+        {
+            add(&mut self.messages, &e["messageId"]);
+            add(&mut self.operations, &e["operationId"]);
+        }
         for call in items(&task["pendingCalls"]) {
             add(&mut self.messages, &call["arguments"]["parentMessageId"]);
         }

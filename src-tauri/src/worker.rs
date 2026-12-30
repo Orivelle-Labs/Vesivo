@@ -1229,7 +1229,7 @@ impl Worker {
             {
                 // The running classifier is an authorization receipt for the
                 // supervisor, never a task or conversation for the renderer.
-                tasks.retain(|t| t["extraction"].is_null());
+                tasks.retain(|t| t["extraction"].is_null() && t["delegationAnalysis"].is_null());
                 for task in tasks.iter_mut().filter_map(Value::as_object_mut) {
                     task.remove("imageRequest");
                 }
@@ -1599,7 +1599,17 @@ impl Worker {
         {
             return false;
         }
-        let non_reply = extraction || non_reply_task(task, r);
+        let delegation = task["businessKey"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("delegate-analysis:"));
+        if delegation != r.is_delegation_analysis()
+            || delegation != task["delegationAnalysis"].is_object()
+            || delegation && !current_delegation(&s, task, r, now)
+            || task["delegation"].is_object()
+        {
+            return false;
+        }
+        let non_reply = delegation || extraction || non_reply_task(task, r);
         let cloud = !vesivo_core::items(&task["cloudSources"]).is_empty();
         if cloud
             && (s["agent"]["replySettings"]["cloudDocuments"] != true
@@ -4340,6 +4350,69 @@ fn non_reply_task(task: &Value, r: &ModelRequest) -> bool {
 }
 // No tools, no images, and exactly the prompt authorized by the running job.
 // A stale queue entry, a general owner task or a handoff grants no such route.
+// The model receives a numbered directory, never a tool with routing rights.
+// Every contributing chat must still be authorized at the native boundary.
+fn current_delegation(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
+    let job = &t["delegationAnalysis"];
+    let bindings = vesivo_core::items(&job["bindings"]);
+    r.is_delegation_analysis()
+        && t["learning"].is_null()
+        && t["review"].is_null()
+        && t["focusDraft"].is_null()
+        && t["focusAnalysis"].is_null()
+        && t["bodyDeleted"] != true
+        && t["localOnly"] != true
+        && job["promptHash"]
+            == vesivo_core::sha256(r.messages[0].content.as_deref().unwrap_or_default())
+        && job["inputHash"]
+            == vesivo_core::sha256(r.messages[1].content.as_deref().unwrap_or_default())
+        && vesivo_core::items(&t["steps"]).iter().any(|step| {
+            step["stepId"] == r.call_id && step["name"] == "model" && step["status"] == "running"
+        })
+        && (1..=64).contains(&bindings.len())
+        && bindings[0]["policyId"] == r.policy_id
+        && bindings[0]["version"] == r.policy_version
+        && bindings[0]["chatId"] == r.chat_id
+        && bindings.iter().all(|b| {
+            let chat = vesivo_core::s(&b["chatId"]);
+            b["accountKey"] == r.account_key
+                && b["modelFingerprint"] == r.model_fingerprint
+                && explicit_grant(s, &b["readGrantId"], chat, now)
+                && vesivo_core::items(&s["readGrants"])
+                    .iter()
+                    .any(|g| g["grantId"] == b["readGrantId"] && g["collectionPaused"] != true)
+                && vesivo_core::items(&s["chats"]).iter().any(|c| {
+                    c["chatId"] == chat
+                        && c["selected"] == true
+                        && c["paused"] == false
+                        && c["selectable"] == true
+                        && c["decision"] == "allowed"
+                        && b["chatRevision"] == vesivo_core::n(&c["permissionRevision"])
+                        && (c["expiresAtMs"].is_null()
+                            || c["expiresAtMs"].as_u64().is_some_and(|v| v > now))
+                })
+                && vesivo_core::items(&s["agent"]["policies"]).iter().any(|p| {
+                    [
+                        "accountKey",
+                        "chatId",
+                        "policyId",
+                        "version",
+                        "readGrantId",
+                        "chatRevision",
+                        "modelFingerprint",
+                    ]
+                    .iter()
+                    .all(|&key| b[key] == p[key])
+                        && p["source"] == "owner_gui"
+                        && p["enabled"] == true
+                        && p["revoked"] == false
+                        && p["readBlocked"] != true
+                        && p["modelConsent"] == true
+                        && (p["expiresAtMs"].as_u64().is_some_and(|end| end > now)
+                            || continuous_draft_policy(s, p, chat))
+                })
+        })
+}
 fn current_extraction(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
     let grant = &s["agent"]["taskExtraction"];
     let job = &t["extraction"];

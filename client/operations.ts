@@ -9,7 +9,7 @@ type Area = 'global' | 'controls' | 'preferences' | 'model' | 'modelTest'
 export type OperationTarget = { taskId?: string; chatId?: string; approvalId?: string };
 export type Operation = OperationTarget & { method: ProductMethod; area: Area };
 
-export function operationFor(request: Mutation, snapshot: ClientSnapshot | null, focusChatId?: string): Operation {
+export function operationFor(request: Mutation, snapshot: ClientSnapshot | null, pageChatId?: string): Operation {
   const {method, params} = request;
   switch (method) {
     case 'tasks.inbox': {
@@ -30,10 +30,21 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
     case 'reading.run':
     case 'tasks.capture':
       return {method, area:'chat', chatId:params.chatId};
+    case 'tasks.deleteCompleted': return {method,area:'taskList'};
     case 'tasks.local':
       if (params.action === 'create') return {method, area:'create'};
       if (!('taskId' in params)) return {method, area:'taskList'};
       return {method, area:'task', taskId:params.taskId};
+    case 'tasks.delegate': {
+      if (params.action==='dismiss') return {method, area:'taskList'};
+      const {taskId}=params;
+      if (params.action==='plan') return {method, area:taskId?'task':'create', taskId,chatId:params.chatId};
+      if (params.action==='confirm') {
+        const chatId=snapshot?.agent.tasks.find(t=>t.taskId===taskId)?.chatId ?? pageChatId;
+        return {method,area:'chat',taskId,chatId};
+      }
+      return {method,area:'task',taskId};
+    }
     case 'tasks.control':
     case 'tasks.update':
       return {method, area:'task', taskId:params.taskId};
@@ -54,7 +65,7 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
     case 'documents.resolveWiki': return {method, area:'policies'};
     // Focus items live in a paged feed. Only its caller knows the chat.
     case 'agent.focusAction':
-      if (params.action === 'draft' && focusChatId) return {method, area:'chat', chatId:focusChatId};
+      if (params.action === 'draft' && pageChatId) return {method, area:'chat', chatId:pageChatId};
       return {method, area:'focus'};
     case 'agent.focusManage': case 'agent.focusSave':
       return {method, area:'focus'};
