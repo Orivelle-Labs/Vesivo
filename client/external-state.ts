@@ -36,6 +36,8 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
   const environment = '独立环境未就绪，旧共享连接不会恢复。任务和待核对记录已保留。';
   const connection = '请重新连接本人飞书，旧共享登录和配置不会迁入。';
   if (method === 'model.test' && !configuredModelReady(snapshot)) return '请先保存模型。';
+  if (method.startsWith('communication.'))
+    return snapshot?.communicationAvailable && feishuReady(snapshot) ? null : '请先核对本人飞书账号和会话授权。';
   if (method === 'memory.organize') {
     const blocked = memoryOrganizationBlock(snapshot);
     if (blocked) return blocked;

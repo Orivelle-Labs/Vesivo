@@ -14,6 +14,7 @@ import './topics.css';
 import './tasks.css';
 import './delegation.css';
 import './memory.css';
+import './communication.css';
 import './settings.css';
 import './diagnostics.css';
 import './motion.css';

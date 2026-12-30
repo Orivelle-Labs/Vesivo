@@ -4,7 +4,8 @@ import { feishuReady, configuredModelReady } from './external-state.ts';
 import { messageParagraphs } from './message-text.ts';
 
 export type ConversationTab = '待处理' | '关注' | '已处理';
-export type ConversationPanel = { kind: 'directory' | 'agent' | 'inbox' | 'drafts' | 'review-model'; chatId?: string }
+export type ConversationPanel = { kind:'directory'; chatId?:string; section?:'communication' }
+  | { kind:'agent' | 'inbox' | 'drafts' | 'review-model'; chatId?: string }
   | {kind:'policy';chatId:string};
 type Recovery = {target:'review-model'|'policy'|'settings'|'directory'|'overview'|'connection'; label:string};
 type Review = {

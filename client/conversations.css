@@ -270,19 +270,24 @@
 #vesivo-ui .vc .idle-note {margin:0 var(--g) 14px;font-size:13px;color:var(--gold);display:flex;align-items:center;gap:9px;justify-content:center}
 #vesivo-ui .vc .idle-note button {color:var(--blue);font-weight:500}
 
-#vesivo-ui .vc .dir {display:grid;grid-template-columns:280px minmax(0,1fr);height:min(515px,100dvh - 125px)}
+#vesivo-ui .vc .dir {display:grid;grid-template-columns:255px minmax(0,1fr);height:min(612px,100dvh - 116px)}
 #vesivo-ui .vc .dir-left {border-right:1px solid var(--line);min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--paper);padding:18px 0 0}
-#vesivo-ui .vc .dir-left .searchbar {margin:0 15px;background:var(--soft)}
+#vesivo-ui .vc .dir-left .searchbar {margin:0 16px;background:var(--soft);height:36px}
 #vesivo-ui .vc .dir-left .tabs {margin:7px 15px;height:40px;gap:3px}
 #vesivo-ui .vc .dir-left .tabs button {font-size:12.5px}
-#vesivo-ui .vc .directory {padding:0 9px;flex:1}
-#vesivo-ui .vc .directory button {display:flex;text-align:left;padding:11px;width:100%;justify-content:flex-start;gap:10px;font-size:13.5px;min-height:54px}
+#vesivo-ui .vc .directory {padding:1px 9px 6px;flex:1}
+#vesivo-ui .vc .directory button {display:flex;text-align:left;padding:11px 15px 11px 12px;width:100%;justify-content:flex-start;gap:11px;font-size:13.5px;min-height:54px}
 #vesivo-ui .vc .directory button.selected,#vesivo-ui .vc .seg button.selected {background:var(--tint);color:var(--blue);font-weight:580}
 #vesivo-ui .vc .directory button small {color:var(--muted);font-size:11px;margin-left:auto}
+#vesivo-ui .vc .directory button .contact-alias {font-size:12px;max-width:45%}
+#vesivo-ui .vc .directory button.selected .contact-alias {color:var(--strong)}
+#vesivo-ui .vc .dir-left .directory-sync {margin:6px 16px 0;height:48px;border-top:1px solid var(--line);border-radius:0;color:var(--blue)}
 #vesivo-ui .vc .dir-detail {display:flex;flex-direction:column;min-height:0}
-#vesivo-ui .vc .conf-body {padding:25px 28px 15px;flex:1}
-#vesivo-ui .vc .conf-body .who {display:flex;align-items:center;gap:13px;margin-bottom:16px}
-#vesivo-ui .vc .conf-body .who h3 {font-size:17px}
+#vesivo-ui .vc .conf-body {padding:0 28px 18px;flex:1}
+#vesivo-ui .vc .dir-detail .who {display:flex;align-items:center;gap:11px;padding:21px 28px 20px}
+#vesivo-ui .vc .dir-detail .who h3 {font-weight:620;font-size:17px;line-height:1.48}
+#vesivo-ui .vc .dir-detail .who small {margin-top:2px}
+#vesivo-ui .vc .dir-detail .contact-sections button {padding:6px 13px}
 #vesivo-ui .vc .line {display:flex;gap:14px;align-items:center;padding:17px 0;justify-content:space-between;font-size:14px;color:var(--secondary);border-bottom:1px solid var(--line)}
 #vesivo-ui .vc .line>span:first-child {color:var(--ink);font-weight:500}
 #vesivo-ui .vc .line small {display:block;color:var(--muted);font-weight:400;margin-top:5px;line-height:1.45}
@@ -371,8 +376,8 @@
   #vesivo-ui .vc .skip-actions .primary {height:34px;padding-inline:11px}
 }
 
-#vesivo-ui .vs-reka-dialog.vs-manager {width:min(818px,100vw - 50px);max-width:none;padding:0;border-radius:16px;overflow:hidden}
-#vesivo-ui .vs-manager .vs-modal-title {display:flex;align-items:center;height:64px;margin:0;border-bottom:1px solid var(--line);padding:0 25px;font-size:18px}
+#vesivo-ui .vs-reka-dialog.vs-manager {width:min(858px,100vw - 50px);max-width:none;padding:0;border-radius:16px;overflow:hidden}
+#vesivo-ui .vs-manager .vs-modal-title {display:flex;align-items:center;height:62px;margin:0;border-bottom:1px solid var(--line);padding:0 25px;font-size:18px;font-weight:625;letter-spacing:0}
 #vesivo-ui .vs-manager .vs-dialog-close {right:19px;top:16px;width:32px;height:32px}
 #vesivo-ui .vs-manager .vs-dialog-close svg {width:18px;height:18px}
 #vesivo-ui .vc .dir-detail {min-width:0}
@@ -384,7 +389,6 @@
 #vesivo-ui .vc .vc-advanced {font-size:12px;color:var(--secondary)}
 #vesivo-ui .vc .vc-advanced summary {color:var(--blue)}
 #vesivo-ui .vc .vc-advanced .vs-detail-block {padding:15px 0}
-#vesivo-ui .vc .conf-body .who {margin-bottom:11px}
 #vesivo-ui .vc .conf-body .line {padding:15px 0}
 #vesivo-ui .vc .actions span {margin-right:auto}
 @media(max-width:1100px) {

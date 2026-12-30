@@ -7,9 +7,11 @@ import { assistanceOptions, confirmationIssue, delegationArchived, delegationCha
   planIssue, recheckIssue, reminderSummary } from '../delegation';
 import { dayName, localDay, taskTitle, timeName } from '../tasks';
 import { replyDirections, threadName } from '../conversations';
+import { contactLabels } from '../communication';
 import { withinTextLimit } from '../agent';
 import ChoiceMenu from './ChoiceMenu.vue';
 import ConversationAvatar from './ConversationAvatar.vue';
+import CommunicationShortcut from './CommunicationShortcut.vue';
 import DelegationHistory from './DelegationHistory.vue';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
@@ -41,8 +43,10 @@ const options=computed(()=>{
   const available=delegationChats(client.snapshot,client.now);
   const counts=new Map<string,number>();
   for (const c of available) counts.set(c.name,(counts.get(c.name)??0)+1);
-  return available.map(c=>({value:c.chatId,label:c.name,detail:(c.chatType==='group'?'群聊':'私聊')
-    + (counts.get(c.name)!>1?' · '+c.chatId.slice(-6):'')}));
+  return available.map(c=>{
+    const kind=(c.chatType==='group'?'群聊':'私聊')+(counts.get(c.name)!>1?' · '+c.chatId.slice(-6):'');
+    return {value:c.chatId,label:c.name,kind,detail:[kind,contactLabels(c)].filter(Boolean).join(' · ')};
+  });
 });
 const candidates=computed(()=>props.delegation.candidates?.filter(c=>options.value.some(o=>o.value===c.chatId)) ?? []);
 const destination=computed(()=>options.value.find(o=>o.value===props.task.chatId));
@@ -145,10 +149,11 @@ function decide() {
           <div class="delegate-person">
             <ConversationAvatar :seed="task.chatId" :group="target?.chatType==='group'" :size="34"/>
             <div class="grow"><b>{{room(task.chatId)}}</b>
-              <small>{{destination?.detail || '待核对授权'}}{{task.threadId?' · '+threadName(task.threadId):''}}{{why?' · '+why:''}}</small>
+              <small>{{destination?.kind || '待核对授权'}}{{task.threadId?' · '+threadName(task.threadId):''}}{{why?' · '+why:''}}</small>
             </div>
             <button v-if="canEdit" type="button" class="textbtn" :disabled="locked" @click="changing=true">更换<Icon name="right"/></button>
           </div>
+          <CommunicationShortcut v-if="target && destination" :chat="target" :disabled="locked"/>
           <h3>跟进安排</h3>
           <p class="copy">{{delegation.plan || summary}}</p>
           <p v-if="next" class="delegate-hint">下次跟进 · {{next}}</p>
@@ -167,6 +172,7 @@ function decide() {
         <p v-if="blocker && !summary?.includes(blocker)" class="copy">当前阻塞 · {{blocker}}</p>
         <p v-if="stage==='waiting' && task.reason && task.reason!==summary" class="delegate-hint">{{task.reason}}</p>
         <p v-if="!summary && stage==='waiting'" class="copy">正在跟进 {{room(origin)}}，有新进展时会更新记录。</p>
+        <CommunicationShortcut v-if="stage==='waiting' && target && destination && target.chatId===origin" :chat="target" :disabled="locked"/>
         <p v-if="stage==='sending'" class="delegate-hint" role="status">正在等待发送结果，请勿重复操作。</p>
         <p v-if="stage==='paused' && delegation.draft" class="delegate-hint">草稿尚未发送。恢复后请重新核对。</p>
         <p v-if="stage==='manual' && task.question!==summary" class="copy">{{task.question}}</p>
@@ -198,11 +204,12 @@ function decide() {
           <div class="grow">
             <b>{{room(task.chatId)}}</b>
             <span v-if="stage==='expand'" class="pill confirm">新增联系对象</span>
-            <small>{{destination?.detail || '待核对授权'}}{{task.threadId?' · '+threadName(task.threadId):''}}<template v-if="stage==='expand'"> · 原委托在{{room(origin)}}</template></small>
+            <small>{{destination?.kind || '待核对授权'}}{{task.threadId?' · '+threadName(task.threadId):''}}<template v-if="stage==='expand'"> · 原委托在{{room(origin)}}</template></small>
             <p v-if="stage==='expand' && why" class="delegate-reason">{{why}}</p>
           </div>
         </div>
         <label v-else for="delegation-message" class="delegate-label">首条消息</label>
+        <CommunicationShortcut v-if="stage!=='first' && target && destination" :chat="target" :disabled="locked"/>
         <textarea id="delegation-message" v-model="draft" class="vs-input" :aria-label="stage==='first'?'首条消息':'消息正文'"
           :disabled="locked || needsRefresh" rows="2" maxlength="4000"></textarea>
       </template>

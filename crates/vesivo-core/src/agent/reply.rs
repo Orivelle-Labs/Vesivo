@@ -564,7 +564,7 @@ fn draft_context(
     ids: &V,
     grant: &V,
     memories: &[V],
-    (chat_type, owner): (&V, &str),
+    (chat_type, owner, communication): (&V, &str, V),
     history: &reaction_draft::History,
 ) -> Result<V> {
     let mut thread: Vec<_> = messages
@@ -668,6 +668,10 @@ fn draft_context(
     reactions::annotate(t, &mut selected, &mut prompt);
     let mut data =
         json!({"conversationId":t["chatId"],"chatType":chat_type,"latestMessageId":latest(t)});
+    prompt.push_str(COMMUNICATION_GUIDANCE);
+    if !communication.is_null() {
+        data["communication"] = communication;
+    }
     owner_decision::mark_human_scope(t, &mut data);
     history.attach(&mut prompt, &mut data, &mut selected);
     extend(
@@ -990,6 +994,15 @@ impl Service {
             self.now(),
         );
         let history = self.reaction_history(t, policy, &grant, &messages)?;
+        let communication = if !topic::taken_over(policy, t)
+            && (reply_draft(t, policy) || contains(&policy["actions"], "reply"))
+        {
+            t["communicationVersion"] =
+                json!(self.communication_version(s(&t["accountKey"]), s(&t["chatId"]))?);
+            self.reply_communication(t, &source, &messages)?
+        } else {
+            V::Null
+        };
         if reply_draft(t, policy) {
             return draft_context(
                 t,
@@ -997,7 +1010,11 @@ impl Service {
                 &ids,
                 &grant,
                 &available,
-                (&chat["chatType"], s(&self.binding()?["userOpenId"])),
+                (
+                    &chat["chatType"],
+                    s(&self.binding()?["userOpenId"]),
+                    communication,
+                ),
                 &history,
             );
         }
@@ -1145,6 +1162,12 @@ impl Service {
         // A later memory_search can supply new references even if the
         // initial task context did not contain a knowledge note.
         system.push_str(VERIFICATION_GUIDANCE);
+        if !topic::taken_over(policy, t) {
+            system.push_str(COMMUNICATION_GUIDANCE);
+            if !communication.is_null() {
+                data["communication"] = communication;
+            }
+        }
         if inbox && items(&data["memories"]).iter().any(reference) {
             system.push_str(APPLY_CASES);
         }

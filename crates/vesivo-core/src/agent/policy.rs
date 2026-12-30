@@ -56,7 +56,7 @@ impl Service {
         )?;
         Ok(chat)
     }
-    pub(super) fn chat_allowed(&self, c: &V) -> bool {
+    pub(crate) fn chat_allowed(&self, c: &V) -> bool {
         yes(&c["selectable"])
             && yes(&c["selected"])
             && c["decision"] == "allowed"

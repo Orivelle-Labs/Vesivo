@@ -33,10 +33,23 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
     use Admission::*;
     let action = s(&params["action"]);
     Some(match method {
-        "preferences.save" | "chats.discover" | "chats.markRead" | "memory.save"
-        | "memory.organize" | "memory.resolve" | "tasks.local" | "tasks.capture"
-        | "tasks.handled" | "tasks.inbox" | "tasks.create" | "tasks.update" | "agent.focusSave"
-        | "agent.focusAction" | "agent.learning" => Collector,
+        "communication.save"
+        | "communication.resolve"
+        | "preferences.save"
+        | "chats.discover"
+        | "chats.markRead"
+        | "memory.save"
+        | "memory.organize"
+        | "memory.resolve"
+        | "tasks.local"
+        | "tasks.capture"
+        | "tasks.handled"
+        | "tasks.inbox"
+        | "tasks.create"
+        | "tasks.update"
+        | "agent.focusSave"
+        | "agent.focusAction"
+        | "agent.learning" => Collector,
         "memory.manage" => match action {
             "confirm" | "dismiss" | "disable" => Collector,
             "global" | "chat" | "enable" if params.get("memoryVersion").is_some() => Collector,
@@ -168,6 +181,9 @@ fn validate(r: &V, internal: bool) -> Result<()> {
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
     {
         return fail("validation", "请核对学习模型与记忆版本。");
+    }
+    if m.starts_with("communication.") && !valid_communication_request(m, p) {
+        return fail("validation", "请核对沟通偏好和称呼内容。");
     }
     if m == "memory.resolve" && !valid_memory_resolution(p) {
         return fail("validation", "请核对本组整理建议和操作。");
@@ -473,6 +489,8 @@ impl Service {
                         snapshot["taskChange"] = v;
                     } else if m == "memory.organize" {
                         snapshot["memoryOrganization"] = v;
+                    } else if m == "communication.resolve" && !v.is_null() {
+                        snapshot["communicationChange"] = v;
                     } else if m == "memory.resolve" {
                         snapshot["memoryResolution"] = v;
                     }

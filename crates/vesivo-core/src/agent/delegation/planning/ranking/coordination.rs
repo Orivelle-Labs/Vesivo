@@ -2,16 +2,11 @@
 //! expansion. An incoming name is a search hint, never permission to contact it.
 use super::*;
 
-fn named(text: &str, name: &str) -> bool {
-    if name.chars().count() < 2 {
-        return false;
-    }
-    // "ops" is not a reference to an Ops chat when it occurs in "DevOps".
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    text.match_indices(name).any(|(start, _)| {
-        !(name.starts_with(word) && text[..start].ends_with(word)
-            || name.ends_with(word) && text[start + name.len()..].starts_with(word))
-    })
+pub(in crate::agent::delegation) struct Directory {
+    pub contacts: Vec<(V, V)>,
+    pub preference_target: Option<String>,
+    pub addressed: bool,
+    pub ambiguous: bool,
 }
 
 fn display_key(chat: &V) -> (&str, String) {
@@ -64,15 +59,51 @@ impl Service {
         t: &V,
         messages: &[V],
     ) -> Result<Vec<(V, V)>> {
+        Ok(self
+            .delegation_expansion_choices(account, t, messages)?
+            .contacts)
+    }
+
+    pub(in crate::agent::delegation) fn delegation_expansion_choices(
+        &self,
+        account: &str,
+        t: &V,
+        messages: &[V],
+    ) -> Result<Directory> {
         if t["accountKey"] != account
             || !contains(&self.connection["scopeGranted"], "im:message.send_as_user")
         {
-            return Ok(Vec::new());
+            return Ok(Directory {
+                contacts: Vec::new(),
+                preference_target: None,
+                addressed: false,
+                ambiguous: false,
+            });
         }
         let available = scopes(self, account)?;
         let state = &t["delegationState"];
         let contacted = items(&state["contacts"]);
         let chosen = &state["requestedContact"];
+        let answer = s(&state["answer"]).to_lowercase();
+        let original = s(&t["instruction"]).to_lowercase();
+        // Only the owner's words can refer to personal addresses. A
+        // forwarded “问我老板” can never select the owner's boss.
+        let mut addresses = if chosen.is_null() {
+            addressed(
+                &available,
+                &self.communication_profiles(account)?,
+                if answer.is_empty() {
+                    &original
+                } else {
+                    &answer
+                },
+            )
+        } else {
+            HashSet::new()
+        };
+        if answer.is_empty() || addresses.len() == 1 {
+            addresses.retain(|id| !contacted.iter().any(|c| c["chatId"] == *id));
+        }
         let mut names = HashMap::new();
         for c in available.values() {
             let (kind, name) = display_key(&c.chat);
@@ -121,8 +152,21 @@ impl Service {
             })
             .collect::<Vec<_>>();
         let mentioned = mentioned_chats(self, account, &choices, &mentions)?;
-        let answer = s(&state["answer"]).to_lowercase();
-        let original = s(&t["instruction"]).to_lowercase();
+        let preferred = |c: &Scope| {
+            let name = s(&c.chat["name"]).trim().to_lowercase();
+            let id = s(&c.chat["chatId"]);
+            if named(&answer, &name) || (!answer.is_empty() && addresses.contains(id)) {
+                4
+            } else if named(&original, &name) || addresses.contains(id) {
+                3
+            } else if mentioned.contains(id) {
+                2
+            } else if named(&peer_text, &name) {
+                1
+            } else {
+                0
+            }
+        };
         let subject = Query::new(&format!(
             "{answer}\n{original}\n{peer_text}\n{}\n{}\n{}",
             s(&t["title"]),
@@ -132,28 +176,37 @@ impl Service {
         choices.sort_by_cached_key(|c| {
             let name = s(&c.chat["name"]).trim().to_lowercase();
             let id = s(&c.chat["chatId"]);
-            let priority = if named(&answer, &name) {
-                4
-            } else if named(&original, &name) {
-                3
-            } else if mentioned.contains(id) {
-                2
-            } else if named(&peer_text, &name) {
-                1
-            } else {
-                0
-            };
             (
-                Reverse(priority),
+                Reverse(preferred(c)),
                 Reverse(subject.overlap(&name)),
                 Reverse(n(&c.chat["lastMessageAtMs"])),
                 id.to_owned(),
             )
         });
-        Ok(choices
-            .into_iter()
-            .take(MAX_CHATS)
-            .map(|c| (c.policy, c.chat))
-            .collect())
+        let first = choices.first();
+        let unique = first.is_some_and(|c| {
+            preferred(c) > 0
+                && choices
+                    .get(1)
+                    .is_none_or(|other| preferred(c) > preferred(other))
+        });
+        let ambiguous = addresses.len() > 1
+            || !addresses.is_empty()
+                && (!unique || !first.is_some_and(|c| addresses.contains(s(&c.chat["chatId"]))));
+        let preference_target = chosen.as_str().map(str::to_owned).or_else(|| {
+            first
+                .filter(|c| unique && !ambiguous && preferred(c) >= 2)
+                .map(|c| s(&c.chat["chatId"]).to_owned())
+        });
+        Ok(Directory {
+            contacts: choices
+                .into_iter()
+                .take(MAX_CHATS)
+                .map(|c| (c.policy, c.chat))
+                .collect(),
+            preference_target,
+            addressed: !answer.is_empty() && !addresses.is_empty(),
+            ambiguous,
+        })
     }
 }

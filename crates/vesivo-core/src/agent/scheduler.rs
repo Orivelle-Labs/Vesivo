@@ -377,6 +377,7 @@ impl Service {
         self.agent.delegation_resumed_at = 0;
         self.agent.organization = Default::default();
         self.agent.memory_change.take();
+        self.agent.communication_change = None;
         self.agent.images.get_mut().clear();
         self.agent.reaction_cursor.clear();
         self.agent.image_request.take();
@@ -1152,6 +1153,7 @@ impl Service {
         self.agent_tx(|| {
             self.focus_clear(erase)?;
             self.clear_delegation_discovery()?;
+            self.db.execute("DELETE FROM agent_settings WHERE key GLOB 'communication:*'", [])?;
             self.aset("enabled", &json!(false))?;
             self.db.execute_batch("DELETE FROM agent_samples; DELETE FROM agent_settings WHERE key LIKE 'defaultPolicy:%' OR key LIKE 'replySettings:%' OR key LIKE 'cloudReading:%' OR key LIKE 'taskExtraction:%' OR key LIKE 'taskBatch:%' OR key LIKE 'learning:%'")?;
             for mut p in self.a_rows("SELECT policy_json FROM agent_policies", [])? {

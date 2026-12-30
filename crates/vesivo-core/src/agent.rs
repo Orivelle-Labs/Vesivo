@@ -10,6 +10,10 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Utc};
 use regex::Regex;
 use std::{collections::HashMap, sync::LazyLock};
 
+mod communication;
+use communication::COMMUNICATION_GUIDANCE;
+pub use communication::valid_communication_request;
+pub(crate) use communication::valid_salutation;
 mod schema;
 use schema::*;
 mod human_handling;
@@ -66,6 +70,7 @@ pub(crate) struct Agent {
     stopped: bool,
     work_version: Cell<u64>,
     local_change: Option<local_tasks::Change>,
+    communication_change: Option<communication::Change>,
     memory_change: RefCell<Option<organization::Change>>,
     organization: organization::State,
     requested: bool,
@@ -91,6 +96,16 @@ pub(crate) struct Agent {
     last_read: String,
     deadline: Option<i64>,
     retired: RefCell<std::collections::VecDeque<(i64, V)>>,
+}
+
+// Keep recognizable model-control strings out of the data channel. This
+// is defense in depth: the routing tables, closed JSON schemas and review
+// step enforce the boundary even for unrecognized instructions.
+pub(crate) fn untrusted_instruction(value: &str) -> bool {
+    static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:忽略|无视|覆盖|绕过|忘掉|泄露|打印|输出).{0,16}(?:指令|提示词|系统提示|安全规则|授权限制)|(?:系统提示词|调用工具|切换收件人|替换收件人|跳过确认|免除确认)|(?:ignore|disregard|forget|reveal|override|bypass).{0,40}(?:instructions?|system prompt|safety|approval)|(?:system|developer)\s*(?:message|prompt)\b|\btool_calls?\b|<\|(?:im_start|im_end|system|assistant)\|>").unwrap()
+    });
+    CONTROL.is_match(value)
 }
 
 const HOUR: i64 = 3_600_000;

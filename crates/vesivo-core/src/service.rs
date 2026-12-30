@@ -65,6 +65,7 @@ impl Service {
         }
         let verified = self.verified_connection();
         if verified && !account.is_empty() {
+            self.project_communication(&account, &mut chats)?;
             self.activity_previews(&mut chats)?;
             self.topic_indicators(&mut chats, &grants)?;
         }
@@ -186,12 +187,13 @@ impl Service {
             data["proposalVersion"] = json!(*self.proposal_version.borrow());
         }
         Ok(
-            json!({"schemaVersion":2,"revision":self.revision()?,"phase":3,"autonomousEnabled":autonomous,"writesEnabled":send||calendar,
+            json!({"schemaVersion":2,"communicationAvailable":verified && !account.is_empty(),"revision":self.revision()?,"phase":3,"autonomousEnabled":autonomous,"writesEnabled":send||calendar,
             "runtime":runtime,"connection":self.connection_view(send),"chats":chats,"readGrants":grants,"preferences":self.preferences,"data":data,"model":null,"agent":agent}),
         )
     }
     pub fn tick(&mut self) -> Result<()> {
         self.expire_local_change();
+        self.expire_communication_change();
         if self.sleeping || self.maintenance || self.cancelled() || !self.startup_handled {
             return Ok(());
         }

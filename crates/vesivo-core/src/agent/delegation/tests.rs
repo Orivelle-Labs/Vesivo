@@ -2,6 +2,8 @@
 //! The only host here is tests::Mock. Nothing connects to Feishu or a model.
 use super::*;
 use chrono::TimeZone;
+#[path = "tests/communication.rs"]
+mod communication;
 #[path = "tests/lifecycle.rs"]
 mod lifecycle;
 #[path = "tests/owner.rs"]

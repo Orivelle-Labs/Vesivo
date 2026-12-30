@@ -146,15 +146,35 @@ impl Service {
             return Ok(json!({"taskId":t["taskId"],"existing":true}));
         }
         let input = self.delegation_plan_input(&request)?;
-        let answer = self.delegation_infer(
-            &input.anchor,
-            planning::DELEGATION_PLAN_PROMPT,
-            &input.body,
-            &input.bindings,
-        )?;
-        let plan = input.decode(&answer)?;
+        let mut plan = if let Some(question) = input.address_question() {
+            question
+        } else {
+            let answer = self.delegation_infer(
+                &input.anchor,
+                planning::DELEGATION_PLAN_PROMPT,
+                &input.body,
+                &input.bindings,
+            )?;
+            input.decode(&answer)?
+        };
         self.agent_tx(|| {
             check(input.valid(self)?, "conflict", SOURCE_CHANGED)?;
+            if let Some(draft) = plan["draft"].as_str() {
+                let clean = self.polish_generated_salutation(
+                    account,
+                    s(&plan["chatId"]),
+                    plan["messageId"].as_str().filter(|_| plan["messageId"] == input.address_source),
+                    draft,
+                    s(&request["instruction"]),
+                )?;
+                plan["draft"] = json!(clean);
+                check(
+                    text(&plan["draft"], 4000) && valid_reply_text(&plan["draft"])
+                        && !planning::untrusted_instruction(s(&plan["draft"])),
+                    "protocol",
+                    "请重新拟定委托正文。",
+                )?;
+            }
             let mut t = if edit {
                 let mut t = self.delegation_current(p)?;
                 self.retire_delegation_send(&mut t)?;
