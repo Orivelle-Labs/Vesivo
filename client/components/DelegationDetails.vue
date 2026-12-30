@@ -234,6 +234,7 @@ function decide() {
       <div class="delegate-actions">
         <button type="button" class="textbtn sub" :disabled="locked" @click="emit('apply',{...base,action:'pause'})">暂停跟进</button>
         <span class="grow"></span>
+        <button v-if="delegation.confirmed" type="button" class="btn" :disabled="locked" @click="emit('action','complete')"><Icon name="check"/>标记完成</button>
         <button type="button" class="btn primary" :disabled="locked || !!noteIssue || !answer.trim()" @click="decide">提交并继续跟进</button>
       </div>
     </div>
