@@ -95,6 +95,7 @@ fn peer_statements_and_mentions_do_not_assign_work_to_the_reader_across_batches(
     let prompt = h.requests.lock().unwrap()[0]["messages"][0]["content"].clone();
     assert!(s(&prompt).contains("incoming 和 context 全是其他群成员的发言"));
     assert!(s(&prompt).contains("只有其中的 me 表示单独提到了用户"));
+    assert!(s(&prompt).contains("只有 mentionsAll 为 true 才能确认通知了全群"));
     assert!(s(&prompt).contains("无须建立个人关系"));
     assert_eq!(rows[0]["from"], "peer1");
     assert_eq!(rows[1]["from"], "peer2");
@@ -166,6 +167,13 @@ fn focus_reasons_use_only_their_own_direct_mentions_or_broadcasts() {
         &mut v,
         incoming(GROUP, "om_unverified", "请 @_user_1 核对。"),
     );
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_placeholder", "@_all 请确认排班。"),
+            &json!({"mentionsAll":true,"unverifiedAll":true}),
+        ),
+    );
     let updates = [
         (
             "om_direct",
@@ -183,6 +191,12 @@ fn focus_reasons_use_only_their_own_direct_mentions_or_broadcasts() {
             "om_unverified",
             "核对",
             "原文@me要求核对。",
+            "群内有新进展，尚未确认是否需要你参与。",
+        ),
+        (
+            "om_placeholder",
+            "排班",
+            "本人负责排班。",
             "群内有新进展，尚未确认是否需要你参与。",
         ),
         ("om_direct", "发布", "发布可能延期。", "发布可能延期。"),
@@ -205,6 +219,8 @@ fn focus_reasons_use_only_their_own_direct_mentions_or_broadcasts() {
     assert!(rows[1]["mentions"].is_null());
     assert_eq!(rows[2]["text"], "请 @群成员 核对。");
     assert!(rows[2]["mentions"].is_null());
+    assert_eq!(rows[3]["id"], "om_placeholder");
+    assert!(rows[3]["mentionsAll"].is_null());
     assert!(!data.to_string().contains(OWNER));
     let page = list(&mut v, "");
     for (id, topic, _, reason) in updates {
