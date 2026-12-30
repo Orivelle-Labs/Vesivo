@@ -2,6 +2,8 @@
 use super::*;
 #[path = "extraction_tests/resolution.rs"]
 mod resolution;
+#[path = "extraction_tests/subjects.rs"]
+mod subjects;
 
 fn mine(chat: &str, id: &str, body: &str) -> V {
     let mut m = incoming(chat, id, body);

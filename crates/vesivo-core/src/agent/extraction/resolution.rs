@@ -30,6 +30,7 @@ fn names_object(t: &V, m: &V) -> bool {
         .is_some()
         && s(&t["title"]).contains(object)
         && s(&m["text"]).contains(object)
+        && subjects::specific(object, s(&t["title"]))
 }
 
 pub(super) fn matches_item(t: &V, m: &V) -> bool {
