@@ -531,6 +531,68 @@ fn card(id: &str, delta: i64) -> V {
 }
 
 #[test]
+fn feishu_paragraphs_project_existing_messages_without_changing_evidence_or_receipts() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let mut service = connected(&root, &h);
+    let grant = manual(&mut service);
+    h.push(page(json!([])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+    h.advance(1000);
+    let raw = "<p>通知 @_all </p><p>https://a.b/y?x=1&n=2</p>";
+    let display = "通知 @所有人\nhttps://a.b/y?x=1&n=2";
+    let model = "通知 @_all\nhttps://a.b/y?x=1&n=2";
+    let msg = merged(
+        peer("om_text", 200),
+        &json!({"text":raw,"mentionsAll":true}),
+    );
+    let rich = merged(
+        card("om_card", 300),
+        &json!({"richText":raw,"parentId":"om_text"}),
+    );
+    h.push(page(json!([msg, rich])));
+    assert_eq!(run(&mut service, &grant)["ok"], true);
+
+    let rows = call(&mut service, "data.messages", json!({"chatId":CHAT}));
+    assert_eq!(rows["messages"][0]["richText"], display);
+    assert_eq!(rows["messages"][0]["quote"]["text"], display);
+    assert_eq!(rows["messages"][1]["text"], display);
+    assert_eq!(rows["messages"][1]["mentionedMe"], true);
+    let snapshot = service.snapshot().unwrap();
+    let chat = items(&snapshot["chats"])
+        .iter()
+        .find(|m| m["chatId"] == CHAT)
+        .unwrap();
+    assert_eq!(chat["activity"]["preview"], display);
+    let mut quotes = [
+        json!({"chatId":CHAT,"incoming":raw,"arguments":{"parentMessageId":"om_text"}}),
+        json!({"chatId":CHAT,"incoming":raw,"source":{"messageIds":["om_text"]}}),
+    ];
+    service.present_incoming(quotes.iter_mut()).unwrap();
+    assert!(quotes.iter().all(|q| q["incoming"] == display));
+
+    let stored = service
+        .list_messages(CHAT, Some(&json!(["om_text"])))
+        .unwrap();
+    let m = &stored[0];
+    assert_eq!(m["text"], raw);
+    assert_eq!(vision::content_hash(m), sha256(raw));
+    let aliases = HashMap::new();
+    assert_eq!(model_mentions(raw, m, &aliases), raw);
+    assert_eq!(reply_mentions(raw, m, &aliases), model);
+    let mine = merged(m.clone(), &json!({"source":"self_unattributed"}));
+    assert_eq!(reply_mentions(raw, &mine, &aliases), raw);
+    assert!(store::matches_message(
+        &json!({"chatId":CHAT,"text":raw}),
+        &mine
+    ));
+    assert!(!store::matches_message(
+        &json!({"chatId":CHAT,"text":model}),
+        &mine
+    ));
+}
+
+#[test]
 fn display_names_are_local_and_rich_content_is_erasable_without_changing_agent_inputs() {
     let root = Scratch::new();
     let h = Mock::fixture();

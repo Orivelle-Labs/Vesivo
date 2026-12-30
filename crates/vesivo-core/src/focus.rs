@@ -20,6 +20,12 @@ static DATE: LazyLock<Regex> =
 fn excerpt(t: &V, len: usize) -> String {
     s(t).chars().take(len).collect()
 }
+fn incoming_excerpt(m: &V, len: usize) -> String {
+    feishu_paragraph_text(vision::content(m))
+        .chars()
+        .take(len)
+        .collect()
+}
 fn prior_context(x: &V) -> V {
     json!({"topic":x["topic"],"status":x["status"],"summary":excerpt(&x["summary"],96),"tracking":x["tracking"]})
 }
@@ -546,11 +552,7 @@ impl Service {
                 // Leave it pending for an independent analysis.
                 continue;
             }
-            let size = json!(excerpt(&json!(vision::content(m)), 1100))
-                .to_string()
-                .len()
-                + id.len()
-                + 90;
+            let size = json!(incoming_excerpt(m, 1100)).to_string().len() + id.len() + 90;
             if !fresh.is_empty() && bytes + size > 11000 {
                 break;
             }
@@ -568,7 +570,7 @@ impl Service {
             let from = senders
                 .entry(s(&m["sender"]["id"]).to_owned())
                 .or_insert(next);
-            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":excerpt(&json!(vision::content(m)),len)})
+            json!({"id":m["messageId"],"from":from,"at":m["createTimeMs"],"text":incoming_excerpt(m,len)})
         };
         let mut data = json!({"instruction":r["instruction"],"role":r["role"],"at":self.now(),"incoming":fresh.iter().map(|m|line(m,1100)).collect::<Vec<_>>(),"prior":[],"feedback":[],"memories":[],"context":[]});
         let image_count: usize = fresh.iter().map(vision::count).sum();

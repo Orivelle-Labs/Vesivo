@@ -283,6 +283,21 @@ impl Service {
                 dirty = recover_self_update(&mut t, &ctx, now);
             }
             let unknown = self.uncertain(&id)?;
+            // Retire stale buttons copied from the old prompt without
+            // rerunning inference, changing a draft or accepting a choice.
+            if !unknown
+                && is_inbox(&t)
+                && t["status"] == "waiting_owner"
+                && !yes(&t["bodyDeleted"])
+                && !human_handling::active(&t)
+                && t["ownerReview"].is_null()
+                && t["rewrite"].is_null()
+                && items(&t["pendingCalls"]).is_empty()
+                && owner_decision::repair_template(&mut t)
+            {
+                inc(&mut t, "informationVersion", 1);
+                dirty = true;
+            }
             // Earlier versions paused delegated work along with replies.
             // Wait for its next due date or new evidence. Never replay the
             // old tool plan or undo a pause the owner chose for the task.

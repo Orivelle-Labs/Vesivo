@@ -15,6 +15,7 @@ pub(super) fn present_rewrite(t: &mut V) {
             "humanAccepted",
             "humanAssistance",
             "humanFollowUps",
+            "decisionAnswerVersion",
         ],
     );
     if t.get("rewrite").is_some() {

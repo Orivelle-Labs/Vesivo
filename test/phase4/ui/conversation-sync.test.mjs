@@ -895,6 +895,38 @@ test('a recommendation beyond the first task page is still actionable without re
   assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'track',note:ui.title.value}]]);
 });
 
+test('a separate silent decision is local and never submitted as a drafting instruction',async t=>{
+  const {client,initial,draft,calls,view}=decisionFixture(t,{question:'你要报名吗？',canReconsiderReply:true,
+    suggestions:['报名'],noReplyOption:'不报名'});
+  const {ui,html}=view();
+  const shown=await html();
+  assert.match(shown,/报名<\/button>.*不报名 · 无需回复<\/button>.*其他<\/button>.*只在需要回复时起草/s);
+  assert.doesNotMatch(shown,/选择方向后自动起草|>确认发送<|<textarea/);
+  await ui.act('answer','不报名');
+  assert.deepEqual(calls,[]);
+  ui.toggleNote();
+  assert.match(await html(),/<textarea.*提交决定/s);
+  client.snapshot={...initial,runtime:{...initial.runtime,paused:true}};
+  const paused=view();
+  assert.match(await paused.html(),/<button[^>]*disabled[^>]*>报名<\/button>/);
+  assert.doesNotMatch(await paused.html(),/<button[^>]*disabled[^>]*>不报名 · 无需回复/);
+  await paused.ui.act('dismiss');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'dismiss',note:''}]]);
+});
+
+test('a free decision is reassessed, including when it comes from an older pending page',async t=>{
+  const {client,initial,draft,calls,view}=decisionFixture(t,{question:'这条来信需要回复吗？',
+    canReconsiderReply:true,suggestions:undefined});
+  const state=structuredClone(initial);
+  state.agent.extraDecisions=state.agent.tasks.splice(0);
+  client.snapshot=state;
+  const {ui,html}=view();
+  assert.match(await html(),/这条来信需要回复吗？.*<textarea.*无需回复.*提交决定/s);
+  client.decisionNotes[client.queue.decisions[0].key]='不参加';
+  await ui.act('answer');
+  assert.deepEqual(calls,[['tasks.inbox',{...draft,action:'answer',note:'不参加'}]]);
+});
+
 test('a suggested direction requests one draft without prefilling an answer or approving a send',async t=>{
   const {client,initial,draft,calls,view}=decisionFixture(t);
   client.snapshot={...initial,runtime:{...initial.runtime,paused:true}};

@@ -1,6 +1,62 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { messageBody, messageRuns, plainMessageText } from '../../../client/message-text.ts';
+import examples from '../../fixtures/feishu-paragraphs.json' with { type:'json' };
+import { messageBody, messageParagraphs, messageRuns, plainMessageText } from '../../../client/message-text.ts';
+
+test('legacy Feishu snapshots and already normalized native messages use the same paragraphs', () => {
+  for (const {text,expected} of examples) {
+    assert.equal(messageParagraphs(text),expected,text);
+    assert.equal(messageParagraphs(expected),expected,text);
+    assert.equal(messageParagraphs(text,true),expected,text);
+    assert.deepEqual(messageRuns(text,true,true),messageRuns(expected,true,true),text);
+  }
+});
+
+test('message and quote bodies keep paragraphs, mentions, styled text and the complete URL', () => {
+  const url = 'https://team.feishu.cn/wiki/Example123?from=from_copylink&lang=zh';
+  const text = '<p>[撒花] @所有人 </p><p><b>二</b><br/>补充</p><p>三 '+url+'</p>';
+  const body = '[撒花] @所有人\n二\n补充\n三 '+url;
+  for (const source of [messageBody({msgType:'text',text}),messageBody({msgType:'post',richText:text}),body]) {
+    assert.equal(plainMessageText(source),body);
+    assert.equal(plainMessageText(source,true),body);
+    const runs = messageRuns(source,true,true);
+    assert.equal(runs.map(r=>r.text).join(''),body.replaceAll('\n',' '));
+    assert.deepEqual(runs.filter(r=>r.mention).map(r=>r.text),['@所有人']);
+    if (source !== body) assert.deepEqual(runs.filter(r=>r.bold).map(r=>r.text),['二']);
+  }
+  assert.equal(plainMessageText('第一行\r\n\r\n第二行',false,true),'第一行 第二行');
+});
+
+test('only known excerpt boundaries can repair clipped paragraph delimiters', () => {
+  const start = '<p>📅</p><p>';
+  for (const suffix of ['', '</', '</p', '<b', '<br/', '</p><p']) {
+    const body = '周'.repeat(90-Array.from(start+suffix).length);
+    const text = start+body+suffix;
+    assert.equal(plainMessageText(text),text);
+    assert.equal(plainMessageText(text,true),'📅\n'+body);
+  }
+  const approval = '<p>一</p><p>'+'二'.repeat(406)+'</p…';
+  assert.equal(approval.length,421);
+  assert.equal(plainMessageText(approval,true),'一\n'+'二'.repeat(406)+'…');
+  for (const [length,suffix] of [[128,'…'],[599,''],[600,''],[2400,'']]) {
+    const body = '周'.repeat(length-3);
+    assert.equal(plainMessageText('<p>'+body+suffix,true),body+suffix);
+  }
+  assert.equal(plainMessageText('<p>一</p><p>二…',true),'<p>一</p><p>二…');
+  const unfinished = '<p>'+'未闭合'.repeat(300);
+  assert.equal(plainMessageText(unfinished,true),unfinished);
+});
+
+test('code, unrelated tags and malformed markup stay literal in incoming text', () => {
+  for (const text of ['这里的 <p> 是什么意思？','<code>一<br>二</code>','<pre><p>例子</p></pre>',
+    '`一<br>二`','一\\<br>二','<p>一</p> 文本 <p>二</p>','<p>一</p><p onclick="action()">二</p>',
+    '请看 &lt;p&gt;示例&lt;/p&gt;','<p>未闭合<br>保留']) {
+    assert.equal(plainMessageText(text,true),text);
+  }
+  const example = '`<p><b>加粗</b><br>换行</p>`';
+  assert.equal(plainMessageText(example+' 和 <b>正文</b>'),example+' 和 正文');
+  assert.equal(plainMessageText('<p>一<img src=x onerror=alert(1)></p><p>二</p>'),'一<img src=x onerror=alert(1)>\n二');
+});
 
 test('only balanced Feishu styles and Markdown emphasis become formatted text', () => {
   const runs = messageRuns('普通<b>加粗<i>嵌套</i></b> **周二** 或 __周三__<br/>结束');

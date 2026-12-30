@@ -3,8 +3,8 @@ import { computed } from 'vue';
 import { messageRuns } from '../message-text';
 import TopicMark from './TopicMark.vue';
 
-const props = defineProps<{text:string; preview?:boolean; mentionedMe?:boolean; mentionsAll?:boolean; query?:string}>();
-const runs = computed(() => messageRuns(props.text,props.preview));
+const props = defineProps<{text:string; preview?:boolean; singleLine?:boolean; mentionedMe?:boolean; mentionsAll?:boolean; query?:string}>();
+const runs = computed(() => messageRuns(props.text,props.preview,props.singleLine));
 </script>
 
 <template>
