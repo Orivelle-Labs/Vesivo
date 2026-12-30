@@ -104,6 +104,119 @@ function partialLogin(f, patch = {}) {
     oauthState:'partial', readReady:true, scopeGranted:['im:chat:read'], scopeMissing:[reactionScope], ...patch } };
 }
 
+test('legacy pinned login prioritizes explicit restoration and keeps its outcome visible', async t => {
+  const f = fixture(t);
+  const interrupted = { ...f.initial.connection, configState:'ready', oauthState:'needs_authorization',
+    dpopFailure:'issuance', dpopPinned:true, canRestoreOriginal:true };
+  for (const bearerRecovery of ['single','same']) {
+    f.client.snapshot = { ...f.initial, connection:{ ...interrupted, bearerRecovery } };
+    await Vue.nextTick();
+    assert.equal(f.client.connectionPrompt.action, '恢复原连接');
+    assert.equal(f.client.connectionLabel, '待恢复原连接');
+    assert.equal(f.client.feishuReady, false);
+    assert.match(f.text(), /飞书授权未完成.*未绑定这台设备.*核对原账号.*恢复原连接.*使用原应用重试.*稍后处理/s);
+    assert.doesNotMatch(f.text(), /专用应用|重新选择飞书应用|已恢复原连接/);
+    assert.match(f.button('恢复原连接').props.class, /primary/);
+    await f.ui.start('replaceApp');
+    assert.deepEqual(f.calls, []);
+  }
+  await f.button('稍后处理').props.onClick();
+  assert.equal(f.client.connectionOpen, false);
+  assert.deepEqual(f.calls, []);
+  f.client.connectionOpen = true;
+  await Vue.nextTick();
+  f.port.respond = async () => ({ ok:true, data:partialLogin(f, { oauthState:'complete', scopeMissing:[],
+    grantedCapabilities:['reply'], extensionNotice:'飞书授权未完成，已恢复原连接。' }) });
+  await f.button('恢复原连接').props.onClick();
+  await Vue.nextTick();
+  assert.deepEqual(f.calls.map(({method,params}) => [method,params]), [['connection.start',{mode:'restore'}]]);
+  assert.equal(f.client.connectionOpen, true);
+  assert.equal(f.client.feishuReady, true);
+  assert.match(f.text(), /飞书授权未完成，已恢复原连接。.*已连接.*查看会话/s);
+  assert.doesNotMatch(f.text(), /授权成功|使用原应用重试/);
+});
+
+test('a failed original login check replaces the recovery action with the current error', async t => {
+  const f = fixture(t);
+  const base = { ...f.initial.connection, configState:'ready', oauthState:'needs_authorization', dpopPinned:true };
+  f.client.snapshot = { ...f.initial, connection:{ ...base, dpopFailure:'issuance', bearerRecovery:'same', canRestoreOriginal:true } };
+  await Vue.nextTick();
+  const restore = f.button('恢复原连接');
+  f.port.respond = async () => ({ ok:true, data:{ ...f.initial, connection:{ ...base,
+    identityState:'restoring', oauthState:'polling', canOpenBrowser:false } } });
+  await restore.props.onClick();
+  await Vue.nextTick();
+  assert.match(f.text(), /正在核对原飞书账号/);
+  assert.doesNotMatch(f.text(), /取消登录|取消连接|打开授权窗口/);
+  f.client.snapshot = { ...f.initial, connection:{ ...base, dpopFailure:'readback', reason:'未能核对原账号。' } };
+  await Vue.nextTick();
+  assert.equal(f.client.feishuReady, false);
+  assert.equal(f.client.connectionPrompt.action, '重新授权');
+  assert.match(f.text(), /未能核对原账号。.*重新授权飞书/s);
+  assert.doesNotMatch(f.text(), /恢复原连接|已连接/);
+  await restore.props.onClick();
+  assert.deepEqual(f.calls.map(({method,params}) => [method,params]), [['connection.start',{mode:'restore'}]]);
+});
+
+test('an original-account check survives stale cancel clicks and closing the dialog without another handoff', async t => {
+  const f = fixture(t);
+  const pending = partialLogin(f, { sessionId:'extension', identityState:'unverified', oauthState:'waiting_browser',
+    readReady:false, canOpenBrowser:true });
+  // Even if the previous browser flag lingers, recovery is a local check.
+  const checking = partialLogin(f, { sessionId:'recovery', identityState:'restoring', oauthState:'polling',
+    readReady:false, canOpenBrowser:true });
+  const restored = partialLogin(f, { sessionId:'recovery', oauthState:'complete', scopeMissing:[],
+    extensionNotice:'扩展权限未完成，已恢复原连接。' });
+  f.client.snapshot = partialLogin(f, { oauthState:'complete', scopeMissing:[] });
+  f.ui.panel.value = 'tools';
+  f.ui.toolCapabilities.value = ['calendar_read'];
+  f.ui.toolsConsent.value = true;
+  const completion = Promise.withResolvers();
+  f.port.respond = async ({method}) => ({ ok:true, data:method==='connection.complete' ? await completion.promise : pending });
+  await Vue.nextTick();
+  await f.button('前往飞书授权').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  const cancel = f.button('取消连接');
+  assert.ok(cancel);
+  assert.match(f.client.notice, /请在飞书确认所选权限/);
+  completion.resolve(checking);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(f.text(), /正在核对原飞书账号.*后台继续/s);
+  assert.doesNotMatch(f.text(), /取消登录|取消连接|打开授权窗口|已恢复原连接/);
+  assert.equal(f.client.notice, null);
+  await cancel.props.onClick();
+  await f.client.openFeishuWindow();
+  await f.ui.close(false);
+  assert.equal(f.client.connectionOpen, false);
+  f.client.snapshot = restored;
+  f.client.connectionOpen = true;
+  await Vue.nextTick();
+  assert.match(f.text(), /扩展权限未完成，已恢复原连接。.*查看会话/s);
+  assert.deepEqual(f.calls.map(c => c.method), ['connection.authorizeTools','connection.openBrowser','connection.complete']);
+});
+
+test('a failed extension returning the verified account reports the failure without a new browser handoff', async t => {
+  const f = fixture(t);
+  f.client.snapshot = partialLogin(f, { oauthState:'complete', scopeMissing:[], grantedCapabilities:['reply'] });
+  await Vue.nextTick();
+  f.ui.panel.value = 'tools';
+  f.ui.toolCapabilities.value = ['calendar_read'];
+  f.ui.toolsConsent.value = true;
+  await Vue.nextTick();
+  f.port.respond = async () => ({ ok:true, data:partialLogin(f, { oauthState:'complete', scopeMissing:[],
+    sessionId:attemptId, grantedCapabilities:['reply'], extensionNotice:'扩展权限未完成，已恢复原连接。' }) });
+  await f.button('前往飞书授权').props.onClick();
+  await Vue.nextTick();
+  assert.equal(f.client.feishuReady, true);
+  assert.equal(f.client.connectionOpen, true);
+  assert.equal(f.ui.toolsConsent.value, false);
+  assert.match(f.text(), /扩展权限未完成，已恢复原连接。.*查看会话/s);
+  assert.doesNotMatch(f.client.notice ?? '', /请在飞书确认|授权成功/);
+  assert.deepEqual(f.calls.map(({method,params}) => [method,params]), [
+    ['connection.authorizeTools',{capabilities:['calendar_read'],confirm:true}],
+  ]);
+});
+
 test('a verified account can add reaction access without interrupting ordinary reading or selecting tools', async t => {
   const f = fixture(t);
   f.client.snapshot = partialLogin(f, { identityState:'awaiting_confirmation', readReady:false });

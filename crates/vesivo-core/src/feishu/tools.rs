@@ -110,11 +110,7 @@ impl Service {
         Ok(())
     }
     fn document_allowed(&self, id: &str, ctx: &V) -> Result<()> {
-        self.check_tool(
-            ctx,
-            Some("search_documents"),
-            &["docx:document:readonly", "docx:document"],
-        )?;
+        self.check_tool(ctx, Some("search_documents"), document_scopes::DOCX)?;
         let source = s(&ctx["policy"]["documentSources"][id]);
         if !contains(&ctx["policy"]["documentIds"], id) || !valid_document_source(id, source) {
             return fail("permission", "文档不在本人选定的资料范围内。");

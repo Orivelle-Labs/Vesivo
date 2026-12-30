@@ -2,7 +2,7 @@
 //! flat list. In particular table cells aren't siblings of the table.
 use super::*;
 
-const SCOPES: &[&str] = &["docx:document:readonly", "docx:document"];
+use document_scopes::DOCX as SCOPES;
 const OMITTED: &str = "部分嵌入内容无法读取。";
 
 impl Reader<'_> {

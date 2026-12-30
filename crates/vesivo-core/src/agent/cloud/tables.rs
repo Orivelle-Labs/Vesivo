@@ -1,11 +1,6 @@
 use super::*;
 
-const SHEET: &[&str] = &[
-    "sheets:spreadsheet:readonly",
-    "sheets:spreadsheet",
-    "drive:drive:readonly",
-];
-const BASE: &[&str] = &["bitable:app:readonly", "bitable:app"];
+use document_scopes::{BASE, SHEET};
 const MAX: usize = 8 * 1024 * 1024;
 fn column(mut i: usize) -> String {
     let mut name = String::new();
