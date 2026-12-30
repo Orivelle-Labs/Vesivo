@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "completed_tasks_tests.rs"]
+mod completed_tasks_tests;
+
 fn create() -> V {
     json!({"action":"create","title":"整理周报","note":"补充说明","dueAtMs":null,"dueDay":"2027-01-09"})
 }
@@ -411,6 +414,13 @@ fn undo_and_reopen_preserve_learning_consent_and_only_live_completions() {
     assert_eq!(v.learning_view().unwrap()["outcomes"], 0);
     change(&mut v, undo(&reopened));
     assert_eq!(v.learning_view().unwrap()["outcomes"], 1);
+    let version = v.agent.work_version.get();
+    call(
+        &mut v,
+        "tasks.deleteCompleted",
+        json!({"workVersion":version,"taskIds":[id]}),
+    );
+    assert_eq!(v.learning_view().unwrap()["outcomes"], 0);
     assert_eq!((h.count(), h.writes()), (0, 0));
 }
 

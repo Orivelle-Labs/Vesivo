@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { localDay, dayName, taskDate, taskLists, taskGroups, taskSources, taskTab } from '../../../client/tasks.ts';
+import { completedDeletion, localDay, dayName, taskDate, taskLists, taskGroups, taskSources, taskTab } from '../../../client/tasks.ts';
 
 const today='2026-12-31';
 const at = (day,h=12) => new Date(2026,11,day,h,0,0,0).getTime();
@@ -36,6 +37,43 @@ test('completed items group by completion time and search matches notes, convers
   const groups=taskGroups(find(''),'done',today);
   assert.deepEqual(groups.map(g=>g.label),['今天完成','昨天完成']);
   assert.deepEqual(groups[0].rows.map(r=>r.task.title),['C','A']);
+});
+
+test('completed deletion binds exact IDs to the displayed version, including version zero',async()=>{
+  const rows=[task('first',{status:'completed'}), task('reopened'),
+    task('hidden',{status:'completed',bodyDeleted:true}),task('second',{status:'completed'})];
+  const selection=['second','first'];
+  assert.deepEqual(await completedDeletion(rows,selection,0),{workVersion:0,taskIds:selection});
+  for (const ids of [[],['first','first'],['first','missing'],['first','reopened'],['first','hidden']]) {
+    await assert.rejects(completedDeletion(rows,ids,0),/任务列表已变化/);
+  }
+});
+
+test('oversized selections use the full work page order, including gaps for filtered and unchecked rows',async()=>{
+  const rows=Array.from({length:800},(_,i)=>task('t'.repeat(150)+i,{
+    title:i%8===0?'其他事项':'周报',status:i%8===1?'waiting_information':'completed',
+    bodyDeleted:i%8===2,updatedAtMs:at(31)+i*1000,
+  }));
+  const matches=taskLists(rows,names,new Set(),'周报').done;
+  const sorted=taskGroups(matches,'done',today).flatMap(group=>group.rows.map(row=>row.task.taskId));
+  const selected=sorted.slice(0,-1); // The owner unchecks the oldest match.
+  const expected=rows.filter((_,i)=>i%8>=3 && i!==3).map(t=>t.taskId);
+  assert.deepEqual(selected,expected.toReversed());
+  assert.ok(Buffer.byteLength(JSON.stringify(selected))>65536);
+  const payload=await completedDeletion(rows,selected,27);
+  assert.deepEqual(payload,{
+    workVersion:27,
+    selection:Buffer.from([0xf0,...Array(99).fill(0xf8)]).toString('base64'),
+    selectionDigest:createHash('sha256').update(JSON.stringify(expected)).digest('hex'),
+  });
+  assert.ok(Buffer.byteLength(JSON.stringify(payload))<65536);
+  const history=Array(60_001).fill(task('unrelated'));
+  const across=await completedDeletion([...history,...rows],selected,27);
+  const bits=Buffer.from(across.selection,'base64');
+  assert.equal(bits.length,Math.ceil((history.length+rows.length)/8));
+  assert.deepEqual([...history,...rows].filter((_,i)=>bits[i>>3] & (1<<(i%8))).map(t=>t.taskId),expected);
+  assert.equal(across.selectionDigest,payload.selectionDigest);
+  await assert.rejects(completedDeletion([...Array(360_000).fill(task('other')),...rows],selected,27),/分批删除/);
 });
 
 test('review candidates are isolated, unfinished operations and unknown receipts remain discoverable',()=>{

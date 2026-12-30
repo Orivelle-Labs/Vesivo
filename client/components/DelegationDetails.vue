@@ -15,7 +15,7 @@ import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 
 const props=defineProps<{task:AgentTask;delegation:Delegation;locked:boolean;planning:boolean;today:string}>();
-const emit=defineEmits<{back:[];edit:[];apply:[request:DelegationRequest];action:[name:'remove'|'complete'|'archive']}>();
+const emit=defineEmits<{back:[];edit:[];delete:[];apply:[request:DelegationRequest];action:[name:'remove'|'complete'|'archive']}>();
 const client=useClientStore();
 const stage=computed(()=>props.delegation.stage);
 const first=computed(()=>['first','observe','clarify'].includes(stage.value));
@@ -236,6 +236,9 @@ function decide() {
         <span class="grow"></span>
         <button type="button" class="btn primary" :disabled="locked || !!noteIssue || !answer.trim()" @click="decide">提交并继续跟进</button>
       </div>
+    </div>
+    <div v-else-if="stage==='completed' && task.status==='completed'" class="foot">
+      <button type="button" class="textbtn delete-task" :disabled="props.locked" @click="emit('delete')"><Icon name="trash"/>删除任务</button>
     </div>
     <div v-else-if="stage!=='completed' && stage!=='sending'" class="foot">
       <button v-if="stage!=='unknown'" type="button" class="textbtn sub" :disabled="locked" @click="emit('action','remove')">取消委托</button>

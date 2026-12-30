@@ -662,6 +662,7 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             ensure(p["chatId"].as_str().is_some_and(chat_id) && p["takenOver"].is_boolean())?;
         }
         "tasks.local" => ensure(vesivo_core::valid_local_task_change(p))?,
+        "tasks.deleteCompleted" => ensure(vesivo_core::valid_completed_deletion(p))?,
         "tasks.delegate" => ensure(vesivo_core::valid_delegation_request(p))?,
         "tasks.create" => {
             fields(
@@ -1406,6 +1407,37 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn completed_deletion_requires_revision_and_an_explicit_selection() {
+        let mut r = request(
+            "tasks.deleteCompleted",
+            json!({"workVersion":0,"taskIds":["a","b"]}),
+        );
+        assert!(validate_request(&r).is_ok());
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+        let valid = |p| validate_request(&request("tasks.deleteCompleted", p)).is_ok();
+        let digest = "a".repeat(64);
+        assert!(valid(
+            json!({"workVersion":1,"selection":"BQ==","selectionDigest":digest})
+        ));
+        for p in [
+            json!({"taskIds":["a"]}),
+            json!({"workVersion":-1,"taskIds":["a"]}),
+            json!({"workVersion":1,"taskIds":[]}),
+            json!({"workVersion":1,"taskIds":["a","a"]}),
+            json!({"workVersion":1,"taskIds":["bad id"]}),
+            json!({"workVersion":1,"taskIds":["a"],"all":true}),
+            json!({"workVersion":1,"taskIds":["a"],"accountKey":"other"}),
+            json!({"workVersion":1,"taskIds":["a"],"selection":"AQ==","selectionDigest":digest}),
+            json!({"workVersion":1,"selection":"AA==","selectionDigest":digest}),
+            json!({"workVersion":1,"selection":"!!!!","selectionDigest":digest}),
+            json!({"workVersion":1,"selection":"BQ==","selectionDigest":"not-a-digest"}),
+            json!({"workVersion":1,"selection":"1".repeat(60_004),"selectionDigest":digest}),
+        ] {
+            assert!(!valid(p.clone()), "{p}");
         }
     }
     #[test]

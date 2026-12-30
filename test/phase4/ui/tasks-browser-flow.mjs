@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 import { delegationFlow, delegationMutation } from './delegation-browser-flow.mjs';
+import { completedTaskFlow } from './completed-task-flow.mjs';
 
 const out=resolve(process.env.VESIVO_TASK_SHOTS || '.local/task-browser');
 mkdirSync(out,{recursive:true});
@@ -45,7 +46,8 @@ let work=[
   task('design','把设计源文件发给许宁',3,'我把设计源文件发给你。',null),
   task('notice','发送评审时间调整通知',4,'帮我告诉设计评审群，明天的评审推迟到下午三点，会议室不变。',at(16),{...agent,status:'waiting_owner',createdAtMs:at(11,8)}),
   ...[1,2,3].map(n=>task('old'+n,['发送带过去','发更新誓','发不了解誓'][n-1],0,['我给你带过去','我发誓已经更新过了','我发誓不了解这件事'][n-1],null,{legacyCandidate:true})),
-  ...Array.from({length:98},(_,i)=>task('done'+i,'已完成样例 '+i,3,'已核对。',null,{status:'completed',updatedAtMs:now-i*60000})),
+  // Keep the two rows used to check reflow in the same date group even at midnight.
+  ...Array.from({length:98},(_,i)=>task('done'+i,'已完成样例 '+i,3,'已核对。',null,{status:'completed',updatedAtMs:at(15)-i*60000})),
   task('tail','跨页检索回归',3,'最后一页的任务',null,{status:'completed',updatedAtMs:at(16,30,-1)})
 ];
 state.agent.approvals=[{approvalId:'draft-id',callId:'send-notice',taskId:'notice',chatId:'oc_4',toolName:'messages_reply',arguments:{chatId:'oc_4',text:draft,sourceDocumentIds:[]},
@@ -62,7 +64,7 @@ function snapshot() {
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
   return structuredClone(state);
 }
-let undo, held, changed, completing, conflictingTask, next=0;
+let undo, held, changed, completing, conflictingTask, rejectDelete=false, next=0;
 const mutations=[], reads=[], faults=[];
 async function invoke({method,requestId,params:p,expectedRevision}) {
   const revision=state.revision;
@@ -95,7 +97,21 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   mutations.push({method,...p});
   if (method==='tasks.local' && p.action==='complete' && completing) await completing.promise;
   const receipt={};
-  if (method==='tasks.local') {
+  if (method==='tasks.deleteCompleted') {
+    assert.equal(p.workVersion,state.agent.workVersion);
+    const ids=new Set(p.taskIds);
+    assert.ok(ids.size && ids.size===p.taskIds.length);
+    const targets=work.filter(t=>ids.has(t.taskId));
+    assert.equal(targets.length,ids.size);
+    assert.ok(targets.every(t=>t.status==='completed' && !t.bodyDeleted));
+    if (rejectDelete) {
+      rejectDelete=false;
+      return {ok:false,requestId,revision,error:{kind:'conflict',message:'已完成任务已变化，请重新核对后再删除。'}};
+    }
+    work.splice(0,work.length,...work.filter(t=>!ids.has(t.taskId)));
+    undo=undefined;
+    receipt.deletedTaskIds=p.taskIds;
+  } else if (method==='tasks.local') {
     if (p.action==='undo') {
       assert.equal(p.changeId,undo.id);work=undo.rows;undo=undefined;
     } else {
@@ -172,7 +188,13 @@ try {
       invoke:async(cmd,args)=>{
         if(cmd==='plugin:event|listen'){listeners[args.event]=handlers[args.handler];return args.handler;}
         if(cmd==='plugin:event|unlisten'||cmd==='menubar_publish')return;
-        if(cmd==='vesivo_call')return globalThis.callService(args.request);
+        if(cmd==='vesivo_call'){
+          const reply=await globalThis.callService(args.request);
+          // Exercise the native event-before-reply order for a single deletion;
+          // the batch flow receives the snapshot only through the reply.
+          if(reply.ok && reply.data?.taskChange?.deletedTaskIds?.length===1) globalThis.pushState(structuredClone(reply.data));
+          return reply;
+        }
         throw Error('Unexpected '+cmd);
       }
     };
@@ -472,6 +494,8 @@ try {
   assert.deepEqual(mutations.at(-1),{method:'tasks.inbox',action:'answer',taskId:delegated.taskId,version:9,note:'没见到'});
   await delegationFlow({page,state,work,mutations,push,at,el,button,click,tab,shot,dialog,
     rejectNextConfirmation:id=>{conflictingTask=id;}});
+  await completedTaskFlow({page,state,work,mutations,push,el,button,click,tab,shot,dialog,search,
+    rejectNextDelete:()=>{rejectDelete=true;}});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));

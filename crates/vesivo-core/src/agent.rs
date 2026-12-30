@@ -36,6 +36,8 @@ mod reaction_draft;
 mod reactions;
 use inbox_queue::hold_for_owner;
 mod cloud;
+mod completed_tasks;
+pub use completed_tasks::valid_completed_deletion;
 mod image_batches;
 mod inference;
 use image_batches::{ImageJob, ImageStep};
@@ -92,6 +94,8 @@ pub(crate) struct Agent {
 }
 
 const HOUR: i64 = 3_600_000;
+const TASK_HISTORY: &str =
+    "agent_tasks WHERE account_key=? AND coalesce(json_extract(task_json,'$.taskDeleted'),0)=0";
 const DAY: i64 = 24 * HOUR;
 // Kept for reading legacy approvals and receipts. New sends never append it.
 const MARKER: &str = "\n\n（由 Vesivo 代回复）";
@@ -197,7 +201,8 @@ fn reply_draft(t: &V, p: &V) -> bool {
             || is_inbox(t) && draft_for_review(t))
 }
 fn is_work(t: &V) -> bool {
-    t["delegationAnalysis"].is_null()
+    !yes(&t["taskDeleted"])
+        && t["delegationAnalysis"].is_null()
         && t["extraction"].is_null()
         && t["focusAnalysis"].is_null()
         && t["focusDraft"].is_null()

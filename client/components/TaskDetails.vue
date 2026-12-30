@@ -12,7 +12,7 @@ import ResultView from './ResultView.vue';
 import TaskMessages from './TaskMessages.vue';
 
 const props = defineProps<{selected:AgentTask; room:string; today:string; locked:boolean}>();
-const emit = defineEmits<{back:[];edit:[];delegate:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
+const emit = defineEmits<{back:[];edit:[];delegate:[];delete:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
 const client = useClientStore();
 const chat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId));
 const question = computed(()=>props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !props.selected.localOnly
@@ -158,9 +158,10 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
       <span class="grow"></span>
       <button type="button" class="btn primary" :disabled="locked || !card?.canDecide || !card?.enabled" @click="card?.show()"><Icon name="send"/>确认发送</button>
     </div>
-    <div v-else-if="done && selected.localVersion" class="foot">
+    <div v-else-if="done" class="foot">
+      <button class="textbtn delete-task" type="button" :disabled="locked" @click="emit('delete')"><Icon name="trash"/>删除任务</button>
       <span class="grow"></span>
-      <button class="btn" type="button" :disabled="locked" @click="emit('action','reopen')"><Icon name="refresh"/>重新打开</button>
+      <button v-if="selected.localVersion" class="btn" type="button" :disabled="locked" @click="emit('action','reopen')"><Icon name="refresh"/>重新打开</button>
     </div>
     <div v-else-if="!isTerminal(selected.status)" class="foot">
       <template v-if="selected.localOnly">

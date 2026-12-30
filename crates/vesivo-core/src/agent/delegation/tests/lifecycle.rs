@@ -99,6 +99,24 @@ fn lost_receipt_can_only_be_archived_without_closing_the_operation() {
     assert_eq!(v.agent_operation(&ops[0]).unwrap()["status"], "unknown");
     assert!(items(&archived["delegation"]["events"]).is_empty());
     assert_eq!(h.writes(), 1);
+
+    // Deleting an archived task cannot erase or retry the uncertain send.
+    let version = v.agent.work_version.get();
+    call(
+        &mut v,
+        "tasks.deleteCompleted",
+        json!({"workVersion":version,"taskIds":[id]}),
+    );
+    drop(v);
+    let mut v = restore(&d, &h);
+    v.agent_tick().unwrap();
+    assert_eq!(
+        request(&mut v, "tasks.get", json!({"taskId":id}))["ok"],
+        false
+    );
+    assert_eq!(v.uncertain_ids(s(&id)).unwrap(), ops);
+    assert_eq!(v.agent_operation(&ops[0]).unwrap()["status"], "unknown");
+    assert_eq!(h.writes(), 1);
 }
 
 fn due(v: &mut Service, h: &Mock, limit: i64, minutes: i64, interval: i64) -> V {

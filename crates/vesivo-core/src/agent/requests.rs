@@ -5,7 +5,7 @@ impl Service {
     pub(super) fn current_task(&self, id: &str) -> Result<V> {
         let mut t = self.agent_task(id)?;
         allow(
-            !t.is_null() && t["accountKey"] == self.active_key()?,
+            !t.is_null() && !yes(&t["taskDeleted"]) && t["accountKey"] == self.active_key()?,
             "任务不属于当前本人账号。",
         )?;
         self.count_missing(&mut t, "task")?;
@@ -304,6 +304,7 @@ impl Service {
                 })?;
             }
             "tasks.delegate" => return self.delegation_request(p),
+            "tasks.deleteCompleted" => return self.delete_completed(p),
             "tasks.local" => {
                 let receipt = self.change_local_tasks(p)?;
                 self.changed()?;
@@ -601,13 +602,11 @@ impl Service {
         // History can span multiple pages. Decode only the requested page,
         // preserving the same reverse insertion order as the snapshot.
         if m == "tasks.list" {
-            let total: i64 = self.db.query_row(
-                "SELECT count(*) FROM agent_tasks WHERE account_key=?",
-                [account],
-                |r| r.get(0),
-            )?;
+            let total = self.task_history_count(account)?;
             let mut tasks = self.a_rows(
-                "SELECT task_json FROM agent_tasks WHERE account_key=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                &format!(
+                    "SELECT task_json FROM {TASK_HISTORY} ORDER BY rowid DESC LIMIT ? OFFSET ?"
+                ),
                 params![account, limit, offset],
             )?;
             for t in &mut tasks {

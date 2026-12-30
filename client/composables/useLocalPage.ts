@@ -58,8 +58,19 @@ export function useLocalPage<T>(method: 'tasks.work' | 'tasks.list' | 'memory.li
   };
   watch([identity, version, () => client.snapshot?.data.bodyCount, () => client.snapshot?.data[count], () => client.snapshot?.revision],
     ([login, stamp, bodies, size], [oldLogin, oldStamp, oldBodies, oldSize]) => {
-      const deleted = (bodies != null && oldBodies != null && bodies < oldBodies) || (size != null && oldSize != null && size < oldSize);
-      if (login !== oldLogin || deleted) {
+      const erased = bodies != null && oldBodies != null && bodies < oldBodies;
+      const shrank = size != null && oldSize != null && size < oldSize;
+      // The deletion event can arrive before its IPC reply. Drop exactly the
+      // committed rows immediately, so the survivors keep their DOM identity
+      // while the complete list reloads. Other invalidations still fail closed.
+      const removed = work && shrank && !erased && login===oldLogin && loaded.value
+        ? client.snapshot?.taskChange?.deletedTaskIds : undefined;
+      const ids = removed?.length ? new Set(removed) : undefined;
+      const kept = ids && items.value.filter(t=>!ids.has((t as {taskId:string}).taskId));
+      if (kept && kept.length===size && items.value.length===oldSize && ids?.size===oldSize-size) {
+        items.value=kept;
+        total.value=size;
+      } else if (login !== oldLogin || erased || shrank) {
         generation++; loading.value = false; items.value = []; offset.value = 0; total.value = size ?? 0; loaded.value = false;
       } else if (stamp != null && stamp === oldStamp && size === oldSize && (loading.value || loaded.value)) {
         return;

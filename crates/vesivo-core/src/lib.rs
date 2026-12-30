@@ -14,7 +14,8 @@ pub use agent::{
     MAX_REPLY_CHARS, MEMORY_ORGANIZATION_PROMPT, OWNER_DECISION_PROMPT, OWNER_FACT_REVIEW_PROMPT,
     REPLY_REVIEW_BYTES, REPLY_REVIEW_PROMPT, TASK_EXTRACTION_PROMPT, is_delegation_prompt,
     memory_organization_input, memory_organization_weekly_slot, owner_decision_turn,
-    valid_delegation_request, valid_local_task_change, valid_memory_resolution, valid_reply_text,
+    valid_completed_deletion, valid_delegation_request, valid_local_task_change,
+    valid_memory_resolution, valid_reply_text,
 };
 mod diagnostics;
 pub use diagnostics::{ModelProtocolDiagnostic, valid_diagnostic_request};

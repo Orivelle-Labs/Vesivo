@@ -450,6 +450,13 @@ impl Service {
         self.db.execute("INSERT INTO agent_policies VALUES (?,?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET policy_id=excluded.policy_id,policy_json=excluded.policy_json",params![s(&p["accountKey"]),s(&p["chatId"]),s(&p["policyId"]),row.to_string()])?;
         Ok(())
     }
+    pub(super) fn task_history_count(&self, account: &str) -> Result<i64> {
+        Ok(self.db.query_row(
+            &format!("SELECT count(*) FROM {TASK_HISTORY}"),
+            [account],
+            |r| r.get(0),
+        )?)
+    }
     pub(crate) fn agent_tasks(&self, account: &str, chat: Option<&str>) -> Result<Vec<V>> {
         self.a_rows("SELECT task_json FROM agent_tasks WHERE account_key=?1 AND (?2 IS NULL OR chat_id=?2) ORDER BY rowid",params![account,chat])
     }

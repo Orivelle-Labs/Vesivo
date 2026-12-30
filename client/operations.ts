@@ -30,6 +30,7 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
     case 'reading.run':
     case 'tasks.capture':
       return {method, area:'chat', chatId:params.chatId};
+    case 'tasks.deleteCompleted': return {method,area:'taskList'};
     case 'tasks.local':
       if (params.action === 'create') return {method, area:'create'};
       if (!('taskId' in params)) return {method, area:'taskList'};
