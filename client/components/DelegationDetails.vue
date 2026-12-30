@@ -79,7 +79,7 @@ const delivery=computed(()=>client.replies.delivery==='auto'?'已确认范围内
 // Never carry edited text across a changed recipient, question or plan, even
 // if a worker refresh arrives between typing and clicking the primary button.
 watch([stage,()=>props.task.informationVersion,()=>props.task.chatId,()=>props.task.threadId,()=>props.delegation.draft,needsRefresh,
-  ()=>props.task.question,()=>target.value?.marker,()=>target.value?.permissionRevision],(_,[prior])=>{
+  ()=>props.task.question,()=>target.value?.permissionRevision],(_,[prior])=>{
   stale.value=!needsRefresh.value && (review.value || stage.value==='decision') && ['first','observe','follow','expand','decision'].includes(prior);
   info.value=changing.value=false;
   route.value=undefined;
@@ -205,7 +205,6 @@ function decide() {
         <label v-else for="delegation-message" class="delegate-label">首条消息</label>
         <textarea id="delegation-message" v-model="draft" class="vs-input" :aria-label="stage==='first'?'首条消息':'消息正文'"
           :disabled="locked || needsRefresh" rows="2" maxlength="4000"></textarea>
-        <small v-if="target?.marker">（由 Vesivo 代回复）</small>
       </template>
       <p class="delegate-hint" :role="issue?'alert':undefined"><Icon name="lock"/>{{issue || delivery}}</p>
       <div class="delegate-actions">

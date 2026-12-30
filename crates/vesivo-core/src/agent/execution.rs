@@ -264,6 +264,22 @@ impl Service {
         let id = s(&call["id"]);
         validate_tool(name, args, self.now())?;
         let grant = self.authorize_tool(t, name, args, p)?;
+        if name == "messages_reply" && s(&args["text"]).ends_with(MARKER) {
+            // An old, queued approval cannot authorize a different payload.
+            // Leave verified/uncertain operations to their original ledgers.
+            let key = operation_key(t, name);
+            let op = self.agent_operation(&format!("agent-{}", &key[..48]))?;
+            if op.is_null() {
+                allow(!delegation::managed(t), "请重新核对回复。")?;
+                self.agent_tx(|| {
+                    self.invalidate(s(&t["accountKey"]), s(&t["chatId"]), Some(s(&t["taskId"])))?;
+                    self.request_approval(t, p, name, args, "请重新确认回复正文。")
+                })?;
+                self.changed()?;
+                return Ok(true);
+            }
+            allow(op["status"] != "prepared", "旧稿已失效，请重新起草。")?;
+        }
         if grant["automatic"]["kind"] == "follow_up" {
             self.delegation_check_reactions(t, p, args)?;
         } else if name == "messages_reply" && !grant["automatic"].is_null() {

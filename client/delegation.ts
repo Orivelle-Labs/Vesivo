@@ -2,7 +2,7 @@ import type { AgentTask, Delegation, DelegationStage } from '../shared/agent';
 import type { ClientSnapshot, DelegationRequest } from '../shared/ipc';
 import { ownerHandles } from './conversations.ts';
 import { canRunAgent, externalActionBlock } from './external-state.ts';
-import { actionLabels, withinTextLimit } from './agent.ts';
+import { actionLabels, legacyReplyFooter, withinTextLimit } from './agent.ts';
 
 export type DelegationPlan = Extract<DelegationRequest,{action:'plan'}>;
 export interface DelegationSeed {
@@ -127,7 +127,7 @@ export function confirmationIssue(snapshot:ClientSnapshot|null, task:AgentTask, 
   if (!policy?.actions.includes('reply')) return '请先核对会话回复权限。';
   if (ownerHandles(policy,task.threadId,chat.takenOver)) return '你已接管此会话，青雀不会发送。';
   if (!text.trim()) return '请填写消息正文。';
-  if (text.includes('（由 Vesivo 代回复）')) return '请移除正文中的代回复标识。';
+  if (text.includes(legacyReplyFooter.trim())) return '请移除正文中的代回复标识。';
   if (!withinTextLimit(text,4000)) return '消息正文最多 4000 字节。';
   return '';
 }

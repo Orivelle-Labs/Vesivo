@@ -9,6 +9,7 @@ import { renderToString } from 'vue/server-renderer';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
+import * as agent from '../../../client/agent.ts';
 import * as modelState from '../../../client/model-state.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
@@ -755,7 +756,7 @@ function reviewRenderer(client) {
   const component=componentScript(descriptor,{
     vue:Vue,'../stores/client':{useClientStore:()=>client},'../message-text':messageText,'../revision':revision,
     '../composables/useGrowingTextarea':{useGrowingTextarea},
-    '../conversations':conversations,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,'./ModelReviewAction.vue':stub,
+    '../conversations':conversations,'../agent':agent,'./CloudSources.vue':stub,'./ApprovalCard.vue':stub,'./Icon.vue':stub,'./ModelReviewAction.vue':stub,
   });
   const render=Vue.compile(descriptor.template.content);
   return item=>{

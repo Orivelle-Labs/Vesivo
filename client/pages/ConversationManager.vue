@@ -297,7 +297,6 @@ async function readWindow(grant: ReadGrant, chatId: string) {
           </details>
         </div>
         <template v-if="selectedChat.selected">
-        <div class="vs-detail-block"><div class="vs-row-title"><div><strong>显示代回复标识</strong><p>在回复末尾添加「由 Vesivo 代为回复」。</p></div><Toggle :model-value="selectedChat.marker" label="显示代回复标识" :disabled="busy" @update:model-value="updateChat({ marker: $event })" /></div></div>
         <div class="vs-detail-block">
           <div class="vs-section-heading">
             <h2>读取权限</h2>

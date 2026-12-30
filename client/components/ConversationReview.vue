@@ -4,6 +4,7 @@ import { useClientStore } from '../stores/client';
 import { useGrowingTextarea } from '../composables/useGrowingTextarea';
 import { plainMessageText } from '../message-text';
 import { sameLogin } from '../revision';
+import { replyBody } from '../agent';
 import { canRequestDraft, issueThread, ownerHandles, reactionFor, reactionLabel, replyDirections, sameReplyDraft, turnSize, type ConversationItem } from '../conversations';
 import CloudSources from './CloudSources.vue';
 import ApprovalCard from './ApprovalCard.vue';
@@ -19,9 +20,8 @@ const reaction = computed(() => reactionFor(props.item));
 const emojiType = computed(() => String(reaction.value?.arguments.emojiType ?? ''));
 const reactionSubmitted = ref(false);
 const retainedText = computed(() => {
-  const original = String(held.value?.arguments.text ?? '');
   const edit = client.replyEdits[props.item.key];
-  return edit ? edit.body + (original.match(/\n\n（由 Vesivo 代回复）$/u)?.[0] ?? '') : original;
+  return edit?.body ?? replyBody(held.value?.arguments.text);
 });
 const task = computed(() => props.item.task);
 const count = computed(() => turnSize(task.value));

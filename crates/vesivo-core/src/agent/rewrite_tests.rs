@@ -71,13 +71,14 @@ fn rewrite_preserves_all_four_thousand_characters_and_requires_fresh_approval() 
 }
 
 #[test]
-fn revision_uses_the_edit_without_the_signature_and_restores_it_exactly_once() {
+fn revision_uses_plain_text_and_drops_legacy_footers_echoed_by_the_model() {
     let (_dir, h, mut v) = setup();
     h.push(answer(&format!("初稿{MARKER}")));
     h.feed(&mut v, incoming(PERSON, "om_signature", "能帮忙吗"));
     let a = approval(&v);
+    assert_eq!(a["arguments"]["text"], "初稿");
     for body in [
-        "没有标识".to_owned(),
+        "  ".to_owned(),
         format!("重复标识{MARKER}{MARKER}"),
         MARKER.to_owned(),
     ] {
@@ -90,11 +91,11 @@ fn revision_uses_the_edit_without_the_signature_and_restores_it_exactly_once() {
     call(
         &mut v,
         "approvals.decide",
-        rewrite(&a, &format!("我可以。{MARKER}"), "简短点"),
+        rewrite(&a, "我可以。", "简短点"),
     );
     v.agent_tick().unwrap();
     let revised = approval(&v);
-    assert_eq!(revised["arguments"]["text"], format!("可以。{MARKER}"));
+    assert_eq!(revised["arguments"]["text"], "可以。");
     assert_eq!(revised["previousDraft"], "我可以。");
     assert!(
         !h.requests.lock().unwrap()[1]

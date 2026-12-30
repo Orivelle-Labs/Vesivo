@@ -790,6 +790,7 @@ try {
   assert.equal(await chat('产品讨论群').count(), 0); await search.fill('');
   await manage();await click('联系人 2'); await contact('李明').waitFor(); await contact('林悦').click();
   assert.equal(await exclude.isChecked(), false);
+  assert.equal(await dialog.getByRole('switch',{name:'显示代回复标识',exact:true}).count(),0);
   await exclude.click(); await save(); await manage();await button('已排除 1').waitFor();
   await click('刷新会话'); await until(() => syncCount() === 4);
   await click('已排除 1'); await contact('林悦').waitFor(); assert.equal(await contact('李明').count(), 0);
@@ -1152,7 +1153,7 @@ try {
   assert.equal(service.snapshot().data.proposalCount,2);
   await nav('设置');assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/人工接管|操作账本/);
   assert.doesNotMatch(await page.locator('.vs-settings').innerText(),/消息发送记录|查看消息|默认显示代回复标识/);
-  await page.getByRole('switch',{name:'显示代回复标识',exact:true}).waitFor();
+  assert.equal(await page.getByRole('switch',{name:'显示代回复标识',exact:true}).count(),0);
   const ledger=await service.handle({requestId:randomUUID(),method:'data.operations',params:{offset:0,limit:20}});
   assert.equal(ledger.data.operations[0].status,'verified');
   const proposals=page.locator('.proposed');

@@ -247,13 +247,8 @@ impl Service {
             text(&json!(body), 4000) && !body.contains("（由 Vesivo 代回复）"),
             "请核对消息正文。",
         )?;
-        let marked = if yes(&c["marker"]) {
-            format!("{body}{MARKER}")
-        } else {
-            body.to_owned()
-        };
         let mut args = json!({"chatId":t["chatId"],"parentMessageId":parent,
-            "text":marked,"sourceDocumentIds":[]});
+            "text":body,"sourceDocumentIds":[]});
         if !t["threadId"].is_null() {
             args["threadId"] = t["threadId"].clone();
         }
@@ -345,7 +340,7 @@ impl Service {
                 && items(&t["pendingCalls"]).len() == 1
                 && t["pendingCalls"][0]["name"] == "messages_reply"
                 && t["pendingCalls"][0]["arguments"] == *args
-                && s(&args["text"]).ends_with(MARKER) == yes(&c["marker"]),
+                && args["text"] == t["delegation"]["draft"],
             STALE,
         )?;
         if !a.is_null() {

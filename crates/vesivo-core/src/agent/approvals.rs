@@ -867,19 +867,17 @@ impl Service {
                     || params["review"].is_boolean() && params.get("replyText").is_some(),
                 "复盘选择无效。",
             )?;
-            if let Some(body) = params.get("replyText")
-                && *body != a["arguments"]["text"]
-            {
-                valid(
-                    valid_reply_text(body)
-                        && s(body).ends_with(MARKER)
-                            == s(&a["arguments"]["text"]).ends_with(MARKER)
-                        && (!yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
-                            || s(body).ends_with(MARKER)),
-                    "请保留有效正文及已启用的代回复标识。",
-                )?;
+            // Run legacy drafts through the same context, link and digest
+            // checks as an edit, even when the owner confirmed by ID alone.
+            let submitted = params.get("replyText").unwrap_or(&a["arguments"]["text"]);
+            valid(
+                !send || valid_reply_text(submitted),
+                "请填写有效的回复正文。",
+            )?;
+            let body = no_marker(submitted);
+            if send && body != s(&a["arguments"]["text"]) {
                 let mut args = a["arguments"].clone();
-                args["text"] = body.clone();
+                args["text"] = json!(body);
                 validate_tool("messages_reply", &args, self.now())?;
                 let mut context = self.a_context(s(&t["taskId"]))?;
                 let plan = context
@@ -902,11 +900,11 @@ impl Service {
                         .as_str()
                         .or_else(|| p["documentSources"][id].as_str());
                     allow(
-                        url.is_some_and(|u| !u.is_empty() && s(body).contains(u)),
+                        url.is_some_and(|u| !u.is_empty() && body.contains(u)),
                         "请保留已引用的资料链接。",
                     )?;
                 }
-                if yes(&params["review"]) && no_marker(body) != no_marker(&a["arguments"]["text"]) {
+                if yes(&params["review"]) && body != no_marker(&a["arguments"]["text"]) {
                     a["draft"] = a["arguments"]["text"].clone()
                 }
                 t["pendingCalls"][0]["arguments"] = args.clone();

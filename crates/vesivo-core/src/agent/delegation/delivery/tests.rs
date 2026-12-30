@@ -152,7 +152,7 @@ fn first_always_needs_one_explicit_confirmation_and_receipt_before_automatic_fol
     );
     v.dispatch_delegation(&mut t).unwrap();
     assert_eq!(t["status"], "waiting_information");
-    assert_eq!(h.sent.lock().unwrap()[0]["text"], format!("{text}{MARKER}"));
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], text);
     assert!(v.dispatch_delegation(&mut stale).is_err());
     assert_eq!(h.writes(), 1);
     assert!(items(&t["pendingCalls"]).is_empty());
@@ -168,6 +168,7 @@ fn first_always_needs_one_explicit_confirmation_and_receipt_before_automatic_fol
     assert_eq!(h.writes(), 1);
     v.dispatch_delegation(&mut t).unwrap();
     assert_eq!(h.writes(), 2);
+    assert_eq!(h.sent.lock().unwrap()[1]["text"], FOLLOW);
     let ops = v.known_ops(&id).unwrap();
     assert_eq!(ops.len(), 2);
     let mut owner_sends = 0;
@@ -274,7 +275,15 @@ fn review_mode_allows_an_edited_follow_up_only_after_the_owner_decides() {
 #[test]
 fn handoff_draft_change_restart_or_expiration_blocks_prepared_sends() {
     for block in [
-        "takeover", "text", "expiry", "restart", "policy", "marker", "owner", "scope", "pause",
+        "takeover",
+        "text",
+        "expiry",
+        "restart",
+        "policy",
+        "legacy_suffix",
+        "owner",
+        "scope",
+        "pause",
         "sleep",
     ] {
         let (dir, h, mut v) = setup();
@@ -304,9 +313,9 @@ fn handoff_draft_change_restart_or_expiration_blocks_prepared_sends() {
                 let p = policy(&v);
                 call(&mut v, "agent.policy.save", p);
             }
-            "marker" => {
-                v.preferences["defaultMarker"] =
-                    json!(!yes(&v.agent_chat(PERSON).unwrap()["marker"]));
+            "legacy_suffix" => {
+                t["pendingCalls"][0]["arguments"]["text"] = json!(format!("{FOLLOW}{MARKER}"));
+                v.save_task(&t).unwrap();
             }
             "owner" => {
                 let mut p = v.policy(s(&t["accountKey"]), PERSON).unwrap();

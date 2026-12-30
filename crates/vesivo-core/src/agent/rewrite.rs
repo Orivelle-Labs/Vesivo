@@ -28,12 +28,9 @@ pub(super) fn present_rewrite(t: &mut V) {
 // the body. Neither a previous decision nor a model call is dispatch authority.
 impl Service {
     pub(super) fn begin_rewrite(&self, t: &V, a: &V, params: &V) -> Result<()> {
-        let body = &params["replyText"];
+        let body = &json!(no_marker(&params["replyText"]));
         let args = &a["arguments"];
-        valid(
-            s(body).ends_with(MARKER) == s(&args["text"]).ends_with(MARKER),
-            "请保留有效正文及原有的代回复标识。",
-        )?;
+        valid(valid_reply_text(body), "请填写有效的回复正文。")?;
         Self::check_rewrite_links(t, args, body)?;
         // Reuse the redraft transaction to retire the old call, reset context,
         // disable automatic delivery and advance the task version exactly once.
@@ -126,14 +123,9 @@ impl Service {
                 };
                 let clean = no_marker(body).trim();
                 valid(valid_reply_text(body), "改写正文无效。")?;
-                let suffix = if s(previous).ends_with(MARKER) {
-                    MARKER
-                } else {
-                    ""
-                };
-                json!(format!("{clean}{suffix}"))
+                json!(clean)
             } else {
-                previous.clone()
+                json!(no_marker(previous))
             };
             Self::check_rewrite_links(&t, &args, &text)?;
             args["text"] = text;
