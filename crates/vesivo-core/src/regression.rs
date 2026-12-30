@@ -107,9 +107,13 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 12
+        results.len() + 13
     );
     for (m, parameters) in [
+        (
+            "tasks.deleteCompleted",
+            json!(["workVersion", "taskIds", "selection", "selectionDigest"]),
+        ),
         (
             "tasks.delegate",
             json!([

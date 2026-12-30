@@ -118,7 +118,11 @@ impl Service {
             json!(count.max(n(&v["usage"]["unreportedModelCalls"])));
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn agent_snapshot(&self) -> Result<V> {
+        self.agent_snapshot_with_count().map(|(view, _)| view)
+    }
+    pub(crate) fn agent_snapshot_with_count(&self) -> Result<(V, usize)> {
         let account = self.active_key()?;
         let mut policies = self.policies(&account)?;
         let now = self.now();
@@ -143,7 +147,8 @@ impl Service {
             p["usage"]["unreportedModelCalls"] =
                 json!(count.max(n(&p["usage"]["unreportedModelCalls"])));
         }
-        let all = self.agent_tasks(&account, None)?;
+        let mut all = self.agent_tasks(&account, None)?;
+        all.retain(|t| !yes(&t["taskDeleted"]));
         let mut visible = all
             .iter()
             .filter(|t| t["status"] == "running")
@@ -359,7 +364,8 @@ impl Service {
         if !extra_decisions.is_empty() {
             snapshot["extraDecisions"] = V::Array(extra_decisions);
         }
-        Ok(snapshot)
+        // Count the same history once, before the UI cap, without another JSON scan.
+        Ok((snapshot, all.len()))
     }
     pub(crate) fn agent_stop(&mut self) {
         self.agent.delegation_deliveries.get_mut().clear();

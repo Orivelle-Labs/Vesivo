@@ -184,6 +184,7 @@ const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
   'memory.organize': ['正在整理记忆。', '记忆已更新，请重新核对。', '学习模型已变化，请重新核对。', '正在总结，请稍后再整理。'],
   'memory.resolve': ['这组记忆已变化，请重新核对。', '记忆已变化，无法撤销。'],
   'tasks.local': ['这条待办已变化，请重新核对。', '待办状态已变化。', '此次撤销已失效。', '待办已变化，无法撤销。'],
+  'tasks.deleteCompleted': ['已完成任务已变化，请重新核对后再删除。'],
   'tasks.handled': ['已处理列表已更改。'],
   'tasks.inbox': [...captureConflicts, '来信已更新，请重新查看。', '这条消息已处理。', '没有可更新的草稿。'],
   'agent.takeover': ['来信已更新，请重新查看。'],

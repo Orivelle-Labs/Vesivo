@@ -26,7 +26,7 @@
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
   - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
   - 浏览器用例不连接真实模型。[分批测试](../../crates/vesivo-core/src/agent/organization/model.rs)核对跨批覆盖和请求大小。[整理回归](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)与[学习回归](../../crates/vesivo-core/src/agent/learning_tests.rs)核对输入、失败保留旧建议、逐组确认和每周计划。[原生授权测试](../../src-tauri/src/worker/model_tests.rs)验证手动和每周整理共用学习模型。[本机回环测试](../../src-tauri/src/agent_model.rs)核对实际请求中的指定模型和默认模型。
-- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
+- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。[删除流程](../../test/phase4/ui/completed-task-flow.mjs)核对单项、搜索跨页多选、清空、冲突与减少动态效果，确认同一回执只触发一次退场和补位。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
 - `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、云文档开关、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
 
 ### 委托的离线验收
@@ -63,6 +63,7 @@
 | `agent::tests::reaction_tests` | [已有回应](../../crates/vesivo-core/src/agent/reaction_tests.rs)只影响对应的来信。缺权、分页不完整、起草期间回应变化时停止自动发送。 |
 | `agent::tests::reaction_draft_tests` | [新增回应](../../crates/vesivo-core/src/agent/reaction_draft_tests.rs)需明确确认。核对历史表情来源、原消息变更和审批到期。结果未知时只能回读原操作。 |
 | `agent::tests::extraction_tests::resolution` | [完成依据](../../crates/vesivo-core/src/agent/extraction_tests/resolution.rs)须能唯一对应原待办。核对延迟收信、部分完成、手动重开和升级只补核对一次。界面显示见[任务列表测试](../../test/phase4/ui/task-workspace.test.mjs)。 |
+| `completed_tasks_tests` | [删除已完成任务](../../crates/vesivo-core/src/agent/completed_tasks_tests.rs)核对重启、重复请求、版本冲突、跨账号、混合状态、事务回滚、跨页大批量和会话保留。 |
 
 ### 检查亲自处理的判断
 

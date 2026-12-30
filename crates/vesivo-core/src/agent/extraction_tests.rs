@@ -607,7 +607,7 @@ fn a_source_deleted_during_inference_invalidates_the_result_not_the_usage() {
 }
 #[test]
 fn owner_captures_and_closures_win_while_extraction_is_pending() {
-    for close in [false, true] {
+    for action in ["keep", "complete", "delete"] {
         let (_dir, h, mut v) = setup();
         h.feed(&mut v, mine(PERSON, "om_manual", "我明天整理日报"));
         call(
@@ -616,12 +616,21 @@ fn owner_captures_and_closures_win_while_extraction_is_pending() {
             json!({"chatId":PERSON,"messageId":"om_manual","title":"我自己录入的标题"}),
         );
         let captured = work(&mut v)[0].clone();
-        if close {
+        if action != "keep" {
             call(
                 &mut v,
                 "tasks.control",
                 json!({"taskId":captured["taskId"],"action":"complete"}),
             );
+        }
+        if action == "delete" {
+            let version = v.agent.work_version.get();
+            call(
+                &mut v,
+                "tasks.deleteCompleted",
+                json!({"workVersion":version,"taskIds":[captured["taskId"]]}),
+            );
+            assert_eq!(work(&mut v), json!([]));
         }
         let expected = work(&mut v);
         flush(&mut v, &h);

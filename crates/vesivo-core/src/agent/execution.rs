@@ -554,7 +554,7 @@ impl Service {
         }
         Ok(t["status"] != "running")
     }
-    fn local_tool(&self, t: &mut V, name: &str, args: &V, approval: &V) -> Result<V> {
+    pub(super) fn local_tool(&self, t: &mut V, name: &str, args: &V, approval: &V) -> Result<V> {
         let chat = s(&t["chatId"]);
         let account = s(&t["accountKey"]);
         match name {
@@ -568,6 +568,7 @@ impl Service {
                     .into_iter()
                     .find(|x| x["businessKey"] == key)
                 {
+                    allow(!yes(&old["bodyDeleted"]), "这项任务已删除，无法再次创建。")?;
                     allow(topic::same(t, &old), "事项所属的话题已变化。")?;
                     old
                 } else {

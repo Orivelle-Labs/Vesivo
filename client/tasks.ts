@@ -1,9 +1,31 @@
 import type { AgentTask, TaskMessage } from '../shared/agent';
+import type { MethodMap } from '../shared/ipc';
 import { needsAttention } from './agent.ts';
 import { delegationTab } from './delegation.ts';
 
 export const taskTabs = {todo:'待办', confirm:'待确认', done:'已完成'} as const;
 export type TaskTab = keyof typeof taskTabs;
+
+// The worker accepts a 64 KiB request. Large selections stay atomic by using
+// the original tasks.work order (never the filtered or date-sorted UI order).
+export async function completedDeletion(rows:readonly AgentTask[], taskIds:readonly string[],
+    workVersion:number):Promise<MethodMap['tasks.deleteCompleted']> {
+  const ids = new Set(taskIds);
+  const ordered = rows.filter(t=>ids.has(t.taskId) && t.status==='completed' && !t.bodyDeleted);
+  if (!ids.size || ids.size!==taskIds.length || ordered.length!==ids.size) throw new Error('任务列表已变化');
+  const encodedSize = JSON.stringify(taskIds).length;
+  if (encodedSize<=60000) return {workVersion,taskIds:[...taskIds]};
+  // One bit per row, low bit first. Leave headroom for both the request
+  // envelope and the returned snapshot with the committed row IDs.
+  if (rows.length>360000 || encodedSize>4*1024*1024) throw new RangeError('所选任务过多，请分批删除。');
+  const mask = new Uint8Array(Math.ceil(rows.length/8));
+  rows.forEach((task,index)=>{ if (ids.has(task.taskId)) mask[index>>3]|=1<<(index%8); });
+  const selection = btoa(String.fromCharCode(...mask));
+  const bytes = new TextEncoder().encode(JSON.stringify(ordered.map(t=>t.taskId)));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  const selectionDigest = Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+  return {workVersion,selection,selectionDigest};
+}
 export const taskTitle = (t:AgentTask) => t.bodyDeleted ? '任务正文已删除' : t.title || '待整理任务';
 export const taskRoom = (t:AgentTask, names:Map<string,string>) => t.chatId ? names.get(t.chatId) || '关联会话' : t.delegation ? '青雀委托' : '手动创建';
 export function taskTab(t:AgentTask, pending:Set<string>):TaskTab | null {
