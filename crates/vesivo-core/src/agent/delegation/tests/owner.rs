@@ -188,6 +188,29 @@ fn ignoring_the_focus_item_after_confirmation_blocks_the_queued_first_send() {
 }
 
 #[test]
+fn owner_can_accept_a_pending_decision_without_another_model_call_or_message() {
+    let (_dir, h, mut v) = fixture();
+    let id = start(&mut v, &h, GROUP);
+    consume(
+        &mut v,
+        &h,
+        quote(GROUP, "om_ack", "收到。", 0),
+        complete("收到。"),
+    );
+    let pending = detail(&mut v, &id);
+    assert_eq!(pending["delegation"]["stage"], "decision");
+    assert_eq!(pending["delegation"]["confirmed"], true);
+    assert!(s(&pending["question"]).contains("由你验收"));
+    let before = (h.count(), h.writes());
+    change(&mut v, &id, "complete", json!({}));
+    v.agent_tick().unwrap();
+    let done = detail(&mut v, &id);
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["result"]["evidence"]["confirmedBy"], "owner_gui");
+    assert_eq!((h.count(), h.writes()), before);
+}
+
+#[test]
 fn answering_a_decision_authorizes_the_next_draft_but_still_requires_body_confirmation() {
     let (_dir, h, mut v) = fixture();
     global(&mut v, "auto");

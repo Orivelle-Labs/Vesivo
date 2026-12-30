@@ -214,6 +214,7 @@ impl Service {
         if t["delegation"]["kind"] == "notify" {
             finish(t, "已通知对方，发送结果已核对。", now, "platform_readback");
         } else if yes(&t["delegationState"]["overflow"]) {
+            remove(&mut t["delegationState"], &["overflow"]);
             let question = "回执核对期间有较多新消息，请查看原会话后决定如何继续。";
             t["question"] = json!(question);
             remove(&mut t["delegation"], &["draft"]);
