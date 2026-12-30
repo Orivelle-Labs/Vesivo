@@ -248,19 +248,28 @@ test('one handled row per chat retains all turns, even alongside a pending reply
   assert.deepEqual(done[0].records.map(t=>t.taskId),['a3','a2','a1']);
   assert.deepEqual(done[0].records.map(t=>issueThread(done[0],t)),['omt_a','omt_b','']);
   assert.equal(done[0].task.taskId,'a3');
-  assert.equal(done[0].summary,'已忽略 · 第三条');
-  assert.equal(done[1].summary,'已回复 · 合成消息');
+  assert.equal(done[0].summary,'第三条');
+  assert.equal(done[0].task.reason,'已忽略');
+  assert.equal(done[1].summary,'合成消息');
+  assert.equal(done[1].task.reason,'已回复');
   assert.equal(count,1);
   assert.equal(replies[0].task.taskId,'a4');
   const next=conversationQueue([...tasks,job('a5','completed',{updatedAtMs:35})],[]);
   assert.equal(next.done[0].key,done[0].key);
 });
 
-test('handled list formats legacy paragraphs before adding the reason, without editing the source',()=>{
+test('handled previews show only the message and keep the outcome in the original record',()=>{
   const incoming='<p>第一段</p><p>第二段</p>';
-  const {done}=conversationQueue([job('old','cancelled',{reason:'已忽略',incoming})],[]);
-  assert.equal(done[0].summary,'已忽略 · 第一段\n第二段');
+  const {done}=conversationQueue([job('old','cancelled',{reason:'本人确认无需处理',incoming})],[]);
+  assert.equal(done[0].summary,'第一段\n第二段');
+  assert.equal(done[0].records[0].reason,'无需回复');
   assert.equal(done[0].records[0].incoming,incoming);
+});
+
+test('a handled turn without message text does not show its outcome as a preview',()=>{
+  const {done}=conversationQueue([job('empty','completed',{incoming:undefined})],[]);
+  assert.equal(done[0].summary,'');
+  assert.equal(done[0].task.reason,'已完成');
 });
 
 test('closed chats keep pending work and regain earlier records when a new result arrives',()=>{

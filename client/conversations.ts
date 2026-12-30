@@ -144,7 +144,7 @@ export function handledConversations(tasks: ConversationTask[]) {
     const task = records[0];
     rows.push({
       key: 'done/' + chatId, chatId, task, records, time: task.updatedAtMs,
-      summary: [task.reason, task.incoming && messageParagraphs(task.incoming,true)].filter(Boolean).join(' · '),
+      summary: messageParagraphs(task.incoming ?? '', true),
     });
   }
   return rows.sort((a,b) => b.time - a.time);
