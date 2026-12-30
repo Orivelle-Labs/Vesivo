@@ -93,6 +93,7 @@ pub(crate) struct Agent {
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
+// Kept for reading legacy approvals and receipts. New sends never append it.
 const MARKER: &str = "\n\n（由 Vesivo 代回复）";
 pub const MAX_REPLY_CHARS: usize = 4000;
 // Two complete drafts, up to two incoming excerpts and the review instructions.
@@ -100,8 +101,8 @@ pub const REPLY_REVIEW_BYTES: usize = 40 * 1024;
 fn no_marker(value: &V) -> &str {
     s(value).strip_suffix(MARKER).unwrap_or(s(value))
 }
-/// Count Unicode scalar values in the editable body. Only the fixed, read-only
-/// suffix is outside that limit. Keep the same control checks as other text.
+/// Old drafts may still contain the retired suffix outside the body limit.
+/// Accept those for review and strip it before binding the outgoing text.
 pub fn valid_reply_text(value: &V) -> bool {
     let body = no_marker(value);
     text(value, MAX_REPLY_CHARS * 4 + MARKER.len())

@@ -111,7 +111,7 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   assert.equal(await panel.getByRole('combobox').count(),0);
   assert.equal(await button('重新核对',panel).count(),0,'the initial owner plan can still be edited');
   assert.equal(await text.inputValue(),draft);
-  assert.match(await panel.innerText(),/（由 Vesivo 代回复）/);
+  assert.doesNotMatch(await panel.innerText(),/（由 Vesivo 代回复）/);
   assert.match(await panel.innerText(),/按全局设置自动发送/);
   assert.match(await panel.innerText(),/每轮.*2 次.*4 小时/);
   assert.equal(mutations.length,initial+2,'automatic global delivery does not release the first draft');

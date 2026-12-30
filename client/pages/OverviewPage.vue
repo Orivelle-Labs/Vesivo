@@ -7,6 +7,7 @@ import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
+import { replyBody } from '../agent';
 import { memoryTypes } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
@@ -84,7 +85,7 @@ function sender(row:ConversationItem) {
 function prompt(row:ConversationItem) {
   const reaction = reactionFor(row);
   if (reaction) return reactionLabel(reaction.arguments.emojiType);
-  if (reply(row)) return client.replyEdits[row.key]?.body ?? String((row.approval ?? row.heldDraft)?.arguments.text ?? '').replace(/\n\n（由 Vesivo 代回复）$/u,'');
+  if (reply(row)) return client.replyEdits[row.key]?.body ?? replyBody((row.approval ?? row.heldDraft)?.arguments.text);
   if (row.approval) return row.approval.reason;
   if (row.review?.kind==='human') return row.task?.humanHandling?.summary || row.summary;
   if (row.review?.kind === 'question') return client.decisionNotes[row.key] || row.summary;

@@ -7,7 +7,7 @@ import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
 import { useClientStore } from '../stores/client';
-import { approvalFields, dateLabel, toolLabels } from '../agent';
+import { approvalFields, dateLabel, legacyReplyFooter, replyBody, toolLabels } from '../agent';
 const props = defineProps<{ approval: AgentApproval; inline?: boolean; inCard?: boolean; taskView?: boolean; edit?: ReplyEdit; recipient?: string; topicName?:string; messageCount?:number; redraft?: boolean; canClose?:boolean; assisted?:boolean }>();
 const emit = defineEmits<{ 'update:edit': [edit: ReplyEdit]; redraft: []; dismiss: []; takeover: []; track: [] }>();
 const client = useClientStore();
@@ -18,27 +18,25 @@ const isReply = computed(() => props.approval.toolName === 'messages_reply');
 const threadId = computed(() => isReply.value && typeof props.approval.arguments.threadId==='string' ? props.approval.arguments.threadId : '');
 // Reactions may only be confirmed alongside their bound conversation turn.
 const isReaction = computed(() => props.approval.toolName === 'messages_react');
-const marker = '\n\n（由 Vesivo 代回复）';
 function replyBodyError(text: string) {
   if (!text.trim()) return '请填写回复正文。';
-  if (text.includes(marker)) return '请移除正文中的代回复标识。';
-  // String iteration counts Unicode code points without counting the read-only suffix.
+  if (text.includes(legacyReplyFooter)) return '请移除正文中的代回复标识。';
+  // String iteration counts Unicode code points.
   let count = 0;
   for (const _ of text) {
     if (++count > 4000) return '回复正文最多 4000 个字符。';
   }
   return '';
 }
-const original = computed(() => String(props.approval.arguments.text ?? ''));
-const suffix = computed(() => original.value.endsWith(marker) ? marker : '');
-const body = ref(props.edit?.body ?? original.value.slice(0,original.value.length - suffix.value.length)), learn = ref(props.edit?.learn ?? true);
+const original = computed(() => replyBody(props.approval.arguments.text));
+const body = ref(props.edit?.body ?? original.value), learn = ref(props.edit?.learn ?? true);
 // The edit buffer belongs to this login and approval. Keep the alternate
 // version and unfinished directions together when the user switches chats.
 const revising = ref(props.edit?.instruction !== undefined), submitting = ref(false), instruction = ref(props.edit?.instruction ?? '');
 const redo = ref<ReplyEdit['redo']>(props.edit?.redo);
 // The new card can mount before the explicit recheck returns its bound edit.
 watch(() => props.edit, (edit, previous) => {
-  if (props.inline && edit && !previous && !revising.value && body.value + suffix.value === original.value) {
+  if (props.inline && edit && !previous && !revising.value && body.value === original.value) {
     body.value = edit.body;
     learn.value = edit.learn;
     redo.value = edit.redo;
@@ -46,8 +44,7 @@ watch(() => props.edit, (edit, previous) => {
     revising.value = edit.instruction !== undefined;
   }
 }, {once:true});
-const finalText = computed(() => body.value + suffix.value);
-const edited = computed(() => isReply.value && finalText.value !== original.value);
+const edited = computed(() => isReply.value && body.value !== original.value);
 const bodyError = computed(() => isReply.value ? replyBodyError(body.value) : '');
 const invalid = computed(() => !!bodyError.value);
 const instructionEditor = ref<HTMLTextAreaElement>();
@@ -55,7 +52,7 @@ const rewriteButton = ref<HTMLButtonElement>();
 const tooLong = computed(() => new TextEncoder().encode(instruction.value.trim()).length > 1000);
 function show() {
   if (isReaction.value || busy.value || revising.value || submitting.value) return;
-  if (!props.inline && !props.taskView) body.value = original.value.slice(0, original.value.length - suffix.value.length);
+  if (!props.inline && !props.taskView) body.value = original.value;
   if (!props.inline && !props.taskView) learn.value = true;
   reviewed.value = false; open.value = true;
 }
@@ -108,7 +105,7 @@ async function submitRewrite() {
   submitting.value = true;
   try {
     const result = await client.call('approvals.decide', {
-      approvalId, decision:'rewrite', replyText:finalText.value, instruction:instruction.value.trim(),
+      approvalId, decision:'rewrite', replyText:body.value, instruction:instruction.value.trim(),
     });
     if (result && props.approval.approvalId === approvalId) resetRewrite();
   } finally {
@@ -127,7 +124,7 @@ function rewriteKey(event:KeyboardEvent) {
 }
 function restoreDraft() {
   if (!props.approval.previousDraft || !canDecide.value || busy.value || submitting.value) return;
-  const target = redo.value ?? {body:props.approval.previousDraft, learn:false};
+  const target = redo.value ?? {body:replyBody(props.approval.previousDraft), learn:false};
   redo.value = redo.value ? undefined : {body:body.value,learn:learn.value};
   learn.value = target.learn;
   body.value = target.body;
@@ -147,7 +144,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
   if (decision === 'approve' && !enabled.value) return;
   if (direct && simple.value && !open.value) reviewed.value = true;
   if (!canDecide.value || (decision === 'approve' && (!reviewed.value || invalid.value))) return;
-  const result = await client.call('approvals.decide', { approvalId: props.approval.approvalId, decision, ...(edited.value && decision === 'approve' ? {replyText: finalText.value, review:learn.value} : {}) });
+  const result = await client.call('approvals.decide', { approvalId: props.approval.approvalId, decision, ...(edited.value && decision === 'approve' ? {replyText: body.value, review:learn.value} : {}) });
   if (result) { declining.value = false; open.value = false; reviewed.value = false; client.notify(isReply.value ? (decision === 'approve' ? '已确认，正在核对结果。' : '本次不发送。') : decision === 'approve' ? '已批准本次操作，执行前会再核对。' : '已拒绝本次操作。'); await client.refresh(); }
 }
 </script>
@@ -159,11 +156,10 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       <button type="button" class="textbtn" :disabled="!canDecide || busy" @click="buffer=body;editing=true"><Icon name="edit"/>编辑草稿</button>
     </div>
     <CloudSources :documents="task?.cloudDocuments"/>
-    <div class="agent-draft"><b>发到 {{recipientName}}</b><p>{{finalText}}</p></div>
+    <div class="agent-draft"><b>发到 {{recipientName}}</b><p>{{body}}</p></div>
     <Modal :open="editing" title="编辑草稿" :description="'收件会话为「'+recipientName+'」。保存后还需确认才能发送。'" @update:open="editing=$event">
       <form class="vt-form" @submit.prevent="saveDraft">
         <label class="vs-field">消息正文<textarea class="vs-input" rows="5" v-model="buffer" /></label>
-        <p v-if="suffix" class="vs-preserve-text">{{suffix}}</p>
         <p v-if="bufferError" role="alert">{{ bufferError }}</p>
         <div class="vs-form-actions">
           <button type="button" class="vs-button" @click="editing=false">取消</button>
@@ -172,7 +168,7 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
       </form>
     </Modal>
     <Modal :open="declining" title="不发送这条消息？" description="这次发送将停止，任务会暂停，原会话不受影响。" @update:open="declining=$event">
-      <p class="vt-confirm">{{finalText}}</p>
+      <p class="vt-confirm">{{body}}</p>
       <p v-if="client.error" role="alert">{{client.error}}</p>
       <div class="vs-form-actions">
         <button type="button" class="vs-button" @click="declining=false">返回</button>
@@ -194,7 +190,6 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
     </div>
     <textarea v-if="simple" aria-label="回复草稿" rows="3" v-model="body" :disabled="!canDecide || busy"/>
     <p v-else class="vs-preserve-text vc-review">{{ body }}</p>
-    <p v-if="suffix" class="vs-field-help">{{ suffix }}</p>
     <p v-if="assisted" class="assisted-hint">确认发送后，这件事仍会保留在「待处理」。</p>
     <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
     <div v-if="!revising && approval.previousDraft" class="revision-result" role="status">
@@ -246,7 +241,6 @@ async function decide(decision: 'approve' | 'reject', direct = false) {
         <dt>{{ field.label }}</dt>
         <dd v-if="isReply && field.label === '最终发送正文'">
           <textarea v-model="body" aria-label="最终发送正文" class="vs-input" rows="5" :disabled="!canDecide || busy" />
-          <span v-if="suffix" class="vs-preserve-text">{{ suffix }}</span>
           <p v-if="invalid" class="vs-field-help">{{ bodyError }}</p>
         </dd>
         <dd v-else :class="{ 'vs-preserve-text': field.multiline }"><template v-if="field.label==='目标话题' && topicName">{{topicName}} · </template>{{ field.value || '未提供' }}</dd>

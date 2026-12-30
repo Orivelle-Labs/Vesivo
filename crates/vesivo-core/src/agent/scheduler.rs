@@ -949,6 +949,13 @@ impl Service {
                         "模型工具调用缺少稳定标识或合法参数。",
                     )?;
                     validate_model_tool(s(&call["name"]), &call["arguments"], self.now())?;
+                    // A model can echo the footer from an older conversation.
+                    // Settle the unmarked text before hashing or approving it.
+                    if call["name"] == "messages_reply"
+                        && s(&call["arguments"]["text"]).ends_with(MARKER)
+                    {
+                        call["arguments"]["text"] = json!(no_marker(&call["arguments"]["text"]));
+                    }
                     allow(
                         !crate::topic::taken_over(&p, &t) || call["name"] != "messages_reply",
                         "此会话由你回复，代理已暂停发送。",
@@ -966,14 +973,6 @@ impl Service {
                         )?;
                         args["threadId"] = json!(thread);
                         validate_tool("messages_reply", args, self.now())?;
-                    }
-                    if call["name"] == "messages_reply"
-                        && yes(&self.agent_chat(s(&t["chatId"]))?["marker"])
-                        && !s(&call["arguments"]["text"]).ends_with(MARKER)
-                    {
-                        call["arguments"]["text"] =
-                            json!(format!("{}{MARKER}", s(&call["arguments"]["text"])));
-                        validate_tool("messages_reply", &call["arguments"], self.now())?;
                     }
                 }
                 if checked_turn

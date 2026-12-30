@@ -1199,21 +1199,46 @@ fn reply_limit_counts_body_characters_and_rejects_invalid_or_repeated_markers() 
     }
 }
 
+// Seed the durable plan and digest as a previous version would have saved them.
+fn legacy_reply_approval(v: &Service, mut a: V) -> V {
+    let id = s(&a["taskId"]).to_owned();
+    let mut t = v.agent_task(&id).unwrap();
+    let mut ctx = v.a_context(&id).unwrap();
+    a["arguments"]["text"] = json!(format!("{}{MARKER}", s(&a["arguments"]["text"])));
+    a["digest"] = json!(call_digest("messages_reply", &a["arguments"]));
+    t["pendingCalls"][0]["arguments"] = a["arguments"].clone();
+    let message = ctx
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .rev()
+        .find(|m| m["role"] == "assistant")
+        .unwrap();
+    assert_eq!(message["toolCalls"][0]["id"], t["pendingCalls"][0]["id"]);
+    message["toolCalls"][0]["arguments"] = a["arguments"].clone();
+    v.save_context(&id, &ctx).unwrap();
+    v.save_task(&t).unwrap();
+    v.save_approval(&a, s(&t["accountKey"])).unwrap();
+    a
+}
+
 #[test]
-fn full_length_reply_survives_marker_restart_approval_and_verified_readback() {
+fn full_length_legacy_draft_is_confirmed_and_verified_without_its_footer_after_restart() {
     let (root, h, mut v) = setup();
     v.preferences["defaultMarker"] = json!(true);
     let draft = "汉".repeat(4000);
     h.push(answer(&draft));
     h.feed(&mut v, incoming(PERSON, "om_limit", "请回复"));
     let a = approval(&v);
+    assert_eq!(a["arguments"]["text"], draft);
+    let a = legacy_reply_approval(&v, a);
     let signed = format!("{draft}{MARKER}");
     assert_eq!(a["arguments"]["text"], signed);
     drop(v);
     let mut v = restore(&root, &h);
     assert_eq!(approval(&v)["arguments"]["text"], signed);
     for bad in [
-        draft.clone(),
+        format!("{draft}字"),
         format!("{draft}字{MARKER}"),
         format!("{signed}{MARKER}"),
     ] {
@@ -1229,11 +1254,38 @@ fn full_length_reply_survives_marker_restart_approval_and_verified_readback() {
     assert_eq!(h.writes(), 0);
     approve(&mut v, &a["approvalId"]);
     assert_eq!(h.writes(), 1);
-    assert_eq!(h.sent.lock().unwrap()[0]["text"], signed);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], draft);
+    let op = &v.known_ops(s(&a["taskId"])).unwrap()[0];
+    assert_eq!(op["arguments"]["text"], draft);
     assert_eq!(
-        v.known_ops(s(&a["taskId"])).unwrap()[0]["status"],
-        "verified"
+        op["digest"],
+        call_digest("messages_reply", &op["arguments"])
     );
+    assert_ne!(op["digest"], a["digest"]);
+    assert_eq!(op["status"], "verified");
+}
+
+#[test]
+fn previously_approved_queued_reply_requires_fresh_confirmation_of_plain_text() {
+    let (_root, h, mut v) = setup();
+    h.push(answer("明天交付。"));
+    h.feed(&mut v, incoming(PERSON, "om_queued", "哪天交付？"));
+    let mut a = legacy_reply_approval(&v, approval(&v));
+    let mut t = v.agent_task(s(&a["taskId"])).unwrap();
+    a["status"] = json!("approved");
+    a["approvedAtMs"] = json!(v.now());
+    t["status"] = json!("queued");
+    t["reason"] = V::Null;
+    v.save_approval(&a, s(&t["accountKey"])).unwrap();
+    v.save_task(&t).unwrap();
+    v.agent_kick();
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 0);
+    let fresh = approval(&v);
+    assert_ne!(fresh["approvalId"], a["approvalId"]);
+    approve(&mut v, &fresh["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(h.sent.lock().unwrap()[0]["text"], "明天交付。");
 }
 
 #[test]
@@ -1409,6 +1461,7 @@ fn bearer_automatic_send_still_requires_explicit_rule_and_new_turn() {
     check_automatic_send(setup_login(false, NOW, true));
 }
 fn check_automatic_send((_root, h, mut v): (Dir, Arc<Mock>, Service)) {
+    v.preferences["defaultMarker"] = json!(true);
     h.push(answer("old"));
     h.feed(&mut v, incoming(PERSON, "om_before", "old question"));
     let a = approval(&v);
@@ -1424,7 +1477,7 @@ fn check_automatic_send((_root, h, mut v): (Dir, Arc<Mock>, Service)) {
         "approvals.decide",
         json!({"approvalId":a["approvalId"],"decision":"reject"}),
     );
-    h.push(answer("new"));
+    h.push(answer(&format!("new{MARKER}")));
     h.feed(&mut v, incoming(PERSON, "om_after", "new question"));
     assert_eq!(h.writes(), 1);
     assert_eq!(h.sent.lock().unwrap()[0]["text"], "new");
