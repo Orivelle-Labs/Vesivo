@@ -151,8 +151,68 @@ export async function checkLaunch(page, origin) {
   await checkBrandMotion(page, origin);
   page.off('request', observeModule);
   assert.equal(requested, true, 'the interactive window requested the optional renderer');
+  await checkTrayCard(page, origin);
   await page.clock.resume();
   console.log('Cold launch, live window handoff, skip, menu navigation, wake, web and reduced motion passed.');
+}
+
+async function checkTrayCard(page, origin) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({width:366,height:438});
+  await page.goto(origin + '/menubar.html');
+  const mark = page.locator('header .vs-brand-mark');
+  const image = mark.locator('img'), svg = mark.locator('svg'), path = svg.locator('path');
+  const cue = () => mark.getAttribute('data-motion');
+  const open = () => page.evaluate(() => window.cardEvent('opened'));
+  const summary = {dark:false, paused:false, sleeping:false, pending:2, replies:2, decisions:1,
+    unread:12, due:2, collection:'收信中', agent:'发送前逐条确认'};
+  const update = changes => page.evaluate(data => window.cardEvent('summary',data), {...summary,...changes});
+  await update({});
+  const box = await image.boundingBox();
+  assert.equal(box.width, 42);
+  assert.equal(await cue(), null, 'the preloaded card is still');
+  await open();
+  await svg.waitFor();
+  assert.equal(await cue(), 'wing');
+  const resting = await path.getAttribute('d');
+  await page.clock.fastForward(306);
+  assert.notEqual(await path.getAttribute('d'), resting);
+  assert.deepEqual(await svg.boundingBox(), box);
+  await update({dark:true, unread:13});
+  assert.equal(await cue(), 'wing', 'a summary refresh does not interrupt the wing beat');
+  await page.clock.fastForward(374);
+  assert.equal(await cue(), null);
+  await page.mouse.move(box.x + 12, box.y + 12);
+  await page.clock.fastForward(160);
+  assert.equal(await cue(), 'tilt');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await cue(), null);
+  await open();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(await cue(), 'wing', 'a reused card animates after focus arrives');
+  await update({sleeping:true});
+  assert.equal(await cue(), null);
+  await update({sleeping:false});
+  await page.clock.fastForward(180_000);
+  assert.equal(await cue(), 'wing', 'the idle wing beat resumes after waking');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await svg.waitFor({state:'hidden'});
+  await open();
+  assert.equal(await cue(), null);
+  assert.deepEqual(await image.boundingBox(), box);
+  for (const width of [366,304]) {
+    await page.setViewportSize({width,height:438});
+    await update({pending:10000, replies:10000, decisions:10000, dark:width === 304});
+    assert.equal(await page.locator('.total strong').innerText(), '9999+');
+    assert.equal(await page.locator('.detail').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    const lake = await page.locator('.landscape').boundingBox();
+    const cover = await page.locator('.cover').boundingBox();
+    assert.ok(Math.abs(lake.width / lake.height - 800 / 190) < .01, 'the lake keeps its SVG proportions');
+    assert.ok(lake.x + lake.width >= cover.x + cover.width && lake.height === cover.height);
+  }
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.setViewportSize(viewport);
+  console.log('Tray card opening, hover, focus, reduced motion and landscape proportions passed.');
 }
 
 async function checkBrandMotion(page, origin) {

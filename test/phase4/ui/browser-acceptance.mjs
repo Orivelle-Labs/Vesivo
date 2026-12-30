@@ -452,7 +452,7 @@ async function checkMenubar(browser, main, origin, out, errors) {
     assert.equal(await menu.locator('main').evaluate(e=>e.classList.contains('dark')),theme==='dark');
     assert.equal(await menu.locator('main').evaluate(e=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth===e.clientWidth),true);
     await menu.mouse.move(0,0);
-    await menu.screenshot({path:join(out,'screenshots','menubar-'+theme+'.png'),omitBackground:true});
+    await menu.screenshot({path:join(out,'screenshots','menubar-'+theme+'.png'),omitBackground:true,animations:'disabled'});
   }
   await press('全部停止','pause');
   await press(/未读消息/,'inbox');

@@ -30,7 +30,7 @@ export function useMenubar(client: Client, router: Router, dark: Ref<boolean>) {
   const summary = computed(() => menuSummary(client, dark.value));
   function publish() {
     if (summary.value) void invoke('menubar_publish', { summary: summary.value }).catch(() => {
-      // The native tray keeps its regular menu when the popover is unavailable.
+      // The next ready event requests a fresh summary.
     });
   }
   // The expiry clock ticks every second. Publish only visible changes.

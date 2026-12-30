@@ -65,7 +65,7 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
     };
     let position = PhysicalPosition::new(f64::from(x + 10), f64::from(y + 10));
     let dispatch = |event| {
-        let handle = app.clone();
+        let handle = tray.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         app.run_on_main_thread(move || {
             tray_event(&handle, event);
@@ -90,14 +90,27 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
             && matches!(main.is_visible(), Ok(true))
             && matches!(main.is_minimized(), Ok(false))
     };
-    let open = || {
-        click(Left, Down)?;
-        click(Left, Up)?;
+    let open = |button| {
+        click(button, Down)?;
+        if !hidden() {
+            return Err("tray_open_on_press");
+        }
+        click(button, Up)?;
         wait("tray_show", || matches!(panel.is_visible(), Ok(true)))
     };
     // Let any focus-loss notification settle. In particular, the final up
     // after a double-click must stay suppressed even after this guard expires.
     let settle = || thread::sleep(BLUR_GUARD + Duration::from_millis(50));
+    let dismiss = |button| {
+        click(button, Down)?;
+        wait("tray_dismiss", hidden)?;
+        settle();
+        click(button, Up)?;
+        if !hidden() {
+            return Err("tray_reopened");
+        }
+        Ok(())
+    };
     wait("tray_ready", || state.ready.load(Ordering::SeqCst))?;
     if !hidden()
         || !panel.url().is_ok_and(|url| panel_url(&url))
@@ -106,7 +119,7 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
         return Err("tray_initial");
     }
 
-    open()?;
+    open(Left)?;
     wait("tray_render", || evaluate(&panel, CHECK_PANEL) == Ok(1))?;
     let origin = panel.outer_position().map_err(|_| "tray_bounds")?;
     let size = panel.inner_size().map_err(|_| "tray_bounds")?;
@@ -119,18 +132,10 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
     {
         return Err("tray_bounds");
     }
-    click(Left, Down)?;
-    wait("tray_dismiss", hidden)?;
-    settle();
-    click(Left, Up)?;
-    if !hidden() {
-        return Err("tray_reopened");
-    }
-    click(Right, Down)?;
-    click(Right, Up)?;
-    if !hidden() {
-        return Err("tray_right");
-    }
+    dismiss(Right)?;
+    open(Right)?;
+    wait("tray_right", || evaluate(&panel, CHECK_PANEL) == Ok(1))?;
+    dismiss(Left)?;
 
     if app
         .state::<HostState>()
@@ -142,15 +147,26 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
     }
     // Hosted runners may have no Explorer. A minimized window remains reachable.
     let available = crate::lifecycle::tray_available(app);
-    main.close().map_err(|_| "tray_close")?;
-    if available {
-        wait("tray_close", || matches!(main.is_visible(), Ok(false)))?;
-    } else {
-        wait("tray_fallback", || {
+    let closed = || {
+        if available {
+            matches!(main.is_visible(), Ok(false))
+        } else {
             matches!(main.is_visible(), Ok(true)) && matches!(main.is_minimized(), Ok(true))
-        })?;
+        }
+    };
+    main.close().map_err(|_| "tray_close")?;
+    wait(
+        if available {
+            "tray_close"
+        } else {
+            "tray_fallback"
+        },
+        closed,
+    )?;
+    open(Right)?;
+    if !closed() {
+        return Err("tray_right_restored_main");
     }
-    open()?;
     if evaluate(&panel, OPEN)? != 1 {
         return Err("tray_open");
     }
@@ -158,7 +174,7 @@ pub(super) fn inspect(app: &AppHandle) -> Result<(), &'static str> {
     settle();
     main.minimize().map_err(|_| "tray_minimize")?;
     wait("tray_minimize", || matches!(main.is_minimized(), Ok(true)))?;
-    open()?;
+    open(Left)?;
     dispatch(TrayIconEvent::DoubleClick {
         id: tray.id().clone(),
         position,

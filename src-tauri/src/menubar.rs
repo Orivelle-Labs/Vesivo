@@ -11,7 +11,7 @@ use std::{
 };
 use tauri::{
     AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
-    tray::{MouseButton, MouseButtonState, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent},
 };
 #[cfg(not(windows))]
 use tauri::{LogicalPosition, LogicalSize};
@@ -37,11 +37,45 @@ const BLUR_GUARD: Duration = Duration::from_millis(180);
 struct Panel {
     ready: AtomicBool,
     blurred: Mutex<Option<Instant>>,
-    #[cfg(windows)]
-    ignore_release: AtomicBool,
+    ignore_left_release: AtomicBool,
+    ignore_right_release: AtomicBool,
 }
 
 impl Panel {
+    fn activate(&self, disable_menu: impl FnOnce() -> Result<(), ()>) -> Result<(), ()> {
+        if !self.ready.load(Ordering::SeqCst) {
+            disable_menu()?;
+            self.ready.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    fn release_guard(&self, button: MouseButton) -> Option<&AtomicBool> {
+        match button {
+            MouseButton::Left => Some(&self.ignore_left_release),
+            MouseButton::Right if self.ready.load(Ordering::SeqCst) => {
+                Some(&self.ignore_right_release)
+            }
+            _ => None,
+        }
+    }
+
+    fn dismiss_on_press(&self, button: MouseButton, visible: impl FnOnce() -> bool) -> bool {
+        let Some(ignore_release) = self.release_guard(button) else {
+            return false;
+        };
+        // A press can blur the panel first. Consume that button's release
+        // even if it arrives after the blur guard has expired.
+        let dismiss = self.just_blurred() || visible();
+        ignore_release.store(dismiss, Ordering::SeqCst);
+        dismiss
+    }
+
+    fn toggle_on_release(&self, button: MouseButton) -> bool {
+        self.release_guard(button)
+            .is_some_and(|ignore| !ignore.swap(false, Ordering::SeqCst))
+    }
+
     fn just_blurred(&self) -> bool {
         self.blurred
             .lock()
@@ -232,62 +266,57 @@ fn position(
     panel.set_position(LogicalPosition::new(x, y))
 }
 
-pub(crate) fn tray_event(app: &AppHandle, event: TrayIconEvent) {
-    use MouseButton::Left;
-    use MouseButtonState::Up;
-    match event {
-        #[cfg(windows)]
-        TrayIconEvent::Click {
-            button: Left,
-            button_state: MouseButtonState::Down,
-            ..
-        } => {
-            if let Some(state) = app.try_state::<Panel>() {
-                // The shell can blur the panel before delivering the press.
-                // Consume this gesture even when the user holds the button.
-                let dismiss = state.just_blurred()
-                    || app
-                        .get_webview_window(LABEL)
-                        .is_some_and(|panel| panel.is_visible().unwrap_or(false));
-                state.ignore_release.store(dismiss, Ordering::SeqCst);
-                if dismiss {
-                    hide(app);
-                }
-            }
+pub(crate) fn tray_event(tray: &TrayIcon, event: TrayIconEvent) {
+    let app = tray.app_handle();
+    #[cfg(windows)]
+    if let TrayIconEvent::DoubleClick {
+        button: MouseButton::Left,
+        ..
+    } = event
+    {
+        // WM_LBUTTONDBLCLK replaces the second down, but still has an up.
+        if let Some(state) = app.try_state::<Panel>() {
+            state.ignore_left_release.store(true, Ordering::SeqCst);
         }
-        #[cfg(windows)]
-        TrayIconEvent::DoubleClick { button: Left, .. } => {
-            // WM_LBUTTONDBLCLK replaces the second down, but still has an up.
-            if let Some(state) = app.try_state::<Panel>() {
-                state.ignore_release.store(true, Ordering::SeqCst);
-            }
+        return lifecycle::show_window(app);
+    }
+    let TrayIconEvent::Click {
+        button,
+        button_state,
+        rect,
+        ..
+    } = event
+    else {
+        return;
+    };
+    let Some(state) = app.try_state::<Panel>() else {
+        if button == MouseButton::Left && button_state == MouseButtonState::Up {
             lifecycle::show_window(app);
         }
-        #[cfg(windows)]
-        TrayIconEvent::Click {
-            button: MouseButton::Right,
-            button_state: MouseButtonState::Down,
-            ..
-        } => {
-            // The tray already owns the native right-click menu.
+        return;
+    };
+    if button_state == MouseButtonState::Down {
+        if state.dismiss_on_press(button, || {
+            app.get_webview_window(LABEL)
+                .is_some_and(|panel| panel.is_visible().unwrap_or(false))
+        }) {
             hide(app);
         }
-        TrayIconEvent::Click {
-            button: Left,
-            button_state: Up,
-            rect,
-            ..
-        } => {
-            #[cfg(windows)]
-            if app
-                .try_state::<Panel>()
-                .is_some_and(|state| state.ignore_release.swap(false, Ordering::SeqCst))
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if button == MouseButton::Right && state.ready.load(Ordering::SeqCst) {
+        // tray-icon 0.25 highlights both buttons but clears only left releases.
+        let _ = tray.with_inner_tray_icon(|icon| {
+            if let Some(mtm) = objc2::MainThreadMarker::new()
+                && let Some(button) = icon.ns_status_item().and_then(|item| item.button(mtm))
             {
-                return;
+                button.highlight(false);
             }
-            toggle(app, rect);
-        }
-        _ => {}
+        });
+    }
+    if state.toggle_on_release(button) {
+        toggle(app, rect);
     }
 }
 
@@ -337,10 +366,18 @@ pub(crate) fn menubar_action(
         return Err(());
     }
     if matches!(action, Action::Ready) {
-        app.state::<Panel>().ready.store(true, Ordering::SeqCst);
-        return app
-            .emit_to("main", "vesivo://menubar", action)
-            .map_err(|_| ());
+        app.emit_to("main", "vesivo://menubar", action)
+            .map_err(|_| ())?;
+        return app.state::<Panel>().activate(|| {
+            // Without this, AppKit opens the menu on press and Explorer on release.
+            // Other platforms may only offer the native menu, without click events.
+            #[cfg(any(target_os = "macos", windows))]
+            app.tray_by_id("vesivo")
+                .ok_or(())?
+                .with_inner_tray_icon(|icon| icon.set_show_menu_on_right_click(false))
+                .map_err(|_| ())?;
+            Ok(())
+        });
     }
     if !window.is_visible().unwrap_or(false) {
         return Err(());
@@ -370,6 +407,35 @@ pub(crate) fn menubar_action(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn right_click_stays_native_until_the_card_takes_over() {
+        use MouseButton::{Left, Middle, Right};
+        let panel = Panel::default();
+        assert!(panel.toggle_on_release(Left));
+        assert!(!panel.dismiss_on_press(Right, || true));
+        assert!(!panel.toggle_on_release(Right));
+        assert!(panel.activate(|| Err(())).is_err());
+        assert!(!panel.toggle_on_release(Right));
+        panel.activate(|| Ok(())).unwrap();
+        panel.activate(|| panic!("already activated")).unwrap();
+        assert!(!panel.toggle_on_release(Middle));
+        assert!(panel.toggle_on_release(Right));
+    }
+
+    #[test]
+    fn either_button_opens_on_release_and_consumes_its_own_dismissal() {
+        use MouseButton::{Left, Right};
+        let panel = Panel::default();
+        panel.activate(|| Ok(())).unwrap();
+        for (button, other) in [(Left, Right), (Right, Left)] {
+            assert!(!panel.dismiss_on_press(button, || false));
+            assert!(panel.toggle_on_release(button));
+            assert!(panel.dismiss_on_press(button, || true));
+            assert!(panel.toggle_on_release(other));
+            assert!(!panel.toggle_on_release(button));
+        }
+    }
 
     #[test]
     fn menu_has_a_separate_origin_boundary_and_a_closed_set_of_actions() {
