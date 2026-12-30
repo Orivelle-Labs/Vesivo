@@ -73,6 +73,61 @@ fn replies_during_readback_wait_for_the_original_receipt_and_never_resend() {
 }
 
 #[test]
+fn readback_overflow_prompts_once_per_affected_send() {
+    let (_d, h, mut v) = fixture();
+    let id = plan(&mut v, &h, GROUP, suggestion("track"));
+    for sent in [0, 2] {
+        if sent > 0 {
+            consume(
+                &mut v,
+                &h,
+                quote(GROUP, "om_later", "支付改造可能延期。", sent - 1),
+                follow(),
+            );
+        }
+        h.stale.store(true, SeqCst);
+        confirm(&mut v, &id, if sent == 0 { DRAFT } else { FOLLOW });
+        assert_eq!(todo(&v, &id)["status"], "unknown");
+        h.advance(31_000);
+        for i in 0..13 {
+            let mut m = quote(
+                GROUP,
+                &format!("om_early_{sent}_{i}"),
+                "支付改造要延期。",
+                sent,
+            );
+            m["createTimeMs"] = json!(h.now() - 100 + i);
+            h.incoming.lock().unwrap().push(m);
+        }
+        collect(&mut v, GROUP);
+        v.agent_tick().unwrap();
+        let held = todo(&v, &id);
+        assert_eq!(held["status"], "unknown");
+        assert_eq!(items(&held["delegationState"]["pending"]).len(), 12);
+        h.stale.store(false, SeqCst);
+        change(&mut v, &id, "recheck", json!({}));
+        let attention = todo(&v, &id);
+        assert_eq!(attention["delegation"]["stage"], "decision");
+        assert!(s(&attention["question"]).contains("较多新消息"));
+        change(
+            &mut v,
+            &id,
+            "answer",
+            json!({"note":"已核对，请继续跟进。"}),
+        );
+        respond(&h, follow());
+        v.agent_tick().unwrap();
+        assert_eq!(todo(&v, &id)["delegation"]["stage"], "follow");
+        assert_eq!(h.writes(), sent + 1);
+        confirm(&mut v, &id, FOLLOW);
+        let next = todo(&v, &id);
+        assert_eq!(next["delegation"]["stage"], "waiting");
+        assert!(next["question"].is_null());
+        assert_eq!(h.writes(), sent + 2);
+    }
+}
+
+#[test]
 fn lost_receipt_can_only_be_archived_without_closing_the_operation() {
     let (d, h, mut v) = fixture();
     let id = plan(&mut v, &h, PERSON, suggestion("notify"));
