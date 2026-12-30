@@ -455,8 +455,12 @@ impl Service {
         self.reset_feishu(erase)?;
         self.revoke_all(None)?;
         self.agent_clear(erase)?;
+        // Disconnect also revokes agent access, but only an explicit reset
+        // deletes owner-authored preferences from all local accounts.
         if erase {
             self.cleanup_tools(true)?;
+        } else {
+            self.clear_communication_configuration()?;
         }
         self.db.execute_batch("UPDATE grants SET decision='revoked';DELETE FROM permissions;DELETE FROM discovered;DELETE FROM settings WHERE key LIKE 'chatBaseline:%' OR key LIKE 'mentionInbox:%';")?;
         #[cfg(not(windows))]

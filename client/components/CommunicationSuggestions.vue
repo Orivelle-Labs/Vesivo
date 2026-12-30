@@ -11,16 +11,24 @@ const client=useClientStore();
 const rows=shallowRef<CommunicationSuggestion[]>([]);
 const editor=ref<HTMLInputElement>();
 const open=ref(false), loading=ref(false), writing=ref(false), editing=ref(false);
-const selected=ref(''), alias=ref(''), error=ref(''), readError=ref('');
-const last=ref<{changeId:string;until:number;chatId:string;message:string}>();
-const index=computed(()=>rows.value.findIndex(row=>row.id===selected.value));
+const alias=ref(''), error=ref(''), readError=ref('');
+const selected=shallowRef<{id:string;chatId:string;binding?:string}>();
+const last=ref<{changeId:string;until:number;message:string}>();
+const index=computed(()=>rows.value.findIndex(row=>row.id===selected.value?.id && row.chatId===selected.value?.chatId));
 const current=computed(()=>rows.value[index.value]);
-const chat=computed(()=>client.snapshot?.chats.find(c=>c.chatId===(last.value?.chatId ?? current.value?.chatId)));
+// Keep the recipient pinned through a reload and the undo window, even when
+// the suggestion itself is no longer in the list.
+const chat=computed(()=>{
+  const target=selected.value;
+  if (!target) return;
+  const contact=client.snapshot?.chats.find(c=>c.chatId===target.chatId);
+  if (contact?.communicationBinding===target.binding && client.canEditCommunication(contact)) return contact;
+});
 const busy=computed(()=>loading.value || writing.value || client.busyFor('memory',{chatId:chat.value?.chatId}));
 const valid=computed(()=>validAddress(alias.value.trim()) && alias.value.trim()!==current.value?.currentAlias);
 const available=computed(()=>{
   const s=client.snapshot, cfg=s?.agent.learning;
-  if (!s?.communicationAvailable || !client.feishuReady || !cfg?.enabled) return '';
+  if (!s?.communicationAvailable || !client.feishuReady || !cfg?.enabled || s.runtime.paused || s.runtime.sleeping) return '';
   return JSON.stringify([s.connection.accountAlias,s.connection.sessionId,cfg.generation,cfg.modelFingerprint,s.model?.fingerprint]);
 });
 
@@ -32,10 +40,18 @@ const scope=computed(()=>{
   if (!available.value || !s) return '';
   const cfg=s.agent.learning;
   return JSON.stringify([s.data.bodyCount,s.data.operationCount,cfg?.ready,cfg?.messages,cfg?.outcomes,s.model?.ready,
-    s.chats.filter(c=>c.chatType==='p2p').map(c=>[c.chatId,c.permissionRevision,c.selected,c.decision,c.paused,c.communication]),
+    s.chats.filter(c=>c.chatType==='p2p').map(c=>[c.chatId,c.communicationBinding,c.permissionRevision,c.selected,c.decision,c.paused,c.expiresAtMs,c.communication]),
     s.readGrants.map(g=>[g.grantId,g.revision,g.decision,g.collectionPaused,g.expiresAtMs,g.chatIds]),
-    s.agent.policies.map(p=>[p.policyId,p.version,p.enabled,p.revoked,p.readBlocked])]);
+    s.agent.policies.map(p=>[p.policyId,p.version,p.enabled,p.revoked,p.readBlocked,p.expiresAtMs])]);
 });
+// A finite permission can expire without a state event. The clock should
+// invalidate evidence only at a boundary, not re-read it every second.
+const deadlines=computed(()=>{
+  const s=client.snapshot;
+  if (!s || !available.value) return [];
+  return [...s.chats,...s.readGrants,...s.agent.policies].flatMap(p=>p.expiresAtMs==null?[]:[p.expiresAtMs]);
+});
+const expired=()=>deadlines.value.filter(at=>at<=client.now).length;
 let serial=0, disposed=false;
 async function load() {
   const seq=++serial;
@@ -59,15 +75,18 @@ async function load() {
 }
 function close() {
   open.value=editing.value=false;
-  selected.value=alias.value=error.value='';
+  selected.value=undefined;
+  alias.value=error.value='';
   last.value=undefined;
 }
 function choose(row:CommunicationSuggestion) {
-  if (!row || busy.value) return;
+  if (!row || busy.value || !available.value || !rows.value.some(r=>r.id===row.id && r.chatId===row.chatId)) return;
+  const contact=client.snapshot?.chats.find(c=>c.chatId===row.chatId);
+  if (!contact || !client.canEditCommunication(contact)) return;
   open.value=true;
   editing.value=false;
   error.value='';
-  selected.value=row.id;
+  selected.value={id:row.id,chatId:row.chatId,binding:contact.communicationBinding};
   alias.value=row.alias;
   last.value=undefined;
 }
@@ -80,7 +99,8 @@ function proofDate(ms:number) {
   return d.getMonth()+1+' 月 '+d.getDate()+' 日';
 }
 watch(available,()=>{ close(); writing.value=false; },{flush:'sync'});
-watch([available,scope],load,{immediate:true});
+watch(chat,contact=>{ if (!contact && selected.value) close(); },{flush:'sync'});
+watch([available,scope,expired],load,{immediate:true});
 onBeforeUnmount(()=>{ disposed=true; });
 
 async function resolve(request:MethodMap['communication.resolve']) {
@@ -104,9 +124,9 @@ async function resolve(request:MethodMap['communication.resolve']) {
     if (!result) error.value ||= '处理结果已更新，请重新核对。';
     else {
       editing.value=false;
-      alias.value=selected.value='';
+      alias.value='';
       last.value=request.action==='undo'?undefined:{
-        changeId:result.communicationChange?.changeId ?? '', until, chatId:contact.chatId,
+        changeId:result.communicationChange?.changeId ?? '', until,
         message:request.action==='confirm'?'已改为「'+request.alias+'」':'已忽略这条建议',
       };
     }
@@ -130,7 +150,7 @@ async function resolve(request:MethodMap['communication.resolve']) {
     <Modal v-if="open" open title="核对称呼建议" @update:open="close">
       <div class="contact-review">
         <article>
-          <div v-if="chat" class="contact-review-person">
+          <div v-if="chat && (current || last)" class="contact-review-person">
             <ConversationAvatar :seed="chat.chatId" :size="43"/>
             <div><b>{{client.contactNames.get(chat.chatId) || chat.name}}</b><small>飞书 · 私聊</small></div>
             <div v-if="!last && rows.length>1" class="contact-pages">

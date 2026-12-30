@@ -61,6 +61,10 @@ impl Service {
     }
 
     pub(super) fn resume_delegation(&self, t: &mut V) -> Result<()> {
+        allow(
+            self.delegation_recipients_current(t)?,
+            "原联系对象已变化，请核对后重新委托。",
+        )?;
         let scopes = planning::scopes(self, s(&t["accountKey"]))?;
         let state = &mut t["delegationState"];
         for c in state["contacts"]

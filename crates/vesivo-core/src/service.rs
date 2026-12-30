@@ -50,7 +50,8 @@ impl Service {
     }
     pub fn snapshot(&self) -> Result<V> {
         let account = self.active_key()?;
-        let mut chats = self.chats()?;
+        let verified = self.verified_connection();
+        let mut chats = self.chat_rows(verified)?;
         let grants = self.grants()?;
         let (mut agent, task_count) = self.agent_snapshot_with_count(&chats, &grants)?;
         if let Some(policies) = agent["policies"].as_array_mut() {
@@ -63,7 +64,6 @@ impl Service {
                 self.task_usage(t)?
             }
         }
-        let verified = self.verified_connection();
         if verified && !account.is_empty() {
             self.project_communication(&account, &mut chats)?;
             self.activity_previews(&mut chats)?;

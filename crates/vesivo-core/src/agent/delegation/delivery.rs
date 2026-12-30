@@ -10,6 +10,13 @@ const STALE: &str = "委托、消息或授权已变化，请重新核对。";
 // Only goal, destination and permissions survive a change of turn. In
 // particular, a receipt in the project group cannot authorize a private chat.
 fn scope(t: &V, p: &V) -> String {
+    let mut route = super::binding(p);
+    // A previously approved private turn must not authorize a different
+    // peer. An old receipt without this binding stays valid for readback,
+    // but cannot establish automatic follow-up permission after upgrade.
+    if t["delegationState"]["recipient"].is_string() {
+        route["recipient"] = t["delegationState"]["recipient"].clone();
+    }
     digest(&json!([
         t["accountKey"],
         t["taskId"],
@@ -31,7 +38,7 @@ fn scope(t: &V, p: &V) -> String {
         ),
         t["delegationState"]["key"],
         t["delegationState"]["confirmedAt"],
-        super::binding(p)
+        route
     ]))
 }
 

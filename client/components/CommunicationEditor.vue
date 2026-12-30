@@ -11,7 +11,7 @@ import Icon from './Icon.vue';
 const props=defineProps<{chat:Chat}>();
 const emit=defineEmits<{close:[]}>();
 const client=useClientStore();
-const original=shallowRef<CommunicationDetails>();
+const original=shallowRef<CommunicationDetails & {communicationBinding?:string}>();
 const profile=ref(defaultProfile()), members=ref<CommunicationMember[]>([]);
 const scene=ref('跟进进度'), previewKey=ref(''), query=ref('');
 const loading=ref(false), saving=ref(false), error=ref('');
@@ -85,8 +85,9 @@ function reset() {
 // invalidate pending reads before they can populate another person's form.
 let generation=0;
 async function load() {
-  const current=++generation, chatId=props.chat.chatId;
-  const active=()=>current===generation && props.chat.chatId===chatId && client.canEditCommunication(props.chat);
+  const current=++generation, {chatId,communicationBinding}=props.chat;
+  const active=()=>current===generation && props.chat.chatId===chatId
+    && props.chat.communicationBinding===communicationBinding && client.canEditCommunication(props.chat);
   original.value=undefined;
   loading.value=true;
   saving.value=false;
@@ -108,7 +109,7 @@ async function load() {
     if (!error.value) error.value='会话已更新，请重新加载。';
     return;
   }
-  original.value=result;
+  original.value={...result,communicationBinding};
   if (group.value) members.value=result.members!.map(m=>({...m}));
   else profile.value={...result.profile!};
   scene.value=['老板','直属上级','其他上级'].includes(profile.value.role)?'请假':'跟进进度';
@@ -116,17 +117,20 @@ async function load() {
 const groupScope=computed(()=>!group.value?'':JSON.stringify(client.snapshot?.readGrants
   .filter(g=>g.chatIds.includes(props.chat.chatId))
   .map(g=>[g.grantId,g.revision,g.decision,g.collectionPaused,g.expiresAtMs!=null && g.expiresAtMs<=client.now])));
-watch([()=>props.chat.chatId,()=>props.chat.permissionRevision,groupScope,()=>client.snapshot?.data.bodyCount],
-  ([id,version,grants,count],[oldId,oldVersion,oldGrants,oldCount])=>{
-    if (id!==oldId || version!==oldVersion || grants!==oldGrants || (group.value && (count??0)<(oldCount??0))) void load();
+watch([()=>props.chat.chatId,()=>props.chat.communicationBinding,()=>props.chat.permissionRevision,groupScope,()=>client.snapshot?.data.bodyCount],
+  ([id,binding,version,grants,count],[oldId,oldBinding,oldVersion,oldGrants,oldCount])=>{
+    if (id!==oldId || binding!==oldBinding || version!==oldVersion || grants!==oldGrants
+        || (group.value && (count??0)<(oldCount??0))) void load();
   },{immediate:true});
 onBeforeUnmount(()=>{ generation++; });
 async function save() {
-  if (!original.value || busy.value || issue.value || !client.canEditCommunication(props.chat)) return;
+  const current=generation, opened=original.value;
+  if (!opened || busy.value || issue.value) return;
+  const active=()=>generation===current && opened.chatId===props.chat.chatId
+    && opened.communicationBinding===props.chat.communicationBinding && client.canEditCommunication(props.chat);
+  if (!active()) return;
   const request=change.value;
   if (!request) { emit('close'); return; }
-  const current=generation;
-  const active=()=>generation===current && client.canEditCommunication(props.chat);
   saving.value=true;
   error.value='';
   const result=await client.call('communication.save',request,{
