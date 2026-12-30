@@ -156,6 +156,8 @@ impl Host for Mock {
             "cliSlot",
             "authorizationApp",
             "loginTag",
+            "preferredGrant",
+            "previousDpopLevel",
         ] {
             assert!(!snapshot.contains(private), "private field {private}");
         }

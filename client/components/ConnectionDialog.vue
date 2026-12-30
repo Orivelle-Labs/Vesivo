@@ -159,8 +159,6 @@ const alias = computed(()=>connection.value?.accountAlias?.replace(/^account-/,'
 const heading = computed(()=>checkingOriginal.value?'正在核对原飞书账号':restoring.value?'正在登录飞书':stage.value==='wait'?'等待飞书授权':stage.value==='confirm'?connection.value?.displayName||'确认飞书账号':
  compatibleRetry.value||canRestoreOriginal.value?'飞书授权未完成':
  bearerRecovery.value==='same'?'选中了原飞书应用':bearerRecovery.value==='failed'?'未能切换飞书应用':
- bearerRecovery.value==='multiple'?'飞书未能完成设备绑定':
- bearerRecovery.value==='single'?'当前飞书应用未能完成安全登录':
  replacing.value?'继续切换飞书应用':
  dpopFailure.value==='issuance'?'飞书授权未完成':dpopFailure.value==='readback'?'未能验证本机登录':dpopFailure.value?'飞书登录需要更新':
  mismatch.value?'核对飞书账号':recovery.value?'恢复连接准备':stage.value==='restore'?'重新连接飞书':'连接飞书');
@@ -176,11 +174,11 @@ const note = computed(()=>{
  if(pending.value&&replacing.value)return '飞书账号 · ID '+(alias.value||'待确认')+'\n切换后，收信、发送和代理权限需重新设置。';
  if(pending.value)return (connection.value?.reason?'检测到不同账号，请核对':'飞书账号')+' · ID '+(alias.value||'待确认');
  if(compatibleRetry.value)return '请重新授权以连接飞书。';
- if(canRestoreOriginal.value)return '本次登录凭据未绑定这台设备。\n可先核对原账号，尝试恢复原连接。';
- if(bearerRecovery.value==='single')return '飞书本次返回的登录凭据未绑定这台设备。\n你可以重新选择飞书应用，建议为青雀创建一个专用应用。';
- if(bearerRecovery.value==='same')return '这次选择的应用与原应用相同。\n你可以选择其他应用，或使用原应用重试。';
- if(bearerRecovery.value==='multiple')return '两个不同的应用都未能完成设备绑定。\n无需再创建应用，请联系飞书支持核对凭据签发情况。';
- if(bearerRecovery.value==='failed')return '新应用登录未完成，已返回原应用。\n你可以重新选择应用，或使用原应用重试。';
+ if(canRestoreOriginal.value)return '上次授权返回的凭据未绑定这台设备。\n可先核对原账号，尝试恢复原连接。';
+ if(bearerRecovery.value==='single')return '请使用原应用重新授权，无需新建应用。';
+ if(bearerRecovery.value==='same')return '你选中了原应用，可以直接重新授权。';
+ if(bearerRecovery.value==='multiple')return '两个应用都未完成授权。\n可以用原应用重新授权，无需再创建应用。';
+ if(bearerRecovery.value==='failed')return '新应用登录未完成，已返回原应用。\n可以用原应用重新授权。';
  if(replacing.value)return recovery.value?'请恢复本次选择，或返回原应用。':'请继续完成飞书授权，核对账号后再切换。';
  if(mismatch.value)return '账号已更换，不迁移旧会话、读取进度和授权。';
  if(recovery.value)return '本次连接尚未完成，请恢复原配置。';
@@ -312,11 +310,11 @@ function formatCredentialTime(value: string | null | undefined) {
           </template>
           <template v-else-if="bearerRecovery">
             <button v-if="canRestoreOriginal" class="btn primary broad" :disabled="blocked" @click="start('restore')">恢复原连接</button>
-            <button v-else-if="canReplace" class="btn primary broad" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用 <Icon name="external"/></button>
-            <button v-else class="btn primary broad" @click="close(false)">稍后处理</button>
+            <button v-else class="btn primary broad" :disabled="blocked" @click="start('reauthorize')">使用原应用重试 <Icon name="external"/></button>
             <div class="connection-links">
-              <button class="text" :disabled="blocked" @click="start('reauthorize')">使用原应用重试</button>
-              <button v-if="canRestoreOriginal||canReplace" class="text" @click="close(false)">稍后处理</button>
+              <button v-if="canRestoreOriginal" class="text" :disabled="blocked" @click="start('reauthorize')">使用原应用重试</button>
+              <button v-else-if="canReplace" class="text" :disabled="blocked" @click="start('replaceApp')">重新选择飞书应用</button>
+              <button class="text" @click="close(false)">稍后处理</button>
             </div>
           </template>
           <template v-else-if="dpopFailure==='issuance'">

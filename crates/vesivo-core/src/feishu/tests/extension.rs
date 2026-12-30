@@ -143,7 +143,10 @@ fn bearer_issuance_rechecks_original_dpop_and_preserves_inbox_grant_and_diagnost
     }
     assert!(me.connection_view(false)["grantedCapabilities"].is_null());
     reject(&mut me, &h);
-    assert_eq!(*h.ops.lock().unwrap(), ["beginLogin", "completeLogin"]);
+    assert_eq!(
+        *h.ops.lock().unwrap(),
+        ["beginLogin", "preferDpop", "completeLogin", "requireDpop"]
+    );
     me.connection_tick().unwrap();
     assert!(me.verified_connection());
     assert_eq!(me.active_key().unwrap(), owner);
@@ -167,7 +170,14 @@ fn bearer_issuance_rechecks_original_dpop_and_preserves_inbox_grant_and_diagnost
     }
     assert_eq!(
         *h.ops.lock().unwrap(),
-        ["beginLogin", "completeLogin", "authStatus", "userInfo"]
+        [
+            "beginLogin",
+            "preferDpop",
+            "completeLogin",
+            "requireDpop",
+            "authStatus",
+            "userInfo"
+        ]
     );
     let history = call(&mut me, "diagnostics.list", json!({}));
     assert!(items(&history["records"]).iter().any(|r| r["warn"] == true
@@ -249,15 +259,117 @@ fn decline_timeout_cancel_and_interruption_recover_only_the_original_verified_se
         );
         assert_eq!(h.count("authStatus"), 1);
         assert_eq!(h.count("userInfo"), 1);
-        assert_eq!(
-            h.count("begin") + h.count("preferDpop") + h.count("requireDpop"),
-            0
-        );
+        assert_eq!(h.count("begin"), 0);
+        assert_eq!(h.count("preferDpop"), h.count("completeLogin"));
+        assert_eq!(h.count("requireDpop"), h.count("completeLogin"));
+        assert_eq!(preparation::managed(&h.config).unwrap(), config());
         assert!(
             me.connection_handle("connection.complete", &json!({}))
                 .is_err()
         );
     }
+}
+
+#[test]
+fn missing_reply_can_be_granted_as_bearer_without_enabling_sending() {
+    let (_dir, h, mut me) = fixture();
+    let mut original = status();
+    original["data"]["scopes"] = json!(READ_SCOPES);
+    h.respond("authStatus", Ok(original));
+    login(&mut me);
+    let owner = me.active_key().unwrap();
+    assert!(!contains(
+        &me.connection_view(false)["grantedCapabilities"],
+        "reply"
+    ));
+    let request = json!({"confirm":true,"capabilities":["reply"]});
+    h.ops.lock().unwrap().clear();
+    call(&mut me, "connection.authorizeTools", request.clone());
+    me.connection_tick().unwrap();
+    let granted = json!([READ_SCOPES, &["im:message.send_as_user"]].concat());
+    assert_eq!(h.login_scopes.lock().unwrap()[1], granted);
+    let mut actual = bearer_status();
+    actual["data"]["scopes"] = granted.clone();
+    h.respond(
+        "completeLogin",
+        Ok(json!({"ok":true,"type":"complete","userOpenId":OWNER,
+        "granted":granted,"missing":[],"refreshIssued":true,"expiresAt":LOGIN_EXPIRY})),
+    );
+    h.respond("authStatus", Ok(actual));
+    complete(&mut me);
+    let view = me.snapshot().unwrap();
+    assert_eq!(me.active_key().unwrap(), owner);
+    assert_eq!(view["connection"]["readReady"], true);
+    assert_eq!(view["connection"]["refresh"]["tokenType"], "Bearer");
+    assert_eq!(view["connection"]["scopeGranted"], granted);
+    assert!(contains(
+        &view["connection"]["grantedCapabilities"],
+        "reply"
+    ));
+    assert_eq!(view["connection"]["sendAvailable"], false);
+    assert_eq!(view["autonomousEnabled"], false);
+    assert_eq!(
+        me.connection_handle("connection.authorizeTools", &request)
+            .unwrap_err()
+            .kind,
+        "conflict"
+    );
+    assert!(me.verified_connection());
+    assert_eq!(h.count("completeLogin"), 1);
+    assert_eq!(h.count("sendText") + h.count("replyText"), 0);
+}
+
+#[test]
+fn failed_policy_switch_before_exchange_checks_the_old_login_without_consuming_the_code() {
+    for response in [Ok(denied("auth")), Err(safe_error("process"))] {
+        let (_dir, h, mut me) = fixture();
+        login(&mut me);
+        let key = me.active_key().unwrap();
+        h.ops.lock().unwrap().clear();
+        begin(&mut me);
+        h.respond("preferDpop", response);
+        complete(&mut me);
+        assert_eq!(me.connection["identityState"], "restoring");
+        me.connection_tick().unwrap();
+        assert!(me.verified_connection());
+        assert_eq!(me.active_key().unwrap(), key);
+        assert_eq!(me.connection_view(false)["dpopPinned"], true);
+        assert_eq!(preparation::managed(&h.config).unwrap(), config());
+        assert_eq!(
+            *h.ops.lock().unwrap(),
+            ["beginLogin", "preferDpop", "authStatus", "userInfo"]
+        );
+        assert!(s(&me.connection_view(false)["extensionNotice"]).contains("恢复原连接"));
+    }
+}
+
+#[test]
+fn failed_rollback_stops_until_manual_recheck_without_replaying_the_grant() {
+    let (_dir, h, mut me) = fixture();
+    login(&mut me);
+    let key = me.active_key().unwrap();
+    h.ops.lock().unwrap().clear();
+    begin(&mut me);
+    h.respond("completeLogin", Ok(denied("network")));
+    h.respond("requireDpop", Err(safe_error("process")));
+    complete(&mut me);
+    me.connection_tick().unwrap();
+    assert_eq!(
+        *h.ops.lock().unwrap(),
+        ["beginLogin", "preferDpop", "completeLogin", "requireDpop"]
+    );
+    assert!(!me.verified_connection() && !me.connection_busy());
+    assert_eq!(me.connection_view(false)["canRecheckDpop"], true);
+    assert_eq!(me.connection_view(false)["readReady"], false);
+    h.ops.lock().unwrap().clear();
+    call(&mut me, "connection.start", json!({"mode":"restore"}));
+    assert_eq!(
+        *h.ops.lock().unwrap(),
+        ["requireDpop", "authStatus", "userInfo"]
+    );
+    assert!(me.verified_connection());
+    assert_eq!(me.active_key().unwrap(), key);
+    assert_eq!(preparation::managed(&h.config).unwrap(), config());
 }
 
 #[test]
@@ -330,10 +442,12 @@ fn an_extension_never_switches_accounts_and_a_failed_check_cannot_resume_inbox_o
         );
         assert_eq!(h.count("beginLogin"), 1);
         assert_eq!(h.count("completeLogin"), 1);
+        assert_eq!(h.count("preferDpop"), 1);
         assert_eq!(
-            h.count("preferDpop") + h.count("requireDpop") + h.count("configInit"),
-            0
+            h.count("requireDpop"),
+            usize::from(case != "receipt_tenant")
         );
+        assert_eq!(h.count("configInit"), 0);
     }
 }
 

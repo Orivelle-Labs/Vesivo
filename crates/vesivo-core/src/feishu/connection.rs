@@ -1,4 +1,5 @@
 use super::*;
+use preparation::ProfilePolicy;
 pub(super) fn initial(profile: &str) -> V {
     json!({"profile":PROFILE,"profileInstance":profile,"independentStorageAccepted":false,"pendingIndependentConfirmation":true,"assetState":"verified","configState":"missing","oauthState":"disconnected","identityState":"unverified","sessionId":null,"attemptId":null,"displayName":null,"accountAlias":null,"scopeGranted":[],"scopeMissing":[],"refresh":{"issued":false,"expiresAt":null,"status":"not_verified"},"readReady":false,"sendAvailable":false,"reason":null,"canOpenBrowser":false,"sharedStorageAccepted":false})
 }
@@ -631,6 +632,10 @@ impl Service {
                     return Ok(V::Null);
                 }
                 self.stop();
+                if let Some(failure) = self.rollback_exchange()? {
+                    self.login_failure(&failure)?;
+                    return Ok(V::Null);
+                }
                 self.connection["oauthState"] = json!("cancelled");
                 self.connection["canOpenBrowser"] = json!(false);
                 self.connection["identityState"] = json!("unverified");
@@ -707,6 +712,12 @@ impl Service {
     pub(super) fn login_failure(&mut self, r: &V) -> Result<()> {
         self.ephemeral = V::Null;
         self.feishu.job = None;
+        let rollback = if matches!(s(&r["subtype"]), "dpop_config" | "dpop_mode") {
+            None
+        } else {
+            self.rollback_exchange()?
+        };
+        let r = rollback.as_ref().unwrap_or(r);
         let (state, mut reason) = problem(r);
         let bearer = r["subtype"] == "dpop_issuance" && r["reason"] == "bearer_issued";
         if self.extension_pending() {
@@ -790,10 +801,19 @@ impl Service {
     }
     fn restore_identity(&mut self, startup: bool) -> Result<()> {
         self.auth_step(Stage::Config);
+        // A crash may have interrupted the temporary switch. Undo only our
+        // own change on the original application, before checking its login.
+        if let Some(failure) = self.rollback_exchange()? {
+            return self.login_failure(&failure);
+        }
         // Manual repair can strengthen a bound login. Only a new grant
         // may change a strict configuration to preferred.
-        let check_only = startup || dpop_mode(&self.connection) == "preferred";
-        if self.ensure_dpop_mode(check_only)? {
+        let policy = if startup || dpop_mode(&self.connection) == "preferred" {
+            ProfilePolicy::Check
+        } else {
+            ProfilePolicy::Configure
+        };
+        if self.ensure_dpop_mode(policy)? {
             self.bind_identity(startup, None)?;
         }
         Ok(())
@@ -804,8 +824,12 @@ impl Service {
         if saved {
             self.inspect_preparation(false, None)?
         }
-        // Extending permissions cannot change the existing protection policy.
-        if !self.ensure_dpop_mode(extension.is_some())? {
+        let policy = if extension.is_some() {
+            ProfilePolicy::Check
+        } else {
+            ProfilePolicy::Configure
+        };
+        if !self.ensure_dpop_mode(policy)? {
             return Ok(());
         }
         if saved {
@@ -856,7 +880,7 @@ impl Service {
         if saved {
             self.inspect_preparation(false, None)?
         }
-        if !self.ensure_dpop_mode(true)? {
+        if !self.ensure_dpop_mode(ProfilePolicy::Exchange)? {
             return Ok(());
         }
         if saved {
@@ -941,6 +965,9 @@ impl Service {
             self.connection["extension"]["recovery"] = json!("blocked");
         }
         self.stop();
+        if let Some(failure) = self.rollback_exchange()? {
+            return self.login_failure(&failure);
+        }
         self.connection["identityState"] = json!("mismatch");
         self.connection["reason"] = json!("网页确认与当前本人身份不一致，请重新核对。");
         self.changed()
@@ -975,19 +1002,28 @@ impl Service {
         {
             return self.reject_identity();
         }
-        if original.is_some() && !self.ensure_dpop_mode(true)? {
+        if (original.is_some() || preferred_receipt(&self.connection))
+            && !self.ensure_dpop_mode(ProfilePolicy::Check)?
+        {
             return Ok(());
         }
         if self.saved_auth() {
             self.inspect_preparation(false, Some(s(&data["appId"])))?;
         }
-        // Pin a newly bound login before making it available. Future explicit
-        // grants (including scope extensions) must not replace its key with
-        // an unbound token. Startup never mutates the CLI configuration.
-        if !bearer(data) && dpop_mode(&self.connection) == "preferred" {
+        // Commit the actual credential only after the receipt, independent
+        // profile and owner checks. A new DPoP login is pinned for ordinary
+        // use and refresh, even though the exchange allowed either type.
+        if bearer(data) && preferred_receipt(&self.connection) {
+            let c = &mut self.connection;
+            c["dpopMode"] = json!("preferred");
+            remove(c, "dpopPinned");
+            if let Some(level) = c["refresh"].get("minimumDpopLevel") {
+                c["previousDpopLevel"] = level.clone();
+            }
+        } else if !bearer(data) && dpop_mode(&self.connection) == "preferred" {
             self.connection["dpopMode"] = json!("required");
             self.connection["refresh"] = refresh_metadata(data);
-            if !self.ensure_dpop_mode(false)? {
+            if !self.ensure_dpop_mode(ProfilePolicy::Configure)? {
                 return Ok(());
             }
         }
@@ -1000,6 +1036,10 @@ impl Service {
         {
             let c = &mut self.connection;
             c["configState"] = json!("ready");
+            remove(c, "preferredGrant");
+            if !bearer(data) {
+                remove(c, "previousDpopLevel");
+            }
             remove(c, "savedConfigurationAuthorization");
             if original.is_some() && c["extension"]["recovery"].is_null() {
                 remove(c, "reactionDeniedFor");
