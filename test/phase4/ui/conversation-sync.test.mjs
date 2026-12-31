@@ -26,7 +26,6 @@ const { useClientStore } = await import('../../../client/stores/client.ts');
 const { useLocalPage } = await import('../../../client/composables/useLocalPage.ts');
 const { useConversationHistory } = await import('../../../client/conversation-history.ts');
 const { useTopicDirectory } = await import('../../../client/composables/useTopicDirectory.ts');
-const { useGroupSearch } = await import('../../../client/composables/useGroupSearch.ts');
 hook.deregister();
 
 function reviewFixture(t) {
@@ -109,48 +108,6 @@ test('topic paging discards stale and misrouted rows and never acknowledges the 
   assert.deepEqual(pages[5].params,{chatId,offset:0,limit:30});
   pages[5].finish(page('omt_a','om_all'));await settle();
   assert.deepEqual(writes,[['chats.markRead',{chatId,activityId:'batch'}]]);
-});
-
-test('an empty group needs a separate click, current scope, available quota and no active read',async t=>{
-  let app, history;
-  t.after(()=>app?.unmount());
-  const client=reviewFixture(t), profile='vesivo-owned-v1', chatId='oc_empty';
-  const grant={scope:'global',grantId:'g',decision:'allowed',expiresAtMs:null,chatIds:[chatId],
-    maxWindowsPerChat:2,minIntervalMs:30000,usage:[{chatId,windowsUsed:0,lastStartedAtMs:null}]};
-  const state={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},readGrants:[grant],
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes}};
-  client.snapshot=state;
-  globalThis.window.addEventListener=globalThis.window.removeEventListener=()=>{};
-  const calls=[],chat=Vue.ref({...readableGroup,chatId,muted:true});
-  client.call=async(method,params)=>{
-    calls.push({method,...params});
-    if (method==='data.messages') return {messages:[],total:0};
-  };
-  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
-  app=renderer.createApp({setup(){
-    history=useConversationHistory(chat,Vue.ref(''),Vue.ref(false),Vue.ref(''));
-    return ()=>null;
-  }});
-  app.mount({});
-  await Vue.nextTick();
-  assert.equal(history.emptyGroupWindow.value.grant.grantId,'g');
-  for (const patch of [
-    {runtime:{...state.runtime,activeReads:1}},{runtime:{...state.runtime,paused:true}},
-    {connection:{...state.connection,scopeGranted:readScopes.slice(0,-1)}},
-    {readGrants:[{...grant,collectionPaused:true}]},{readGrants:[{...grant,expiresAtMs:client.now}]},
-    {readGrants:[{...grant,usage:[{chatId,windowsUsed:2}]}]},
-    {readGrants:[{...grant,usage:[{chatId,windowsUsed:1,lastStartedAtMs:client.now}]}]},
-  ]) {
-    client.snapshot={...state,...patch};
-    await history.readGroup();
-  }
-  client.snapshot=state;
-  chat.value.paused=true;
-  await history.readGroup();
-  assert.deepEqual(calls,[{method:'data.messages',chatId,offset:0,limit:30}]);
-  chat.value.paused=false;
-  await history.readGroup();
-  assert.deepEqual(calls.slice(1),[{method:'reading.run',chatId,grantId:'g'}]);
 });
 
 test('the topic directory searches beyond the current page and isolates filters, stale pages and logins',async t=>{
@@ -501,95 +458,6 @@ test('an active inbox supplies recent pages without duplicate discovery, preserv
   assert.equal(client.chatSyncError,'');assert.equal(client.hasOlderChats,true);
   failDiscovery=false;await client.syncChats(true);
   assert.equal(calls.at(-1).pageToken,'third');
-});
-
-function directoryFixture(t, page) {
-  const client=reviewFixture(t), profile='vesivo-owned-v1';
-  const term=Vue.ref('项目 交付'), calls=[];
-  client.initialized=true;
-  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,
-    readReady:true,scopeGranted:readScopes},chats:[{...readableGroup,chatId:'oc_recent',name:'周会'}],
-    runtime:{paused:false,sleeping:false,externalProfile:{profile,state:'ready'},
-      inbox:{lastDiscoveryMs:1,recentIds:['oc_recent'],nextPageToken:'mixed-cursor'}},
-    readGrants:[{automatic:true,decision:'allowed',scope:'global',expiresAtMs:null}]};
-  const scope=Vue.effectScope();
-  const lookup=scope.run(()=>useGroupSearch(term));
-  t.after(()=>scope.stop());
-  mockIPC(async (_,{request})=>{
-    const {method,params,requestId}=request;
-    calls.push({method,params});
-    const batch=await page(params,calls.length);
-    if (!batch) return {requestId,ok:false,error:{kind:'network'}};
-    const snapshot=structuredClone(client.snapshot);
-    snapshot.revision++;
-    snapshot.chats.push(...batch.items);
-    return {requestId,ok:true,revision:snapshot.revision,data:{snapshot,page:batch}};
-  });
-  return {client,term,lookup,calls,scope};
-}
-
-test('only user-initiated group directory passes advance their own cursor and stop on a new local hit',async t=>{
-  const {client,term,lookup,calls}=directoryFixture(t,(_,n)=>({
-    items:[{...readableGroup,chatId:'oc_'+n,name:n===7?'项目 - 交付群':'往期周会 '+n,muted:true}],
-    hasMore:n<8,nextPageToken:'groups-'+n,
-  }));
-  term.value='交付 项目';
-  await Vue.nextTick();
-  assert.deepEqual(calls,[]);
-  await lookup.find();
-  assert.equal(lookup.pages,5);
-  assert.equal(lookup.label,'继续查找群聊');
-  await lookup.find();
-  assert.equal(lookup.pages,7);
-  assert.deepEqual(calls,Array.from({length:7},(_,i)=>({method:'chats.discover',
-    params:{chatType:'group',recent:true,...(i?{pageToken:'groups-'+i}:{})}})));
-  assert.equal(client.selectedChats.at(-1).name,'项目 - 交付群');
-  assert.deepEqual(client.recentChats.map(c=>c.chatId),['oc_recent']);
-  assert.equal(client.hasOlderChats,true);
-  assert.deepEqual(client.newChats,[]);
-  await lookup.find();
-  assert.equal(lookup.complete,true);
-  await client.syncChats(true);
-  assert.deepEqual(calls.at(-1).params,{chatType:'all',recent:true,pageToken:'mixed-cursor'});
-});
-
-for (const change of ['query','stop','session','account','access','unmount']) {
-  test('group lookup discards late pages and stops after '+change,async t=>{
-    const delayed=Promise.withResolvers();
-    const {client,term,lookup,calls,scope}=directoryFixture(t,()=>delayed.promise);
-    const run=lookup.find();
-    await lookup.find();
-    assert.equal(lookup.running,true);
-    if (change==='query') term.value='新词';
-    if (change==='stop') lookup.stop();
-    if (change==='unmount') scope.stop();
-    if (['account','session','access'].includes(change)) client.snapshot={...client.snapshot,connection:{
-      ...client.snapshot.connection,...(change==='session'?{sessionId:'different'}:change==='account'?{accountAlias:'other'}:{scopeGranted:[]})}};
-    delayed.resolve({items:[{...readableGroup,name:'旧结果',chatId:'oc_late'}],hasMore:true,nextPageToken:'more'});
-    await run;
-    assert.equal(calls.length,1,change);
-    assert.equal(lookup.running,false);
-    assert.equal(lookup.pages,0);
-    assert.equal(lookup.failed,false);
-    assert.equal(client.syncingChats,false);
-    assert.deepEqual(client.selectedChats.map(c=>c.chatId),['oc_recent']);
-  });
-}
-
-test('failed and cycling group directory cursors stop with a retry affordance',async t=>{
-  const {lookup,calls,client}=directoryFixture(t,(_,n)=>n===1?undefined:
-    {items:[],hasMore:n<5,nextPageToken:n===3?'two':'one'});
-  await lookup.find();
-  assert.equal(lookup.failed,true);
-  assert.equal(lookup.label,'重试查找');
-  await lookup.find();
-  assert.equal(lookup.failed,true);
-  assert.equal(calls.length,4);
-  assert.equal(client.chatSyncError,'');
-  await lookup.find();
-  assert.equal(calls.at(-1).params.pageToken,undefined);
-  assert.equal(lookup.complete,true);
-  assert.equal(lookup.failed,false);
 });
 
 test('decisions beyond the task snapshot retain their version and count each approval only once',async t=>{
@@ -1496,7 +1364,6 @@ test('a fresh state read supersedes an old shared refresh without double executi
 
 test('only supported owner edits recover once. External approvals, grants and destructive changes are never replayed',async t=>{
   const {client,initial,chatId,draft}=replyFixture(t);
-  initial.chats.push({...readableGroup,chatId:'oc_pin',permissionRevision:1});
   initial.data.memoryVersion='saved';
   initial.agent.focus={version:'f1',rules:[]};
   const version='c'.repeat(64);
@@ -1508,9 +1375,6 @@ test('only supported owner edits recover once. External approvals, grants and de
     ['agent.focusAction',{itemId:'f1',action:'seen',version:2},true,s=>{s.agent.focus.version='f2';}],
     ['memory.save',{chatId,text:'保存',category:'preference',expiresAtMs:null,allowedChatIds:[chatId]},true,s=>{s.data.memoryVersion='altered';}],
     ['chats.markRead',{chatId,activityId:'last'},true,s=>{s.chats[0].activity.id='new';}],
-    ['chats.pin',{chatId:'oc_pin',hours:24},true,s=>{s.chats[1].pinnedUntilMs=Date.now()+60_000;}],
-    ['chats.pin',{chatId:'oc_pin',hours:2},true,s=>{s.chats[1].permissionRevision++;}],
-    ['chats.pin',{chatId:'oc_pin',hours:168},true,s=>{s.chats[1].expiresAtMs=Date.now()-1;}],
     ['approvals.decide',{approvalId:'approval',decision:'approve'},false],
     ['approvals.decide',{approvalId:'approval',decision:'reject'},false],
     ['approvals.decide',{approvalId:'approval',decision:'recheck'},false],

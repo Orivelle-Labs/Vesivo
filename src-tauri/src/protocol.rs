@@ -946,7 +946,6 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                         .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
             )?;
         }
-        "chats.pin" => ensure(vesivo_core::valid_chat_pin(&r.params))?,
         "chats.update" => {
             let p: ChatUpdate = decode(&r.params)?;
             ensure(
@@ -1448,24 +1447,6 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
-        }
-    }
-    #[test]
-    fn group_pin_requires_a_known_duration_and_a_revision() {
-        for hours in [0, 2, 24, 168] {
-            let mut r = request("chats.pin", json!({"chatId":"oc_fixture","hours":hours}));
-            assert!(validate_request(&r).is_ok());
-            r.expected_revision = None;
-            assert!(validate_request(&r).is_err());
-        }
-        for p in [
-            json!({"chatId":"oc_fixture"}),
-            json!({"chatId":"oc_","hours":24}),
-            json!({"chatId":"oc_fixture","hours":3}),
-            json!({"chatId":"oc_fixture","hours":"2"}),
-            json!({"chatId":"oc_fixture","hours":2,"pinnedUntilMs":1}),
-        ] {
-            assert!(validate_request(&request("chats.pin", p)).is_err());
         }
     }
     #[test]

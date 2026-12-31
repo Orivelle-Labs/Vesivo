@@ -87,12 +87,6 @@ pub(crate) fn platform_id(value: &V, prefix: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     })
 }
-pub fn valid_chat_pin(p: &V) -> bool {
-    p.as_object().is_some_and(|fields| fields.len() == 2)
-        && platform_id(&p["chatId"], "oc_")
-        && s(&p["chatId"]).len() <= 160
-        && matches!(p["hours"].as_i64(), Some(0 | 2 | 24 | 168))
-}
 fn fingerprint(v: &V) -> bool {
     s(v).len() == 64
         && s(v)
@@ -147,7 +141,6 @@ impl Service {
                 return Ok(page);
             }
             "chats.markRead" => self.mark_read(p)?,
-            "chats.pin" => self.pin_chat(p)?,
             "chats.update" => self.update_chat(p)?,
             "reading.inbox" => self.start_inbox(p)?,
             "reading.pause" => self.pause_inbox(p)?,

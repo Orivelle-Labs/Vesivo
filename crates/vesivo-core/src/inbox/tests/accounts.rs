@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn prepare_second(service: &mut Service) -> String {
+fn prepare_second(service: &mut Service) -> String {
     let mut b = service.binding().unwrap();
     b["userOpenId"] = json!("ou_second");
     let key = binding_key(&b).unwrap();

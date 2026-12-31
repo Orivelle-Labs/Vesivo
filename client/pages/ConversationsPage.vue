@@ -4,7 +4,6 @@ import type { MessageView, MethodMap } from '../../shared/ipc';
 import { useRouter } from 'vue-router';
 import type { DelegationSeed } from '../delegation';
 import FocusDialog from '../components/FocusDialog.vue';
-import GroupPinMenu from '../components/GroupPinMenu.vue';
 import ConversationIssueBar from '../components/ConversationIssueBar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
 import TopicMark from '../components/TopicMark.vue';
@@ -22,7 +21,6 @@ import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import TopicIndex from '../components/TopicIndex.vue';
 import { useTopicDirectory } from '../composables/useTopicDirectory';
-import { useGroupSearch } from '../composables/useGroupSearch';
 
 const client = useClientStore();
 const router = useRouter();
@@ -49,10 +47,6 @@ const reviewPanel = ref<InstanceType<typeof ConversationReview>>();
 const names = computed(() => new Map(client.snapshot?.chats.map(c => [c.chatId,c])));
 const keyword = computed(() => query.value.trim().toLocaleLowerCase());
 const inbox = computed(() => tab.value === '待处理' && !keyword.value);
-const groupSearch = useGroupSearch(computed(()=>tab.value==='待处理' ? keyword.value : ''));
-const excludedGroup = computed(()=>tab.value==='待处理' && keyword.value && client.feishuReady
-  ? client.snapshot?.chats.find(c=>c.chatType==='group' && c.selectable && !c.selected && client.contactMatches(c,keyword.value))
-  : undefined);
 const collapsed = ref(false), issueKey = ref('');
 const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
@@ -91,7 +85,7 @@ const tabHint: Partial<Record<ConversationTab,string>> = {
   '待处理':'按会话汇总未完成事项。其他未读与新会话单独列出，不计入待处理。',
   '关注':'你关注的群聊进展，数字为尚未标为知悉的动态条数。',
 };
-const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.has(r.chatId) && client.contactMatches(names.value.get(r.chatId),keyword.value))
+const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
 watch([() => client.snapshot?.connection.accountAlias,() => client.snapshot?.connection.sessionId], () => {
   dismissUndo(); clearing.value=false;
@@ -109,7 +103,7 @@ const groups = computed<ConversationGroup[]>(() => {
   if (tab.value === '已处理') {
     sections = [{title:'已处理会话',rows:done.value,icon:'check'}];
   } else {
-    sections = inboxSections(client.queue,client.selectedChats,client.recentChats,!!term,opened.value,client.now);
+    sections = inboxSections(client.queue,client.selectedChats,client.recentChats,!!term,opened.value);
   }
   // Keep the transition group mounted while the final read row leaves.
   return sections.map(section => ({...section, rows:section.rows.filter(row => match(row.chatId))}))
@@ -120,16 +114,16 @@ const visibleLimit = computed(() => inbox.value && chosen.value
   ? Math.max(limit.value, ...groups.value.map(section=>section.rows.findIndex(r=>r.key===chosen.value)+1))
   : limit.value);
 const rows = computed(() => groups.value.flatMap(group => group.collapsible && collapsed.value ? [] : group.rows.slice(0,visibleLimit.value)));
-// A group with no activity may be absent from the inbox after clearing a
-// search or unpinning. Retain only an explicit selection, never a preview.
+// Only an explicit click can keep a muted search result open. Resolve it
+// from the live selection so removing the group also removes its details.
 const activeRow = computed(() => {
   const listed=rows.value.find(r=>r.key===chosen.value);
   if (listed) return listed;
   if (inbox.value && opened.value && opened.value===chosen.value) {
-    const selected=client.selectedChats.find(c=>c.chatType==='group' && 'chat/'+c.chatId===opened.value);
-    if (selected) return activityRow(selected);
+    const muted=client.selectedChats.find(c=>c.muted && c.chatType==='group' && 'chat/'+c.chatId===opened.value);
+    if (muted) return activityRow(muted);
   }
-  return rows.value.find(r=>r.issues) ?? rows.value[0];
+  return rows.value[0];
 });
 const issues = computed(() => activeRow.value?.issues ?? []);
 watch(issues,(items,previous)=>{ issueKey.value=nextIssueKey(items,issueKey.value,previous); },{immediate:true});
@@ -158,7 +152,7 @@ const withIssueBar = computed(() => onTarget.value && (issues.value.length>1 || 
 const target = computed(() => onTarget.value
   ? String((approval.value ?? active.value?.heldDraft)?.arguments.parentMessageId ?? task.value?.source.messageIds.at(-1) ?? '') : '');
 const readingActivity = computed(() => !!opened.value && opened.value === activeRow.value?.key);
-const {scroller, history, more, newer, loading, failed, load, markRead, restore, restoreOption, emptyGroupWindow, readGroup, hit, moveHit, loadNewer} =
+const {scroller, history, more, newer, loading, failed, load, markRead, restore, restoreOption, hit, moveHit, loadNewer} =
   useConversationHistory(chat, target, readingActivity, thread, computed(()=>thread.value ? term.value : undefined));
 const topicChat = computed(()=>{
   const c=chat.value;
@@ -231,19 +225,8 @@ const subtitle = computed(() => {
   return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
 });
 const collectingAllowed = computed(() => !!client.globalRead);
-const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : loadingRecords.value ? '正在加载处理记录…' : recordsFailed.value ? '处理记录未加载完整'
-  : groupSearch.running ? '正在查找群聊…' : excludedGroup.value ? '匹配的群聊已排除'
-  : keyword.value ? tab.value==='已处理' ? '未找到处理记录' : '本机未找到会话'
+const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : loadingRecords.value ? '正在加载处理记录…' : recordsFailed.value ? '处理记录未加载完整' : keyword.value ? '未找到会话'
   : tab.value === '待处理' ? '暂无待处理消息' : tab.value === '已处理' ? '暂无处理记录' : '暂无关注');
-const emptyDetail = computed(() => {
-  if (!keyword.value || tab.value!=='待处理' || !client.feishuReady) return empty.value;
-  if (groupSearch.running) return '正在按活跃顺序查找群聊…';
-  if (excludedGroup.value) return '可在会话设置中核对已排除的群聊';
-  if (!client.canSyncChats) return '请在飞书账号中核对会话目录权限';
-  if (groupSearch.failed) return '未查完群目录，请稍后重试';
-  if (groupSearch.complete) return '没有匹配的群聊，试试更短的群名';
-  return groupSearch.pages ? '还有更多群聊，可以继续查找' : '刚加入或不常发言的群可能还没同步';
-});
 const pendingHint = computed(() => {
   const state = client.snapshot;
   if (!state || !client.feishuReady || keyword.value || tab.value !== '待处理') return '';
@@ -258,13 +241,13 @@ const pendingHint = computed(() => {
 });
 
 let manualTab = false;
-function changeTab(value: ConversationTab, searchTerm = '') {
+function changeTab(value: ConversationTab) {
   directory.close();
   returnToTarget();
   manualTab = true;
   opened.value = '';
   tab.value = value;
-  query.value = searchTerm;
+  query.value = '';
   chosen.value = '';
 }
 function openFocusReply(chatId:string, taskId?:string) {
@@ -285,7 +268,6 @@ watch(() => client.conversationTarget, target => {
 }, { immediate: true });
 function openRow(key:string) {
   directory.close();
-  if (groupSearch.running) groupSearch.stop();
   opened.value = chosen.value = key;
   nextTick(() => {
     if (!readingActivity.value || !scroller.value) return;
@@ -310,7 +292,7 @@ watch(() => client.queue.count, (count, old) => {
   if (count && !old && !manualTab && !keyword.value && !opened.value) tab.value = '待处理';
 });
 watch([tab, keyword], () => {
-  if (!inbox.value || !group.value) opened.value = '';
+  if (!inbox.value || !chat.value?.muted) opened.value = '';
   limit.value = 40;
   if (list.value) list.value.scrollTop = 0;
 });
@@ -323,7 +305,7 @@ watch(() => activeRow.value?.key, key => {
 }, {immediate:true});
 
 function shortcuts(event: KeyboardEvent) {
-  if (event.isComposing || event.defaultPrevented || document.querySelector('[role="dialog"],.vc-pin-menu')) return;
+  if (event.isComposing || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
   if (directory.opened && event.key==='Escape') {
     event.preventDefault();
     if (directory.query) topicIndex.value?.clear();
@@ -432,19 +414,6 @@ async function saveTask() {
           {{ name }}<span v-if="counts[name]" class="vs-nav-count">{{badge(counts[name])}}</span>
         </button>
       </div>
-      <div v-if="keyword && (tab!=='待处理' || client.canSyncChats)" class="vc-lookup">
-        <button v-if="tab!=='待处理'" type="button" class="plain manage" @click="changeTab('待处理',query)">
-          <Icon name="search"/>在全部会话中查找
-        </button>
-        <template v-else>
-          <span v-if="groupSearch.status" role="status">{{groupSearch.status}}</span>
-          <button v-if="groupSearch.running" type="button" class="plain manage" @click="groupSearch.stop">停止查找</button>
-          <button v-else type="button" class="plain manage" :disabled="client.busy || client.syncingChats"
-            title="按活跃顺序同步群目录，关键词只在本机匹配。新发现的群按已有收信规则处理。" @click="groupSearch.find">
-            <Icon :name="groupSearch.complete?'refresh':'search'"/>{{groupSearch.label}}
-          </button>
-        </template>
-      </div>
       <div v-if="tab==='关注'" class="vc-rows focus-groups">
         <button class="row focus-all" :class="{chosen:!focusGroup}" :aria-pressed="!focusGroup" @click="focusGroup=''"
           aria-label="全部关注" :aria-description="counts.关注 ? counts.关注+' 条未知悉动态' : undefined">
@@ -498,9 +467,7 @@ async function saveTask() {
           <button v-if="section.rows.length>visibleLimit && (!section.collapsible || !collapsed)" class="plain" @click="limit=visibleLimit+40">显示更多</button>
         </template>
         <button v-if="recordsFailed" class="plain" @click="reloadRecords">重新加载处理记录</button>
-        <div v-else-if="!groups.length" class="empty">{{ empty }}
-          <button v-if="excludedGroup && !groupSearch.running" class="plain manage" @click="client.conversationPanel={kind:'directory',chatId:excludedGroup.chatId}">查看排除设置</button>
-        </div>
+        <div v-else-if="!groups.length" class="empty">{{ empty }}</div>
         <div v-else-if="loadingRecords" class="empty">正在加载更早的记录…</div>
       </div>
       <div v-if="tab==='关注'" class="list-foot focus-add">
@@ -517,12 +484,11 @@ async function saveTask() {
         <header class="detail-title" data-tauri-drag-region>
           <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
           <div :key="chat.chatId" class="identity" data-tauri-drag-region>
-            <div class="name" data-tauri-drag-region><h2 class="ellipsis" :title="chat.name">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
+            <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
             :title="summaryBlock || '从会话中提炼记忆'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
-          <GroupPinMenu v-if="group" :key="client.reviewKey(chat.chatId)" :chat="chat" :busy="activeBusy"/>
           <button v-if="group && chat.selected" class="plain group-action" :title="focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'" @click="configure=chat.chatId"><Icon name="follow"/><span>{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</span></button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/><span>加入任务</span></button>
           <button v-else-if="onTarget && task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/><span>加入任务</span></button>
@@ -591,14 +557,7 @@ async function saveTask() {
           </template>
           <button v-if="newer" class="plain manage" :disabled="loading" @click="loadNewer">查看更新消息</button>
           <div v-if="incoming && !source && !loading && !term" class="msg current"><div class="content"><span class="sender">消息原文</span><div class="bubble"><MessageText :text="incoming" preview/></div></div></div>
-          <div v-if="!history.length && !incoming && !loading && !failed" class="empty">
-            <Icon name="messages"/>{{thread?'此话题暂无本机消息':'暂无本机消息'}}
-            <template v-if="emptyGroupWindow">
-              <button class="plain manage" :disabled="activeBusy || !!emptyGroupWindow.wait || !!client.snapshot?.runtime.activeReads"
-                @pointerdown.stop @click="readGroup">从飞书收取群消息{{emptyGroupWindow.wait}}</button>
-              <small>使用一次读取额度，新消息按现有收信规则处理。</small>
-            </template>
-          </div>
+          <div v-if="!history.length && !incoming && !loading && !failed" class="empty"><Icon name="messages"/>{{thread?'此话题暂无本机消息':'暂无本机消息'}}</div>
         </div>
         <div v-if="!unavailableTopic" ref="dock" class="dock">
           <div v-if="thread && !task && !approval && !taken" class="done topic-done">
@@ -628,14 +587,14 @@ async function saveTask() {
       </template>
       <div v-else class="empty" data-tauri-drag-region>
         <button v-if="client.feishuReady" class="icon empty-settings" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory'}"><Icon name="settings"/></button>
-        <Icon name="messages"/>{{active?'会话不可用':emptyDetail}}
+        <Icon name="messages"/>{{active?'会话不可用':empty}}
         <div v-if="!active && !keyword && client.feishuReady && tab==='待处理'" class="empty-detail">
           <p>需要你确认发送、补充信息或核对结果时，会在这里提醒你。</p>
           <p v-if="pendingHint">{{pendingHint}}</p>
         </div>
         <button v-if="active&&tab==='已处理'" class="btn close-one" :disabled="client.busyFor('handled')" @click="changeHandled({action:'close',chatId:active.chatId})"><Icon name="x"/>关闭会话</button>
         <ApprovalCard v-if="approval" :key="client.reviewKey(active.key)" :approval="approval"/>
-        <button v-if="inbox && client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
+        <button v-if="tab==='待处理' && client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
       </div>
     </section>
   </div>

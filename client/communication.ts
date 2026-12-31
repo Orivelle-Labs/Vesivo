@@ -22,12 +22,6 @@ export function contactLabels(chat:Chat) {
 }
 
 export function contactMatches(chat:Chat | undefined, keyword:string) {
-  // A pasted group name may contain full-width Latin characters and spaces.
-  // Match fragments locally without exposing members' names or private labels.
-  if (chat?.chatType==='group' && keyword) {
-    const name=chat.name.normalize('NFKC').toLocaleLowerCase().replace(/\s+/gu,'');
-    return keyword.normalize('NFKC').toLocaleLowerCase().split(/\s+/u).every(part=>name.includes(part));
-  }
   return !keyword || !!chat && (chat.name.toLocaleLowerCase().includes(keyword)
     || contactLabels(chat).toLocaleLowerCase().includes(keyword));
 }

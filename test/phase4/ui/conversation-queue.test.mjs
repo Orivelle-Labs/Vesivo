@@ -358,31 +358,6 @@ test('only an explicit search includes selected muted groups, without unread bad
   assert.deepEqual(others.rows.map(r=>r.chatId),['quiet']);
 });
 
-test('temporary group pins keep the original turn, counts and mute state until their deadline',()=>{
-  const make=chatId=>({chatId,chatType:'group',selected:true,selectable:true,decision:'allowed',pinnedUntilMs:100});
-  const group={...make('oc_shared'),activity:{kind:'message',unreadCount:3,atMs:20}};
-  const quiet={...make('silent'),muted:true,activity:{kind:'message',unreadCount:7,atMs:12}};
-  const chats=[group,quiet,make('empty'),{...make('expired'),expiresAtMs:99},{...make('paused'),paused:true},
-    {...make('direct'),chatType:'p2p'},{...make('excluded'),selected:false},{...make('revoked'),decision:'revoked'}];
-  const queue=conversationQueue([job('first','waiting_owner'),job('second','waiting_owner')],[approval('first')],chats);
-  const sections=(now,search=false)=>inboxSections(queue,chats,[],search,'',now);
-  const pins=sections(99)[0];
-  assert.equal(pins.title,'临时置顶');
-  assert.deepEqual(pins.rows.map(r=>[r.chatId,r.unread]),[['silent',0],['oc_shared',3],['empty',0]]);
-  assert.match(pins.rows[0].summary,/^免打扰 · 置顶至 /);
-  assert.match(pins.rows[2].summary,/^置顶至 /);
-  assert.equal(pins.rows[1],queue.conversations[0]);
-  assert.equal(pins.rows[1].issues.length,2);
-  assert.equal(queue.count,1);
-  assert.equal(queue.badgeCount,1);
-  for(const groups of [sections(99),sections(99,true),sections(100)]) {
-    assert.equal(groups.flatMap(s=>s.rows).filter(r=>r.chatId==='oc_shared').length,1);
-  }
-  assert.ok(!sections(99,true).some(s=>s.title==='临时置顶'));
-  assert.deepEqual(sections(100).flatMap(s=>s.rows.map(r=>r.chatId)),['oc_shared']);
-  assert.equal(quiet.activity.unreadCount,7);
-});
-
 test('activity mixes groups and contacts in last speech order, without showing unselected muted groups', () => {
   const item = (chatId,chatType,atMs) => ({chatId,chatType,activity:atMs?{kind:'message',atMs,unreadCount:1,preview:'合成摘要'}:undefined});
   const recent = [item('old','p2p')];
