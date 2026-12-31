@@ -120,6 +120,23 @@ fn missing_subject_keeps_a_dated_owner_quote_for_review_not_an_invented_commitme
 }
 
 #[test]
+fn unresolved_group_reference_requires_review_even_when_the_model_suggests_an_action() {
+    let (_root, h, mut v) = setup();
+    let sentence = "这个我下周一看看吧。";
+    h.feed(&mut v, mine(GROUP, "om_vague", sentence));
+    h.push(tasks(
+        json!([{"kind":"action","owner":1,"context":[],"object":"这个",
+        "title":"查看{object}","date":"下周一","existing":null}]),
+    ));
+    flush(&mut v, &h);
+    let t = work(&mut v)[0].clone();
+    assert_eq!(t["participation"], "confirm");
+    assert_eq!(t["title"], sentence);
+    assert!(t["dueDay"].is_string());
+    assert_eq!((h.count(), h.writes()), (1, 0));
+}
+
+#[test]
 fn a_peers_eta_and_later_unrelated_messages_are_not_the_owners_responsibility() {
     let (_root, h, mut v) = setup();
     burst(&mut v, &h, wait_turn());
