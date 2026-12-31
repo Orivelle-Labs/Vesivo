@@ -15,7 +15,7 @@ import { focusRecoveryFixture } from './focus-recovery-flow.mjs';
 import { humanHandlingFixture } from './human-handling-flow.mjs';
 import { optionalReplyFixture } from './optional-reply-flow.mjs';
 import { memorySuggestionsFixture } from './memory-suggestions-flow.mjs';
-import { topicFixture, checkTopicDirectory } from './topic-directory-flow.mjs';
+import { topicFixture, checkTopicDirectory, checkMentionInbox } from './topic-directory-flow.mjs';
 
 const scratch = resolve('.local/phase4-test');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -3247,7 +3247,8 @@ try {
   const grouped=structuredClone(nativeView(service.snapshot()));
   const channel={...grouped.chats.find(c=>c.chatId==='oc_group'),chatId:'oc_topics',name:'产品反馈',
     chatType:'group',chatMode:'topic',selected:true,selectable:true,decision:'allowed',paused:false,
-    takenOver:true,actions:{read_context:true},activity:undefined};
+    takenOver:true,muted:false,readMode:'inherit',actions:{read_context:true},
+    activity:{kind:'message',id:'om_child_0',atMs:clock,unreadCount:1,preview:'发布时间定了吗？'}};
   grouped.chats=[channel];
   grouped.agent.enabled=true;
   grouped.agent.replySettings={scope:'both',delivery:'review'};
@@ -3268,12 +3269,26 @@ try {
     arguments:{chatId:m.chatId,text:['周二发布。','我发你链接。'][i],parentMessageId:m.messageId,threadId:m.threadId},
   }));
   const topicReads=[];
+  const priorMarks=commands.filter(m=>m==='chats.markRead').length;
   topicHistory=topicFixture(grouped,channel,topicMessages,topicReads,clock);
   await page.evaluate(s=>globalThis.pushState(s),grouped);
   const topicDraft=page.getByRole('textbox',{name:'回复草稿'});
+  const topicIndex=page.locator('.topic-index');
+  const assertConversation=async()=>{
+    assert.ok(await search.isVisible());
+    assert.equal(await chat('产品反馈').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.detail-title h2').innerText(),'产品反馈');
+    assert.equal(await button('群话题').count(),0);
+    assert.equal(await button('会话列表').count(),0);
+    assert.equal(await page.getByRole('combobox',{name:'切换群聊'}).count(),0);
+    assert.equal(await page.locator('.vc-list .group-topics,.vc-list .topic-mentions').count(),0);
+  };
   const visibleTopic=async i=>{
     const m=topicMessages[i];
     await page.locator('.history .msg.current').filter({hasText:m.text}).waitFor();
+    await assertConversation();
+    assert.equal(await topicIndex.count(),0);
+    assert.equal(await page.locator('.topic-bar .topic-name').innerText(),m.threadTitle);
     assert.equal(await page.locator('.history .msg').count(),1);
     assert.match(await dock.innerText(),new RegExp('回复到话题「'+m.threadTitle+'」'));
     assert.equal(topicReads.at(-1),m.threadId);
@@ -3281,22 +3296,35 @@ try {
   };
   await visibleTopic(0);
   assert.equal(await page.locator('.detail-title .tag').innerText(),'话题群');
+  assert.equal(await chat('产品反馈').locator('.unread-badge').innerText(),'1');
   await topicDraft.fill('周二下午发布。');
+  await chat('产品反馈').click();
   await click('下一项');
   await visibleTopic(1);
   assert.equal(await topicDraft.inputValue(),'我发你链接。');
+  assert.equal(await chat('产品反馈').locator('.unread-badge').innerText(),'1');
+  assert.equal(commands.filter(m=>m==='chats.markRead').length,priorMarks,'a topic view must not acknowledge the whole group');
   assert.equal(await page.locator('.detail-title .identity small').innerText(),'此话题的新回复发送前由你确认');
   await click('审阅回复');
   await dialog.getByText('采购流程 · omt_1').waitFor();
   await dialog.getByText('在原话题内回复消息 om_child_1').waitFor();
   await click('稍后决定');
   await dialog.waitFor({state:'hidden'});
+  // Viewing the entire group is a separate read action.
+  channel.activity=undefined;
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
+  await chat('产品反馈').locator('.unread-badge').waitFor({state:'detached'});
   await click('全群消息');
   await page.locator('.history .topic-link').last().waitFor();
+  await assertConversation();
   assert.equal(await topicDraft.count(),0);
   assert.equal(await page.locator('.history .topic-link').count(),2);
   await click('本群话题');
   await page.locator('.topic-entry').filter({hasText:'发布安排'}).waitFor();
+  await assertConversation();
+  assert.equal(await topicDraft.count(),0);
+  assert.equal(await page.locator('.history .topic-link').count(),2);
+  assert.match(await button('本群话题').innerText(),/2/);
   await page.screenshot({path:join(work,'topic-picking.png'),animations:'disabled'});
   await page.locator('.topic-entry').filter({hasText:'发布安排'}).click();
   await visibleTopic(0);
@@ -3307,10 +3335,9 @@ try {
   await page.locator('.history .topic-link').filter({hasText:'采购流程'}).click();
   await visibleTopic(1);
   assert.equal(await topicDraft.inputValue(),'我发你链接。');
-  await click('会话列表');
-  await visibleTopic(1);
   await click('上一项');
   await visibleTopic(0);
+  assert.equal(await topicDraft.inputValue(),'周二下午发布。');
   Object.assign(channel,{chatMode:'group',groupMessageType:'thread'});
   await page.evaluate(s=>globalThis.pushState(s),grouped);
   await page.locator('.detail-title .tag').filter({hasText:'群聊 · 话题模式'}).waitFor();
@@ -3324,24 +3351,34 @@ try {
   await click('已处理');
   await click('2 条处理记录');
   await dialog.locator('.vc-records button').filter({hasText:topicMessages[1].text}).click();
+  await dialog.waitFor({state:'hidden'});
   await page.locator('.history .msg.current').filter({hasText:topicMessages[1].text}).waitFor();
   assert.equal(await page.locator('.history .msg').count(),1);
   assert.equal(topicReads.at(-1),topicMessages[1].threadId);
   assert.equal(await topicDraft.count(),0);
-  // The entry point stays available without a pending turn. Simulate loss
-  // of the optional scope without affecting either group's local history.
-  grouped.runtime.mentionInbox.granted=false;
-  grouped.runtime.mentionInbox.status='needs_authorization';
-  grouped.connection.scopeGranted=grouped.connection.scopeGranted.filter(s=>s!=='search:message');
-  await page.evaluate(s=>globalThis.pushState(s),grouped);
-  await click('群话题');
+  // The directory stays on the selected conversation without a pending turn.
+  await assertConversation();
+  assert.equal(await page.locator('.topic-bar .topic-name').innerText(),'采购流程');
+  await click('本群话题');
   await page.locator('.topic-entry').filter({hasText:'采购流程'}).waitFor();
-  await click('@我专项收信，待授权');
-  await click('授权搜索消息');
-  await dialog.getByText('@我专项收信',{exact:true}).waitFor();
-  assert.equal(await dialog.getByRole('checkbox',{checked:true}).count(),1);
-  assert.equal(await button('前往飞书授权').isDisabled(),true);
-  await page.screenshot({path:join(work,'topic-authorization.png'),animations:'disabled'});
+  await page.keyboard.press('Escape');
+  await topicIndex.waitFor({state:'detached'});
+  await page.locator('.history .msg.current').filter({hasText:topicMessages[1].text}).waitFor();
+  assert.equal(await topicDraft.count(),0);
+  // Revoking access while the popover is open must discard both the
+  // directory and the thread without loading the unfiltered group behind it.
+  await click('本群话题');
+  await topicIndex.waitFor();
+  const readsBeforeRevoke=topicReads.length;
+  await page.evaluate(s=>globalThis.pushState(s),{...grouped,readGrants:[]});
+  await topicIndex.waitFor({state:'detached'});
+  await page.getByText('当前无法读取这个话题',{exact:false}).waitFor();
+  assert.equal(await page.locator('.history .msg').count(),0);
+  assert.equal(await topicDraft.count(),0);
+  assert.equal(topicReads.length,readsBeforeRevoke);
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
+  await page.locator('.history .msg.current').filter({hasText:topicMessages[1].text}).waitFor();
+  await checkMentionInbox(page,work,grouped);
   assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
   assert.deepEqual(faults, []);
   console.log(JSON.stringify({ work, registrations, configured, pages, polls, commands, included: 3, simulatedSends: sends.length, simulatedModelCalls: modelRequests.length }));

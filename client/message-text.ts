@@ -70,16 +70,49 @@ export function messageParagraphs(source: string, preview = false) {
   return paragraphs.join('\n') + (tail.endsWith('…') ? '…' : '');
 }
 
+type MessageRun = {text:string;bold:boolean;italic:boolean;underline:boolean;strike:boolean;mention:boolean;hit?:boolean};
+
+// Search the same visible text as the local topic reader. A single hit can
+// span several styles (or a paragraph break) without flattening the bubble.
+function highlightRuns(runs:MessageRun[], query:string) {
+  const text=runs.map(run=>run.text).join('');
+  const pattern=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/ +/g,'\\s+');
+  const matches=text.matchAll(new RegExp(pattern,'giu'));
+  let hit=matches.next().value;
+  if (!hit) return runs;
+  const result:MessageRun[]=[];
+  let at=0;
+  for (const run of runs) {
+    const end=at+run.text.length;
+    while (hit && hit.index<end) {
+      const stop=hit.index+hit[0].length;
+      if (at<hit.index) result.push({...run,text:text.slice(at,hit.index)});
+      result.push({...run,text:text.slice(Math.max(at,hit.index),Math.min(stop,end)),hit:true});
+      at=Math.min(stop,end);
+      if (stop>end) break;
+      hit=matches.next().value;
+    }
+    if (at<end) result.push({...run,text:text.slice(at,end)});
+    at=end;
+  }
+  return result;
+}
+
 // Match only the inline styles that Feishu emits. Keep the original token
 // offsets so unrecognised or unpaired markup remains plain text in Vue.
-export function messageRuns(source: string, preview = false, singleLine = false) {
+export function messageRuns(source: string, preview = false, singleLine = false, query = '') {
   let text = messageParagraphs(source,preview);
   if (singleLine) text = text.replace(/\s+/g,' ').trim();
-  const tokens = [...text.matchAll(/`[^`]*`|(?:\\?<|&lt;)(\\?\/)?(b|strong|i|u|s)[ \t]*(?:\\?>|&gt;)|(?<!\\)\*\*|(?<!\\)__/gi)];
+  const clipped=preview && mayBeClipped(source);
+  // A snapshot excerpt may end inside Feishu's color attribute. Only repair
+  // a known cut boundary, never a literal HTML fragment in a full message.
+  if (clipped) text=text.replace(/<font[ \t]+(?:c|co|col|colo|color(?:[ \t]*=[ \t]*["']?[#a-z0-9_-]*["']?)?)?(?=…?$)/i,'');
+  const tokens = [...text.matchAll(/`[^`]*`|<code>[\s\S]*?<\/code>|<pre>[\s\S]*?<\/pre>|(?:\\?<|&lt;)(\\?\/)?(b|strong|i|u|s|font)([ \t]+color[ \t]*=[ \t]*(?:"[#a-z0-9_-]+"|'[#a-z0-9_-]+'|[#a-z0-9_-]+))?[ \t]*(?:\\?>|&gt;)|(?<!\\)\*\*|(?<!\\)__/gi)];
   const open = new Map<string,number[]>(), paired = new Map<number,number>();
   for (const [i, token] of tokens.entries()) {
-    if (token[0].startsWith('`')) continue; // Keep example code literal.
+    if (token[0].startsWith('`') || /^<(?:code|pre)>/i.test(token[0])) continue; // Keep example code literal.
     const marker = (token[2] ?? token[0]).toLowerCase();
+    if ((marker==='font' && !token[1])!==!!token[3]) continue;
     const pos = token.index!;
     if (marker === '__' && /[a-z0-9]/i.test(text[pos-1] ?? '') && /[a-z0-9]/i.test(text[pos+2] ?? '')) continue;
     // A stray Markdown marker inside a rich-text block must not hide </b>.
@@ -94,10 +127,9 @@ export function messageRuns(source: string, preview = false, singleLine = false)
       open.set(marker,stack);
     }
   }
-  // Chat, task and approval excerpts can be cut in the middle of a bold
-  // span or its closing tag. Never repair an incomplete tag in a full body.
-  if (preview && (open.get('b')?.length || open.get('strong')?.length) && mayBeClipped(source)) {
-    for (const tag of ['b','strong']) {
+  // Preserve the visible text up to the cut, even inside a styled span.
+  if (clipped) {
+    for (const tag of ['b','strong','i','u','s','font']) {
       const pending = open.get(tag);
       if (!pending?.length) continue;
       for (const i of pending) paired.set(i,1);
@@ -107,7 +139,7 @@ export function messageRuns(source: string, preview = false, singleLine = false)
       }
     }
   }
-  const runs: {text:string;bold:boolean;italic:boolean;underline:boolean;strike:boolean;mention:boolean}[] = [];
+  const runs: MessageRun[] = [];
   const depth = {bold:0,italic:0,underline:0,strike:0};
   let start = 0;
   const push = (end: number) => {
@@ -124,11 +156,12 @@ export function messageRuns(source: string, preview = false, singleLine = false)
     push(token.index!);
     const tag = token[2]?.toLowerCase();
     const style = tag === 'i' ? 'italic' : tag === 'u' ? 'underline' : tag === 's' ? 'strike' : 'bold';
-    depth[style] += change;
+    // Font color is deliberately ignored. Keep theme contrast and nested styles.
+    if (tag!=='font') depth[style] += change;
     start = token.index! + token[0].length;
   }
   push(text.length);
-  return runs;
+  return query.trim() ? highlightRuns(runs,query.trim()) : runs;
 }
 
 // Native options and text inputs cannot contain styled spans.

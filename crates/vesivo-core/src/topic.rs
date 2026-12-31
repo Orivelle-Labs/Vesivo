@@ -3,6 +3,9 @@
 use crate::{V, s, stable_id, yes};
 use std::collections::HashMap;
 
+mod text;
+pub(crate) use text::TopicText;
+
 pub fn valid(value: &V) -> bool {
     let value = s(value);
     value.len() <= 160
@@ -49,8 +52,8 @@ pub(crate) fn titles(rows: &[V], render: impl Fn(&V) -> String) -> HashMap<Strin
             {
                 return None;
             }
-            let title = render(m).split_whitespace().collect::<Vec<_>>().join(" ");
-            (!title.is_empty()).then(|| (thread.to_owned(), crate::agent::excerpt(&title, 52)))
+            let title = TopicText::new(&render(m)).title();
+            (!title.is_empty()).then(|| (thread.to_owned(), title))
         })
         .collect()
 }

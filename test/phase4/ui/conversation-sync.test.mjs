@@ -47,7 +47,8 @@ test('topic paging discards stale and misrouted rows and never acknowledges the 
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
     connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
   const chatId='oc_topics', thread=Vue.ref('omt_a'), pages=[], writes=[];
-  const chat=Vue.ref({chatId,selected:true,activity:{kind:'message',id:'batch',unreadCount:3}});
+  client.snapshot={...client.snapshot,readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}]};
+  const chat=Vue.ref({chatId,chatType:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit',activity:{kind:'message',id:'batch',unreadCount:3}});
   const page=(threadId,id)=>({messages:[{messageId:id,threadId,chatId}],total:2});
   client.call=async (method,params)=>{
     if(method==='data.messages')return new Promise(finish=>pages.push({params,finish}));
@@ -93,46 +94,69 @@ test('topic paging discards stale and misrouted rows and never acknowledges the 
 
 test('the topic directory searches beyond the current page and isolates filters, stale pages and logins',async t=>{
   const client=reviewFixture(t), profile='vesivo-owned-v1';
-  const group={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed'};
+  const group={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit'};
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
     connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true},
+    readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:['oc_a','oc_b','oc_c'],expiresAtMs:null}],
     chats:[{...group,chatId:'oc_a',chatMode:'topic'},{...group,chatId:'oc_b',groupMessageType:'thread'},
       {...group,chatId:'oc_c',hasTopics:true},{...group,chatId:'oc_plain'},{...group,chatId:'oc_excluded',hasTopics:true,selected:false}]};
   const calls=[];
   client.call=async(method,params,{isCurrent})=>new Promise(finish=>calls.push({method,params,isCurrent,finish}));
-  const scope=Vue.effectScope(),dir=scope.run(useTopicDirectory);
+  const selected=Vue.ref('omt_8'), id=Vue.ref('oc_a');
+  const chat=Vue.computed(()=>client.snapshot.chats.find(c=>c.chatId===id.value));
+  const scope=Vue.effectScope(),dir=scope.run(()=>useTopicDirectory(chat,selected));
   t.after(()=>scope.stop());
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
   const page=(offset,...ids)=>({topics:ids.map(threadId=>({threadId})),total:8,offset,counts:{all:8,at:1,pending:2,mine:1}});
-  dir.open('oc_a','omt_8');
-  assert.deepEqual(dir.groups.map(g=>g.chatId),['oc_a','oc_b','oc_c']);
+  assert.equal(dir.opened,false);
+  assert.equal(dir.available,true);
+  dir.open();
   assert.deepEqual(calls[0].params,{chatId:'oc_a',filter:'all',threadId:'omt_8',limit:6});
   calls[0].finish(page(6,'omt_7','omt_8'));await settle();
-  assert.equal(dir.thread,'omt_8');
+  assert.equal(dir.current.threadId,'omt_8');
+  assert.equal(dir.total,8);
   dir.move(-1);
   assert.equal(calls[1].params.offset,0);
   calls[1].finish(page(0,'omt_1'));await settle();
+  assert.equal(dir.current.threadId,'omt_8','paging must not choose the first row');
   dir.find(' 登录 ');
   await new Promise(resolve=>setTimeout(resolve,210));
   assert.deepEqual(calls[2].params,{chatId:'oc_a',filter:'all',query:'登录',limit:6,offset:0});
-  calls[2].finish(page(0,'omt_8'));await settle();
-  assert.equal(dir.term,'登录');
-  dir.allMessages();assert.equal(dir.thread,'');assert.equal(dir.term,'');
-  dir.choose('omt_8');assert.equal(dir.term,'登录');
+  calls[2].finish({...page(0,'omt_2'),counts:{all:1,at:1,pending:0,mine:0}});await settle();
+  assert.equal(dir.total,8,'the button counts all topics, independent of a search');
+  assert.equal(dir.current.threadId,'omt_8');
+  assert.equal(dir.selected,'omt_8');
+  dir.close();assert.equal(dir.opened,false);
+  dir.open();assert.equal(dir.query,' 登录 ');assert.equal(calls.length,3);
+  selected.value='omt_2';await Vue.nextTick();
+  assert.equal(dir.current.threadId,'omt_2');
   dir.find(dir.query,'at');
-  assert.deepEqual(calls[3].params,{chatId:'oc_a',filter:'at',threadId:'omt_8',limit:6,query:'登录'});
-  dir.open('oc_b');
+  assert.deepEqual(calls[3].params,{chatId:'oc_a',filter:'at',threadId:'omt_2',limit:6,query:'登录'});
+  id.value='oc_b';selected.value='';await Vue.nextTick();
   assert.equal(calls[3].isCurrent(),false);
-  assert.equal(dir.thread,'');assert.equal(dir.query,'');assert.equal(dir.filter,'all');
+  assert.equal(dir.opened,false);assert.equal(dir.query,'');assert.equal(dir.filter,'all');
+  assert.equal(dir.current,undefined);assert.equal(dir.total,undefined);
   calls[4].finish(page(0,'omt_new'));await settle();
   calls[3].finish(page(0,'omt_late'));await settle();
-  assert.equal(dir.thread,'omt_new');
+  assert.equal(dir.page.topics[0].threadId,'omt_new');
+  assert.equal(dir.selected,'','the whole group stays selected');
+  dir.open();
   dir.find('超'.repeat(81));
   assert.match(dir.queryError,/80/);assert.equal(calls.length,5);
   dir.find('','mine');
   client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,sessionId:'reconnected'}};
   calls[5].finish(page(0,'omt_wrong'));await settle();
-  assert.equal(dir.page,undefined);assert.equal(dir.thread,'');assert.equal(dir.chat,undefined);
+  assert.equal(dir.page,undefined);assert.equal(dir.current,undefined);assert.equal(dir.opened,false);
+  assert.equal(calls[5].isCurrent(),false);
+  assert.deepEqual(calls[6].params,{chatId:'oc_b',filter:'all',offset:0,limit:6});
+  calls[6].finish(page(0,'omt_fresh'));await settle();
+  dir.open();
+  const allowed=client.snapshot;
+  client.snapshot={...allowed,readGrants:[{...allowed.readGrants[0],decision:'revoked'}]};await Vue.nextTick();
+  assert.equal(dir.page,undefined);assert.equal(dir.opened,false);assert.equal(dir.available,false);
+  dir.open();assert.equal(dir.opened,false);
+  client.snapshot=allowed;id.value='oc_excluded';await Vue.nextTick();
+  assert.equal(dir.available,false);assert.equal(calls.length,7);
   assert.ok(calls.every(c=>c.method==='data.topics'));
 });
 
@@ -144,12 +168,13 @@ test('search matches use their own offset and wrap both ways without moving the 
     connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
   globalThis.window.addEventListener=globalThis.window.removeEventListener=()=>{};
   const chatId='oc_topics',threadId='omt_thread',calls=[],query=Vue.ref('登录'),target=Vue.ref('om_source');
+  client.snapshot={...client.snapshot,readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}]};
   const page=(offset,...ids)=>({messages:ids.map(messageId=>({chatId,threadId,messageId})),total:90,offset});
   client.call=async(method,params)=>new Promise(finish=>calls.push({method,params,finish}));
   const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
   let history;
   app=renderer.createApp({setup(){
-    history=useConversationHistory(Vue.ref({chatId,selected:true}),target,Vue.ref(true),Vue.ref(threadId),query);
+    history=useConversationHistory(Vue.ref({chatId,chatType:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit'}),target,Vue.ref(true),Vue.ref(threadId),query);
     return ()=>null;
   }});
   app.mount({});
@@ -176,6 +201,14 @@ test('search matches use their own offset and wrap both ways without moving the 
   assert.equal(history.hit.value.count,0);
   assert.deepEqual(history.history.value.map(m=>m.messageId),['om_source']);
   assert.equal(target.value,'om_source');
+  calls[5].finish(page(0,'om_source'));await settle();
+  assert.equal(history.history.value[0].messageId,'om_source');
+  const more=history.load(true);
+  client.snapshot={...client.snapshot,readGrants:[]};await Vue.nextTick();
+  assert.deepEqual(history.history.value,[],'a revoked grant must clear the displayed thread');
+  calls[6].finish(page(1,'om_after_revoke'));await more;
+  assert.deepEqual(history.history.value,[]);
+  assert.equal(calls.length,7,'losing the grant must not fall back to whole-group history');
   assert.ok(calls.every(c=>c.method==='data.messages'));
 });
 

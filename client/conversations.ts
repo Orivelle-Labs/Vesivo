@@ -1,7 +1,7 @@
 import type { AgentApproval, AgentPolicy, ConversationTask } from '../shared/agent';
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 import { feishuReady, configuredModelReady } from './external-state.ts';
-import { messageParagraphs } from './message-text.ts';
+import { messageParagraphs, plainMessageText } from './message-text.ts';
 
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind:'directory'; chatId?:string; section?:'communication' }
@@ -32,6 +32,18 @@ export function chatKind(chat: Chat) {
   return chat.groupMessageType === 'thread' ? '群聊 · 话题模式' : '群聊';
 }
 
+// Match the local topic reader's chat/grant boundary. Both the directory
+// and the open thread must forget cached text when this boundary changes.
+export function topicReadScope(chat:Chat|undefined, state:ClientSnapshot|null, now:number) {
+  if (!state || chat?.chatType!=='group' || !chat.selected || !chat.selectable ||
+      chat.paused || chat.decision!=='allowed' || chat.readMode==='off') return '';
+  const grant=state.readGrants?.find(g=>g.decision==='allowed' && g.chatIds.includes(chat.chatId)
+    && (g.expiresAtMs==null || g.expiresAtMs>now)
+    && (g.scope==='global')===(chat.readMode==='inherit'));
+  return grant ? JSON.stringify([state.connection.accountAlias,state.connection.sessionId,chat.chatId,
+    chat.permissionRevision,grant.grantId,grant.earliestReadSec,grant.approvedAtMs]) : '';
+}
+
 // These are display and history filters only. The renderer never supplies
 // a thread or a parent when approving a reply.
 export function issueThread(item: ConversationItem, task = item.task) {
@@ -56,20 +68,20 @@ export function ownerHandles(policy: AgentPolicy | undefined, threadId?: string,
 }
 
 export function threadName(id: string, title?: string) {
-  return title?.trim() || '话题 #' + id.replace(/^omt_/, '').slice(-8);
+  return (title && plainMessageText(title,false,true)) || '话题 #' + id.replace(/^omt_/, '').slice(-8);
 }
 
 export function threadOptions(messages: {threadId?:string;threadTitle?:string}[]) {
   const topics = new Map<string, string>();
   for (const m of messages) {
     const id = m.threadId ?? '';
-    if (!topics.get(id)) topics.set(id, m.threadTitle?.trim() ?? '');
+    if (!topics.get(id)) topics.set(id, plainMessageText(m.threadTitle ?? '',false,true));
   }
   const counts = new Map<string,number>();
   for (const label of topics.values()) counts.set(label,(counts.get(label) ?? 0)+1);
   return [...topics].map(([value,title]) => {
     const duplicate = title && (counts.get(title) ?? 0)>1;
-    const label = duplicate ? threadName(value)+' · '+title : threadName(value,title);
+    const label = duplicate ? threadName(value)+' · '+title : title || threadName(value);
     return {value, label:value ? label : '普通消息'};
   });
 }
@@ -471,8 +483,10 @@ export function activityGroups(chats: Chat[], recent: Chat[], search: boolean, o
   // Keep only the deliberately opened conversation in its normal sort position.
   // Use the current snapshot, so the badge clears and exclusions still apply.
   const visible = fallback ? recent.filter(c => !c.muted && !c.activity)
-    : chats.filter(c => !c.muted && (search || hasNewActivity(c)
-      || (c.activity?.unreadCount === 0 && openedKey === 'chat/' + c.chatId)));
+    : chats.filter(c => {
+      if (c.muted) return search && c.chatType === 'group' && c.selectable && c.selected;
+      return search || hasNewActivity(c) || (c.activity?.unreadCount === 0 && openedKey === 'chat/' + c.chatId);
+    });
   const ranks = new Map(recent.map((chat, i) => [chat.chatId, i]));
   const rank = (id: string) => ranks.get(id) ?? recent.length;
   const rows = visible.map(activityRow).sort((a,b) => b.time - a.time || rank(a.chatId) - rank(b.chatId));

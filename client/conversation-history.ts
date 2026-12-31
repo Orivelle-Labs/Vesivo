@@ -1,7 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComputedRef } from 'vue';
 import type { AgentTask, ConversationTask } from '../shared/agent';
 import type { Chat, MessageView, MethodMap } from '../shared/ipc';
-import { handledConversations, handledTurn, hasNewActivity } from './conversations';
+import { handledConversations, handledTurn, hasNewActivity, topicReadScope } from './conversations';
 import { useClientStore } from './stores/client';
 
 // Snapshot tasks prioritise live work and decisions. The paged list is in
@@ -68,9 +68,12 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
   const loading = ref(false), more = ref(false), failed = ref(false);
   const newer = ref(0);
   const hit = ref<{count:number;index:number;messageId?:string}>({count:0,index:0});
-  const identity = computed(() => client.feishuReady && chat.value?.selected
-    ? JSON.stringify([client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,
-      chat.value.chatId, thread.value, search?.value, thread.value ? chat.value.permissionRevision : undefined]) : '');
+  const identity = computed(() => {
+    if (!client.feishuReady || !chat.value?.selected) return '';
+    const key = thread.value ? topicReadScope(chat.value,client.snapshot,client.now)
+      : JSON.stringify([client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,chat.value.chatId]);
+    return key ? JSON.stringify([key,thread.value,search?.value]) : '';
+  });
   const scope = () => thread.value ? {threadId:thread.value} : {};
   let generation = 0;
   let renderedActivity = '', marking = '';

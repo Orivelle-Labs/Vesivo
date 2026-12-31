@@ -4,6 +4,7 @@ import type { MethodMap } from '../../shared/ipc';
 import { useRouter } from 'vue-router';
 import ConnectionArt from './ConnectionArt.vue';
 import ConversationAvatar from './ConversationAvatar.vue';
+import MentionInboxSettings from './MentionInboxSettings.vue';
 import Modal from './Modal.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
@@ -194,16 +195,22 @@ const primary = computed(()=>dpopFailure.value?'重新授权飞书':mismatch.val
 const startMode = computed(() => canRestoreOriginal.value ? 'restore' : dpopFailure.value ? 'reauthorize' : stage.value==='restore' ? 'restore' : 'create');
 const readLabel=computed(()=>!client.globalRead?'未开启':!client.globalRead.automatic?'按需读取':client.globalRead.expiresAtMs?'限时收信':'持续收信');
 watch([() => client.connectionOpen, connectionContext], ([open]) => {
-  panel.value = open && (client.showDocumentPermissions || client.showSearchPermission) && identityDone.value ? 'tools' : 'main';
-  searchPermissionOnly.value=panel.value==='tools' && !!client.showSearchPermission;
-  if (client.showSearchPermission) {
-    if (panel.value==='tools' && !grantedTools.value.has('message_search')) toolCapabilities.value=['message_search'];
-    toolsConsent.value=false;
-    client.showSearchPermission=false;
-  }
+  panel.value = open && client.showDocumentPermissions && identityDone.value ? 'tools' : 'main';
+  searchPermissionOnly.value=false;
   if (client.showDocumentPermissions) client.showDocumentPermissions = false;
 });
-function back(){panel.value='main';revokeRead.value=false;toolsConsent.value=false;toolCapabilities.value=[];searchPermissionOnly.value=false;}
+function showSearchPermission() {
+  if (client.busy || !identityDone.value || panel.value!=='read') return;
+  panel.value='tools';
+  searchPermissionOnly.value=true;
+  toolsConsent.value=false;
+  toolCapabilities.value=grantedTools.value.has('message_search') ? [] : ['message_search'];
+}
+function back(){
+  panel.value=searchPermissionOnly.value ? 'read' : 'main';
+  revokeRead.value=toolsConsent.value=searchPermissionOnly.value=false;
+  toolCapabilities.value=[];
+}
 function read(){client.connectionOpen=false;client.conversationPanel={kind:'inbox'};}
 function cancelLogin() {
   if (!client.connectionOpen || checkingOriginal.value || !(restoring.value || cancellableFlow.value || replacing.value)) return;
@@ -379,6 +386,7 @@ function formatCredentialTime(value: string | null | undefined) {
           <div class="line"><Icon name="inbox"/>自动收集<em>{{client.collectionState}}</em></div>
           <div class="line"><Icon name="messages"/>收信范围<em>{{client.globalRead?.automatic?'未排除的私聊、普通群和话题群':'按会话授权'}}</em></div>
           <div class="line"><Icon name="clock"/>有效期<em>{{readLabel}}</em></div>
+          <MentionInboxSettings v-if="!revokeRead" @authorize="showSearchPermission"/>
           <p v-if="revokeRead">撤销后停止全局收信和起草，保留已收取的消息。</p>
         </div>
         <div class="actions">

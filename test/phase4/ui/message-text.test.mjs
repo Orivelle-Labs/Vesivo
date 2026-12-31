@@ -99,6 +99,32 @@ test('clipped bold stays readable in excerpts, while full messages preserve unfi
   }
 });
 
+test('Feishu color spans in old previews leave only readable text, including at a known cut', () => {
+  const colored='<font color="gray">已收到，<b>正在评估</b></font>';
+  const runs=messageRuns(colored,true,true);
+  assert.deepEqual(runs.map(r=>[r.text,r.bold]),[['已收到，',false],['正在评估',true]]);
+  for (const suffix of ['<font c','<font color="gr','<font color=gray>补充','<font color="#888">补充</fon']) {
+    const before='字'.repeat(90-suffix.length);
+    assert.equal(plainMessageText(before+suffix,true),before+(suffix.includes('补充')?'补充':''));
+    assert.equal(plainMessageText(before+suffix),before+suffix);
+  }
+  for (const literal of ['请保留 <font color=red>', '<font size=3>字</font>', '<font color=gray onclick=x>字</font>',
+    '<code>'+colored+'</code>', '<pre>'+colored+'</pre>', '`'+colored+'`']) {
+    assert.equal(plainMessageText(literal,true),literal);
+  }
+});
+
+test('topic hits cross style and paragraph boundaries without changing the displayed message', () => {
+  const body='版本\n正式<b>上线</b> K3.2，正式上线 K3X2。';
+  const runs=messageRuns(body,false,false,'版本 正式上线 K3.2');
+  assert.equal(runs.map(run=>run.text).join(''),'版本\n正式上线 K3.2，正式上线 K3X2。');
+  assert.equal(runs.filter(run=>run.hit).map(run=>run.text).join(''),'版本\n正式上线 K3.2');
+  assert.deepEqual(runs.filter(run=>run.bold && run.hit).map(run=>run.text),['上线']);
+  const multiple=messageRuns('再<b>次</b>再次',false,false,'再次');
+  assert.equal(multiple.filter(run=>run.hit).map(run=>run.text).join(''),'再次再次');
+  assert.equal(messageRuns('K3X2',false,false,'K3.2').some(run=>run.hit),false);
+});
+
 test('mentions preserve text and exclude email addresses, deleted bodies always take precedence', () => {
   const text = '请 @小李 @所有人 联系 a@example.org，@我';
   const runs = messageRuns(text);
