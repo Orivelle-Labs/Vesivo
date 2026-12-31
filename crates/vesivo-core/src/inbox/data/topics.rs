@@ -280,13 +280,9 @@ impl Topics<'_> {
         let mut matches = Vec::new();
         while let Some(r) = rows.next()? {
             let m = parse(&r.get::<_, String>("msg")?)?;
-            let text = self.text(&m);
+            let root = r.get_ref("root")?.data_type() != rusqlite::types::Type::Null;
             if self.sender(&m).to_lowercase().contains(&self.query)
-                || text.to_lowercase().contains(&self.query)
-                || r.get_ref("root")?.data_type() != rusqlite::types::Type::Null
-                    && topic::titles(std::slice::from_ref(&m), |_| text.clone())
-                        .values()
-                        .any(|title| title.to_lowercase().contains(&self.query))
+                || topic::TopicText::new(&self.text(&m)).matches(&self.query, root)
             {
                 matches.push(r.get("mid")?);
             }
@@ -342,13 +338,20 @@ impl Topics<'_> {
                 .store
                 .stored_message(self.chat, &r.get::<_, String>("preview")?)?
                 .ok_or_else(store::invalid_store)?;
+            // A search excerpt must include its hit even when the hit is in
+            // the heading. Only suppress a repeated title on the root itself.
+            let skip_heading = self.query.is_empty()
+                && root
+                    .as_ref()
+                    .is_some_and(|m| m["messageId"] == preview["messageId"]);
+            let text = topic::TopicText::new(&self.text(&preview));
             let mut row = json!({
                 "threadId":id, "threadTitle":titles.get(&id).map_or("",String::as_str),
                 "lastMessageAtMs":r.get::<_,i64>("latest")?, "messageCount":r.get::<_,usize>("size")?,
                 "mentionedMe":r.get::<_,bool>("at_me")?, "participated":r.get::<_,bool>("mine")?,
                 "pending":r.get::<_,bool>("pending")?, "hitCount":r.get::<_,usize>("hits")?,
                 "messageId":preview["messageId"],"senderName":self.sender(&preview),
-                "snippet":snippet(&self.text(&preview), &self.query),
+                "snippet":snippet(text.preview(skip_heading), &self.query),
             });
             if let Some(root) = root {
                 row["rootCreatedAtMs"] = root["createTimeMs"].clone();

@@ -93,6 +93,8 @@ Windows 工程版使用[官方 CLI 原包](../../config/windows-assets.json)。W
 
 [`data.topics` 和 `data.messages`](../../crates/vesivo-core/src/inbox/data/topics.rs) 共享[可见消息范围](../../crates/vesivo-core/src/inbox/data/visible.sql)。每次先核对当前账号、群权限、读取起点和七天保留期，再按话题聚合、筛选、分页和定位命中。搜索文本只用于本次本机查询，不另建正文副本。草稿定位和搜索定位都限定在当前群和话题，切换话题不会改写发送目标。
 
+[话题标题与预览](../../crates/vesivo-core/src/topic/text.rs)在读取时从可见消息中提取。仅用可读原帖生成标题，优先取独立标题行。预览和搜索先去掉已识别的成对样式标记，再截取正文或匹配片段。消息存储和发送依据保持原样。
+
 ## 会话正文
 
 有待判断的来信时，工作进程用本人身份[批量查询消息表情](https://github.com/larksuite/cli/blob/v1.0.100/internal/registry/catalog/services/im.json#L4150-L4353)。每批最多 20 条消息，每条每页最多 10 个表情，按消息各自的令牌最多读 4 页。持续收信将其作为状态查询，有限读取许可逐页消耗当前窗口的剩余额度。[适配器](../../crates/vesivo-worker/src/adapter/parse.rs)只提取本人添加的表情类型和时间。分页不完整、计数冲突或权限不明时，保留人工核对，不根据统计数推断本人操作。
