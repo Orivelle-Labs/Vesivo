@@ -54,9 +54,9 @@ function fixture(t) {
   client.connectionOpen = true;
   const Modal = { props: ['open'], emits: ['update:open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', { role: 'dialog' }, slots.default?.()) : null };
   const Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './MentionInboxSettings.vue':{default:()=>null}, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
-  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon, MentionInboxSettings:Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => { scope.stop(); client.dispose(); clearMocks(); if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
   return { client, ui, calls, port, html };
 }

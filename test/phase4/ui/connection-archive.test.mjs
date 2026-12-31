@@ -33,9 +33,9 @@ function fixture(t, options = {}) {
     },
   });
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) }, Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './MentionInboxSettings.vue':{default:()=>null}, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
-  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon, MentionInboxSettings:Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => scope.stop());
   return { client, ui, calls, html };
 }
@@ -174,11 +174,9 @@ test('busy native-unavailable and backend refusal paths never imply archival suc
 
 test('mention collection only preselects search and waits for explicit permission confirmation',async t=>{
   const f=fixture(t,{connection:{identityState:'verified',configState:'ready',oauthState:'complete'}});
-  f.client.connectionOpen=false;
-  await Vue.nextTick();
   f.client.notify=()=>{};
-  f.client.showSearchPermission=true;
-  f.client.connectionOpen=true;
+  f.ui.panel.value='read';
+  f.ui.showSearchPermission();
   await Vue.nextTick();
   assert.equal(f.ui.panel.value,'tools');
   assert.deepEqual(f.ui.toolCapabilities.value,['message_search']);
@@ -244,10 +242,8 @@ test('verified grants lock the reply checkbox and document selection submits onl
 test('the search shortcut cannot request a granted scope or submit a hidden choice', async t => {
   const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
     grantedCapabilities:['message_search'] } });
-  f.client.connectionOpen = false;
-  await Vue.nextTick();
-  f.client.showSearchPermission = true;
-  f.client.connectionOpen = true;
+  f.ui.panel.value='read';
+  f.ui.showSearchPermission();
   await Vue.nextTick();
   assert.deepEqual(f.ui.toolCapabilities.value, []);
   const html = await f.html();

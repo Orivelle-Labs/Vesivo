@@ -28,9 +28,9 @@ function fixture(t, configState, options = {}) {
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) };
   const Icon = { setup: () => () => Vue.h('span') };
   const component = componentScript(descriptor, { vue: Vue, 'vue-router': { useRouter: () => ({ push: async () => {} }) },
-    './ConnectionArt.vue': {default:Icon}, './ConversationAvatar.vue':{default:Icon}, './Modal.vue': {default:Modal}, './Icon.vue': {default:Icon},
+    './MentionInboxSettings.vue':{default:()=>null}, './ConnectionArt.vue': {default:Icon}, './ConversationAvatar.vue':{default:Icon}, './Modal.vue': {default:Modal}, './Icon.vue': {default:Icon},
     '../stores/client': {useClientStore:()=>client}, '../external-state': {canCancelFeishuConnection} });
-  const app = renderer.createApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon },
+  const app = renderer.createApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon, MentionInboxSettings:Icon },
     setup: () => ({...component.setup({}, {expose(){}})}), render });
   app.mount(root); t.after(() => app.unmount());
   return { calls, connection, client, text: () => text(root), buttons: () => descendants(root).filter(target => target.kind === 'button') };
