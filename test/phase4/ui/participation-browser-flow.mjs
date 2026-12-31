@@ -130,9 +130,17 @@ export async function participationFlow({page,state,task,getWork,at,mutations,pu
   await capture('progress-narrow');
   await page.setViewportSize({width:320,height:720});
   await capture('progress-small');
+  const cue=el('.vs-nav-item.is-active .has-review');
+  assert.ok(await cue.isVisible());
+  assert.ok(await cue.evaluate(b=>{
+    const dot=getComputedStyle(b,'::before');
+    return b.getBoundingClientRect().left + parseFloat(dot.left) + parseFloat(dot.width)
+      <= b.closest('a').getBoundingClientRect().right;
+  }));
   assert.equal(await button('忽略',footer).count(),0);
   await click('忽略进展',footer);
   await pill('等待进展');
+  assert.equal(await cue.count(),0);
   assert.deepEqual(mutations.at(-1),{method:'tasks.local',action:'dismissProgress',taskId:wait.taskId,version});
   assert.equal(find(wait.taskId).status,'waiting_information');
   assert.equal(find(wait.taskId).dueAtMs,wait.dueAtMs);

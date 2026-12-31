@@ -91,9 +91,9 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
             :title="item.name === 'tasks' ? participationHint : undefined"
             :aria-label="item.name === 'tasks' && participationHint ? `任务 ${taskCount}，${participationHint}` : undefined"
             @click.exact="conversations && item.name==='conversations' && (client.conversationTarget='列表')">
-            <Icon :name="item.icon" /><span>{{ item.label }}</span>
+            <Icon :name="item.icon" /><span :class="{ 'has-review': item.name === 'tasks' && participationHint }">{{ item.label }}</span>
             <span v-if="item.name === 'conversations' && client.queue.badgeCount" class="vs-nav-count">{{ client.queue.badgeCount }}</span>
-            <span v-if="item.name === 'tasks'" class="vs-nav-count" :class="{ 'has-review': participationHint }">{{ taskCount }}</span>
+            <span v-if="item.name === 'tasks'" class="vs-nav-count">{{ taskCount }}</span>
           </RouterLink>
         </nav>
         <div class="vs-side-bottom">
