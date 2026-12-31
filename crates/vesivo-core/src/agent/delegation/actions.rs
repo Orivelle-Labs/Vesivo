@@ -38,6 +38,8 @@ pub fn valid_delegation_request(p: &V) -> bool {
         "dismiss" => {
             fields(p, &["action", "suggestionId"], &[]).is_ok() && stable_id(&p["suggestionId"])
         }
+        "continue" => change(&["note"]) && text(&p["note"], 4000),
+        "readFeedback" | "reviewFeedback" => change(&[]),
         "answer" => {
             change(&["note", "chatId"])
                 && text(&p["note"], 4000)
@@ -74,7 +76,8 @@ impl Service {
         valid(valid_delegation_request(p), "委托参数无效。")?;
         let account = self.local_owner()?;
         let receipt = match s(&p["action"]) {
-            "plan" => {
+            "reviewFeedback" | "readFeedback" => self.agent_tx(|| self.feedback_change(p))?,
+            "plan" | "continue" => {
                 self.agent_owner()?;
                 allow(
                     !self.paused
@@ -109,17 +112,22 @@ impl Service {
             _ => self.agent_tx(|| self.delegation_change(p))?,
         };
         self.changed()?;
-        if !self.paused && !self.sleeping {
+        if p["action"] != "readFeedback" && !self.paused && !self.sleeping {
             self.agent_kick();
         }
         Ok(receipt)
     }
 
     fn delegation_plan(&self, account: &str, p: &V) -> Result<V> {
-        let mut request = p.clone();
+        let mut request = if p["action"] == "continue" {
+            self.completed_origin(p)?;
+            json!({"instruction":s(&p["note"]).trim(), "previousTaskId":p["taskId"]})
+        } else {
+            p.clone()
+        };
         remove(&mut request, &["action", "taskId", "version"]);
-        request["instruction"] = json!(s(&p["instruction"]).trim());
-        let edit = p.get("taskId").is_some();
+        request["instruction"] = json!(s(&request["instruction"]).trim());
+        let edit = p["action"] == "plan" && p.get("taskId").is_some();
         if edit {
             let t = self.delegation_current(p)?;
             if request.as_object().is_some_and(|o| o.len() == 1) {
@@ -213,7 +221,7 @@ impl Service {
             );
             // Suggestions are consumed on adoption. Keep only their original
             // message coordinates so an edit can revalidate that same source.
-            let mut source = selected(&request,&["chatId","messageId","focusItemId","sourceTaskId"]);
+            let mut source = selected(&request,&["chatId","messageId","focusItemId","sourceTaskId","previousTaskId"]);
             if let Some(id)=request["suggestionId"].as_str() {
                 let suggestion=self.delegation_suggestions(account)?.into_iter()
                     .find(|row|row["suggestionId"]==id).ok_or_else(||safe_error("conflict"))?;
@@ -221,7 +229,7 @@ impl Service {
             }
             t["delegationState"] =
                 json!({"key":hash,"source":source,"history":[],"contacts":[],"pending":[],"excluded":[]});
-            if request["focusItemId"].is_string() || request["sourceTaskId"].is_string() {
+            if request["focusItemId"].is_string() || request["sourceTaskId"].is_string() || request["previousTaskId"].is_string() {
                 t["delegationState"]["sourceRevision"] = input.revision.clone();
             }
             t["dueAtMs"] = plan["dueAtMs"].clone();

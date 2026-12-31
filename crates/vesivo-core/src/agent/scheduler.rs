@@ -215,12 +215,12 @@ impl Service {
             })
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
+        self.present_delegations(&mut tasks, false)?;
         for t in &mut tasks {
             if owner_decision::show_reconsideration(t) {
                 t["canReconsiderReply"] = json!(true);
             }
             rewrite::present_rewrite(t);
-            self.present_delegation(t, false)?;
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
                 t["imageRequest"] = stage.clone();
@@ -581,9 +581,16 @@ impl Service {
             self.agent_ingest(chat)?;
             break;
         }
+        let mut feedback = Vec::new();
         for t in self.agent_tasks(&account, None)? {
             if !self.continuing(epoch)? {
                 return Ok(());
+            }
+            if t["status"] == "completed" && delegation::managed(&t) {
+                if t["delegationState"]["feedback"]["due"].is_i64() {
+                    feedback.push(t);
+                }
+                continue;
             }
             if yes(&t["localOnly"])
                 || !t["learning"].is_null()
@@ -646,6 +653,9 @@ impl Service {
         }
         if self.continuing(epoch)? {
             self.extract_next(&account)?;
+        }
+        if self.continuing(epoch)? {
+            self.tick_feedback(&account, feedback)?;
         }
         if self.continuing(epoch)? {
             self.delegation_discover(&account)?;

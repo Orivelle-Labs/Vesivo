@@ -4,6 +4,8 @@ use super::*;
 use chrono::TimeZone;
 #[path = "tests/communication.rs"]
 mod communication;
+#[path = "tests/feedback_acceptance.rs"]
+mod feedback_acceptance;
 #[path = "tests/lifecycle.rs"]
 mod lifecycle;
 #[path = "tests/owner.rs"]

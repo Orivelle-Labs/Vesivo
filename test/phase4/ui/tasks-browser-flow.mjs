@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 import { delegationFlow, delegationMutation } from './delegation-browser-flow.mjs';
+import { delegationFeedbackFlow, feedbackMutation } from './delegation-feedback-browser-flow.mjs';
 import { completedTaskFlow } from './completed-task-flow.mjs';
 
 const out=resolve(process.env.VESIVO_TASK_SHOTS || '.local/task-browser');
@@ -57,6 +58,10 @@ state.data.bodyCount=8;
 function listProjection(t) {
   if (!t.delegation) return t;
   const {sourceMessages,delegation:{events,needsRefresh,...delegation},...task}=t;
+  if (delegation.feedback) {
+    const {summary,...status}=delegation.feedback;
+    delegation.feedback=status;
+  }
   return {...task,delegation};
 }
 function snapshot() {
@@ -152,7 +157,8 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
       conflictingTask=undefined;
       return {ok:false,requestId,revision,error:{kind:'conflict',message:'相关会话有变化，请重新核对后再发送。'}};
     }
-    delegationMutation({state,work,task,agent,request:p,receipt});
+    const args={state,work,task,agent,request:p,receipt};
+    if (!feedbackMutation(args)) delegationMutation(args);
   } else if (method==='tasks.create') {
     receipt.taskId='resources-'+ ++next;
     work.push(task(receipt.taskId,p.title,0,p.instruction,p.dueAtMs,{...agent,...p,status:'queued'}));
@@ -518,6 +524,7 @@ try {
     rejectNextConfirmation:id=>{conflictingTask=id;}});
   await completedTaskFlow({page,state,work,mutations,push,el,button,click,tab,shot,dialog,search,
     rejectNextDelete:(reason='domain')=>{rejectDelete=reason;}});
+  await delegationFeedbackFlow({page,state,task,agent,work,mutations,push,at,el,button,click,tab,shot,dialog});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assistanceOptions, confirmationIssue, delegationChats, delegationLabels, delegationReason, planIssue, recheckIssue, reminderSummary,
+import { assistanceOptions, completedFeedback, confirmationIssue, delegationChats, delegationLabels, delegationReason, feedbackAttention,
+  feedbackIssue, feedbackLabels, planIssue, recheckIssue, reminderSummary,
   resourceTaskOptions } from '../../../client/delegation.ts';
-import { taskLists, taskTab } from '../../../client/tasks.ts';
+import { taskDate, taskGroups, taskLists, taskTab } from '../../../client/tasks.ts';
 import { externalActionBlock } from '../../../client/external-state.ts';
 import { blocks, operationFor } from '../../../client/operations.ts';
 import { conflictReason, recoverMutation } from '../../../client/revision.ts';
@@ -201,4 +202,89 @@ test('a confirmation reserves the paged task and actual recipient without retain
   assert.equal(await recoverMutation(request,s,structuredClone(s),{},false),undefined);
   assert.equal(conflictReason('tasks.delegate','委托已更新，请查看最新内容。'),'委托已更新，请查看最新内容。');
   assert.equal(conflictReason('tasks.delegate','unknown provider output'),undefined);
+});
+
+function completedNotice(id,completedAt,feedback) {
+  return {...task('completed'),status:'completed',taskId:id,title:id,updatedAtMs:completedAt,
+    result:{evidence:{confirmedBy:'platform_readback',confirmedAtMs:completedAt}},
+    delegation:{stage:'completed',kind:'notify',originChatId:chatId,feedback:{canReview:true,unread:false,...feedback}}};
+}
+
+test('unread feedback stays in completed work, sorts by feedback time and preserves the original completion date',()=>{
+  const time=(day,hour)=>new Date(2026,11,day,hour).getTime();
+  const notice=completedNotice('Vesivo',time(1,10),{unread:true,atMs:time(30,18),state:'planned',summary:'不应索引的原话'});
+  const question=completedNotice('排期',time(26,9),{unread:true,atMs:time(31,9),state:'question'});
+  const other=completedNotice('更新手册',time(31,10));
+  const old=completedNotice('安排评审',time(1,11));
+  notice.updatedAtMs=time(31,12); // A backfilled observation must not replace completion or feedback time.
+  const rows=[old,notice,other,question];
+  const lists=q=>taskLists(rows,new Map(),new Set(),q);
+  const groups=(q='')=>taskGroups(lists(q).done,'done','2026-12-31');
+  assert.equal(lists('').todo.length+lists('').confirm.length,0);
+  assert.equal(lists('不应索引的原话').done.length,0);
+  assert.deepEqual(groups().map(g=>g.label),['新反馈','今天完成','12月1日完成']);
+  assert.deepEqual(groups()[0].rows.map(r=>[r.task.taskId,r.time]),[['排期','09:00'],['Vesivo','昨天 18:00']]);
+  assert.deepEqual(groups('Vesivo').flatMap(g=>g.rows.map(r=>r.task.taskId)),['Vesivo']);
+  assert.equal(taskDate(notice,'2026-12-31'),'12月1日 10:00 完成');
+  notice.delegation.feedback.unread=question.delegation.feedback.unread=false;
+  assert.deepEqual(groups().map(g=>g.label),['今天完成','12月26日完成','12月1日完成']);
+  assert.deepEqual(groups().flatMap(g=>g.rows.map(r=>r.task.taskId)),['更新手册','排期','安排评审','Vesivo']);
+  assert.equal(feedbackAttention(completedFeedback(question)),true,'marking read does not resolve an open question');
+});
+
+test('feedback labels distinguish acknowledgement, intent, a reported result and uncertain evidence',()=>{
+  assert.equal(new Set(Object.values(feedbackLabels)).size,7);
+  for (const state of ['acknowledged','planned','update','clue','reported','question','blocked']) {
+    assert.ok(feedbackLabels[state]);
+    assert.equal(feedbackAttention({state}),['question','blocked'].includes(state));
+  }
+  for (const state of ['acknowledged','planned','clue']) assert.doesNotMatch(feedbackLabels[state],/完成|办妥/);
+});
+
+test('only completed assignments with an active original grant support feedback review and follow-up planning',()=>{
+  const notice=completedNotice(taskId,now,{unread:true});
+  for (const changed of [
+    {...notice,status:'cancelled'}, {...notice,bodyDeleted:true}, {...notice,delegation:{...notice.delegation,stage:'unknown'}},
+    {...notice,result:{evidence:{confirmedBy:'owner_archive'}}}, {...notice,delegation:undefined},
+  ]) {
+    assert.equal(completedFeedback(changed),undefined);
+    assert.ok(feedbackIssue(state(),changed,now));
+  }
+  const s=state();
+  s.connection.grantedCapabilities=[];
+  assert.equal(feedbackIssue(s,notice,now),'');
+  assert.ok(feedbackIssue(s,{...notice,informationVersion:undefined},now));
+  assert.ok(feedbackIssue(s,completedNotice(taskId,now,{canReview:false}),now));
+  assert.ok(feedbackIssue(s,{...notice,delegation:{...notice.delegation,originChatId:'oc_other'}},now));
+  for (const invalidate of [
+    x=>x.agent.policies[0].revoked=true,x=>x.agent.policies[0].modelConsent=false,
+    x=>x.model.fingerprint='new-model',x=>x.readGrants[0].collectionPaused=true,x=>x.readGrants[0].expiresAtMs=now,
+    x=>x.connection.readReady=false,x=>x.runtime.paused=true,x=>x.runtime.sleeping=true,x=>x.agent.enabled=false,
+  ]) {
+    const changed=structuredClone(s);
+    invalidate(changed);
+    assert.ok(feedbackIssue(changed,notice,now));
+  }
+});
+
+test('reviewing history and continuing require no send grant, never replay a stale operation or store a note in locks',async()=>{
+  const s=state();
+  s.connection.grantedCapabilities=[];
+  const paused=structuredClone(s);
+  paused.runtime.paused=true;
+  for (const action of ['readFeedback','reviewFeedback','continue']) {
+    const params={action,taskId,version:4,...(action==='continue'?{note:'请确认升级的结果。'}:{})};
+    const request=mutation(params);
+    assert.equal(externalActionBlock(s,'tasks.delegate',params),null);
+    assert.equal(!!externalActionBlock(paused,'tasks.delegate',params),action!=='readFeedback');
+    const lock=operationFor(request,s);
+    assert.deepEqual(lock,{method:'tasks.delegate',area:'task',taskId});
+    assert.ok(blocks(lock,'task',{taskId}));
+    assert.ok(blocks(lock,'taskList'));
+    assert.equal(await recoverMutation(request,s,structuredClone(s),{},false),undefined);
+  }
+  for (const message of ['委托或原会话已变化，请重新核对。','请先确认原会话的读取授权、联系对象和模型设置。','正在核对反馈，请稍后查看。']) {
+    assert.equal(conflictReason('tasks.delegate',message),message);
+    assert.equal(conflictReason('tasks.delegate',message+'模型消息'),undefined);
+  }
 });

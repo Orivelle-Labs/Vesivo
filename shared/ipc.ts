@@ -44,6 +44,8 @@ export interface ClientSnapshot {communicationAvailable?:boolean;communicationCh
 export type DelegationRequest =
   | {action:'plan'; instruction:string; chatId?:string;messageId?:string;focusItemId?:string;sourceTaskId?:string;suggestionId?:string;taskId?:string;version?:number}
   | {action:'confirm';taskId:string;version:number;text?:string}
+  | {action:'readFeedback'|'reviewFeedback';taskId:string;version:number}
+  | {action:'continue';taskId:string;version:number;note:string}
   | {action:'decline'|'pause'|'resume'|'cancel'|'complete'|'recheck'|'personal'|'archive'|'refresh';taskId:string;version:number}
   | {action:'answer';taskId:string;version:number;note:string;chatId?:string}
   | {action:'dismiss';suggestionId:string};

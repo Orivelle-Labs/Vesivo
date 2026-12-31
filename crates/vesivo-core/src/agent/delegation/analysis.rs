@@ -7,6 +7,7 @@ pub fn is_delegation_prompt(prompt: &str) -> bool {
         prompt,
         planning::DELEGATION_PLAN_PROMPT
             | discovery::DELEGATION_DISCOVERY_PROMPT
+            | feedback::FEEDBACK_PROMPT
             | progress::PROGRESS_PROMPT
             | progress::REVIEW_PROMPT
     )

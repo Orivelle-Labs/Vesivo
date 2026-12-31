@@ -404,6 +404,7 @@ impl Service {
             }
             let watch = group && !self.focus_rule(&account, &id)?.is_null();
             let mut checked_drafts = HashSet::new();
+            let mut completed = None;
             // Preserve event order, but let a caption extend only the previous
             // turn within its own thread, even if other topics interleaved.
             let mut timelines: HashMap<_, Vec<&V>> = HashMap::new();
@@ -458,6 +459,18 @@ impl Service {
                         && !yes(&g["collectionPaused"])
                         && m["sender"]["id"] != owner
                     {
+                        // Observations are non-exclusive and never own the inbox event.
+                        // An urgent question may also update several prior delegations.
+                        if yes(&p["modelConsent"])
+                            && p["modelFingerprint"] == self.model["fingerprint"]
+                        {
+                            if completed.is_none() {
+                                completed = Some(self.feedback_candidates(&p)?);
+                            }
+                            if let Some(candidates) = &mut completed {
+                                queued |= self.queue_feedback(candidates, m, history, group)?;
+                            }
+                        }
                         if delegated {
                             (task_id, clue) = self.route_delegation(&p, m, group)?;
                         }
