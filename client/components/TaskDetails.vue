@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
-import type { AgentTask, TaskMessage } from '../../shared/agent';
+import type { AgentTask } from '../../shared/agent';
 import { dateLabel, isTerminal, needsAttention, stepLabels, taskActivity, tokenUsageLabels, toolLabels } from '../agent';
 import { matchingTopic, replyDirections, threadName } from '../conversations';
-import { taskDate, taskSources, taskTitle } from '../tasks';
+import { participationLabel, participationReview, taskDate, taskSourcePreview, taskSources, taskTitle, waitingForProgress } from '../tasks';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import ApprovalCard from './ApprovalCard.vue';
@@ -12,7 +12,7 @@ import ResultView from './ResultView.vue';
 import TaskMessages from './TaskMessages.vue';
 
 const props = defineProps<{selected:AgentTask; room:string; today:string; locked:boolean}>();
-const emit = defineEmits<{back:[];edit:[];delegate:[];delete:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'] }>();
+const emit = defineEmits<{back:[];edit:[];delegate:[];delete:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'|'accept'|'dismissProgress'] }>();
 const client = useClientStore();
 const chat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId));
 const question = computed(()=>props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !props.selected.localOnly
@@ -24,27 +24,32 @@ const approvals = computed(()=>client.pendingApprovals.filter(a=>a.taskId===prop
 const reply = computed(()=>approvals.value.length===1 && approvals.value[0].toolName==='messages_reply' ? approvals.value[0] : null);
 const replyKey = computed(()=>[reply.value?.approvalId,reply.value?.digest,reply.value?.policyVersion].join('/'));
 const card = ref<InstanceType<typeof ApprovalCard>>();
-const sourceOpen = ref(false), messages = shallowRef<TaskMessage[]>([]);
+const sourceOpen = ref(false), source = shallowRef<AgentTask>();
+const messages = computed(()=>source.value?.sourceMessages ?? []);
 const topicName = computed(()=>props.selected.threadId
   ? threadName(props.selected.threadId,messages.value.find(m=>m.threadId===props.selected.threadId && m.threadTitle)?.threadTitle) : '');
 const group = computed(()=>chat.value?.chatType==='group');
-const rows = computed(()=>taskSources(props.selected,messages.value,props.room,group.value));
-const preview = computed(()=>rows.value.length<=3 ? rows.value : [rows.value[0],...rows.value.slice(-2)]);
-const locked = computed(()=>props.locked || !!reply.value && client.busyFor('chat',reply.value));
+const rows = computed(()=>taskSources(source.value ?? props.selected,messages.value,props.room,group.value));
+const preview = computed(()=>taskSourcePreview(props.selected,rows.value));
+const locked = computed(()=>props.locked || (!!props.selected.participation && !props.selected.localVersion)
+  || !!reply.value && client.busyFor('chat',reply.value));
 const t = computed(()=>props.selected);
 const done = computed(()=>t.value.status==='completed');
 const paused = computed(()=>t.value.status==='paused');
-const attention = computed(()=>needsAttention(t.value.status));
+const review = computed(()=>participationReview(t.value));
+const tracking = computed(()=>waitingForProgress(t.value));
+const attention = computed(()=>review.value || needsAttention(t.value.status));
 const waiting = computed(()=>!approvals.value.length && ['waiting_information','waiting_owner'].includes(t.value.status));
 const canResume = computed(()=>(!t.value.bodyDeleted || t.value.status==='unknown') && client.canResumeTask(t.value.taskId));
 const fact = computed(()=>t.value.questionKind==='fact');
 const questionLabel = computed(()=>fact.value ? '待你补充' : '待你决定');
 const badge = computed(()=>done.value ? '已完成' : question.value ? questionLabel.value : reply.value ? '待你确认发送' : approvals.value.length ? '待你确认'
-  : attention.value || paused.value ? taskActivity(t.value) : t.value.localOnly ? '我来跟进' : '青雀跟进');
-const statusIcon = computed(()=>done.value ? 'check' : attention.value ? 'decision' : paused.value ? 'pause' : t.value.localOnly ? 'hand' : 'spark');
+  : participationLabel(t.value) || (attention.value || paused.value ? taskActivity(t.value) : t.value.localOnly ? '我来跟进' : '青雀跟进'));
+const statusIcon = computed(()=>done.value ? 'check' : attention.value ? 'decision' : paused.value ? 'pause' : tracking.value ? 'clock' : t.value.localOnly ? 'hand' : 'spark');
 const pending = computed(()=>!isTerminal(t.value.status) && !t.value.bodyDeleted);
 const canEdit = computed(()=>pending.value && !t.value.review && t.value.status!=='unknown');
-const hasProgress = computed(()=>!!t.value.lastProgress && t.value.lastProgress!==t.value.instruction && !rows.value.some(m=>m.text===t.value.lastProgress));
+const hasProgress = computed(()=>t.value.participation!=='progress' && !!t.value.lastProgress && t.value.lastProgress!==t.value.instruction
+  && !preview.value.some(m=>m.text===t.value.lastProgress || m.tag==='最新进展'));
 const note = ref(''), submitting = ref(false);
 const choices = computed(()=>replyDirections(t.value));
 const answerBlocked = computed(()=>!question.value || !note.value.trim() || t.value.informationVersion==null || locked.value
@@ -65,7 +70,7 @@ function stepTitle(step: AgentTask['steps'][number]) {
 watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.updatedAtMs,props.selected.bodyDeleted,
     client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),
   async (_, __, cleanup)=>{
-    messages.value=[];
+    source.value=undefined;
     sourceOpen.value=false;
     const task = props.selected;
     if (task.bodyDeleted || !task.source.messageIds.length) return;
@@ -76,7 +81,7 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
     let data = await get();
     if (!data && current && rev!==client.snapshot?.revision) data = await get();
     const result = data as AgentTask|undefined;
-    if (current && result?.taskId===task.taskId && result.chatId===task.chatId && !result.bodyDeleted) messages.value=result.sourceMessages ?? [];
+    if (current && result?.taskId===task.taskId && result.chatId===task.chatId && !result.bodyDeleted) source.value=result;
   }, {immediate:true});
 </script>
 
@@ -87,7 +92,10 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
       <div class="hero">
         <span class="pill" :class="{done,confirm:attention}"><Icon :name="statusIcon"/>{{badge}}</span>
         <h2>{{taskTitle(selected)}}</h2>
-        <div class="props"><Icon name="calendar"/>{{taskDate(selected,today)}}</div>
+        <div v-if="(review || tracking) && !selected.dueAtMs && !selected.dueDay" class="props">
+          <Icon name="messages"/>{{review ? (selected.participation==='confirm'?'核对原话后，决定是否加入待办。':'如需自己跟进，可以加入待办。') : '关注与你这次发言有关的后续消息。'}}
+        </div>
+        <div v-else class="props"><Icon name="calendar"/>{{taskDate(selected,today)}}</div>
       </div>
       <div class="content">
         <p v-if="selected.bodyDeleted" class="vs-inline-notice">正文和关联内容已删除，保留状态和去重记录。</p>
@@ -108,7 +116,7 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
           <template v-if="selected.completionCriteria && selected.completionCriteria!=='本人确认完成'">
             <div class="quote-head note-head"><h3>完成条件</h3></div><p class="copy">{{selected.completionCriteria}}</p>
           </template>
-          <template v-if="selected.note || canEdit">
+          <template v-if="selected.note || canEdit && !review && !tracking">
             <div class="quote-head note-head"><h3>备注</h3></div>
             <p v-if="selected.note" class="copy">{{selected.note}}</p>
             <button v-else class="textbtn sub" type="button" :disabled="locked" @click="emit('edit')"><Icon name="plus"/>添加备注</button>
@@ -163,13 +171,23 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
       <span class="grow"></span>
       <button v-if="selected.localVersion" class="btn" type="button" :disabled="locked" @click="emit('action','reopen')"><Icon name="refresh"/>重新打开</button>
     </div>
-    <div v-else-if="!isTerminal(selected.status)" class="foot">
+    <div v-else-if="review && selected.localOnly" class="foot participation">
+      <button v-if="selected.participation==='progress'" type="button" class="textbtn sub" :disabled="locked"
+        title="仅忽略这条进展，继续跟进原事项" @click="emit('action','dismissProgress')">忽略进展</button>
+      <button v-else type="button" class="textbtn sub" :disabled="locked" title="忽略建议，保留群聊原文" @click="emit('action','remove')">忽略</button>
+      <span class="grow"></span>
+      <button v-if="canEdit" class="btn" type="button" :disabled="locked" title="编辑并加入待办" @click="emit('edit')">编辑</button>
+      <button v-if="selected.participation==='progress'" class="btn" type="button" :disabled="locked" @click="emit('action','complete')">标记完成</button>
+      <button class="btn primary" type="button" :disabled="locked" @click="emit('action','accept')"><Icon name="plus"/>加入待办</button>
+    </div>
+    <div v-else-if="!isTerminal(selected.status)" class="foot" :class="{participation:selected.participation}">
       <template v-if="selected.localOnly">
         <button type="button" class="textbtn sub" :disabled="locked" @click="emit('action','remove')"><Icon :name="selected.chatId?'decision':'trash'"/>{{selected.chatId ? '这不是任务' : '移出待办'}}</button>
         <span class="grow"></span>
         <button v-if="paused" class="btn" type="button" :disabled="locked" @click="emit('action','resume')"><Icon name="play"/>恢复跟进</button>
         <button v-if="canEdit" class="btn" type="button" :disabled="locked" @click="emit('edit')"><Icon name="edit"/>编辑</button>
-        <button v-if="canEdit" class="btn primary" type="button" :disabled="locked" @click="emit('delegate')"><Icon name="spark"/>交给青雀</button>
+        <button v-if="tracking" class="btn" type="button" :disabled="locked" @click="emit('action','pause')"><Icon name="pause"/>暂停跟进</button>
+        <button v-else-if="canEdit && !(selected.participation && paused)" class="btn" :class="{primary:!selected.participation}" type="button" :disabled="locked" @click="emit('delegate')"><Icon name="spark"/>交给青雀</button>
       </template>
       <template v-else>
         <button v-if="selected.status!=='unknown'" type="button" class="textbtn sub" :disabled="locked" @click="emit('action','remove')">取消任务</button>

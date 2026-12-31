@@ -28,11 +28,25 @@ export async function completedDeletion(rows:readonly AgentTask[], taskIds:reado
 }
 export const taskTitle = (t:AgentTask) => t.bodyDeleted ? '任务正文已删除' : t.title || '待整理任务';
 export const taskRoom = (t:AgentTask, names:Map<string,string>) => t.chatId ? names.get(t.chatId) || '关联会话' : t.delegation ? '青雀委托' : '手动创建';
+
+// The same personal task can move between waiting, review and action. Its
+// stored participation must not revive review controls after pause or closure.
+type ParticipationTask = Pick<AgentTask,'status'|'participation'>;
+export function participationReview(t:ParticipationTask) {
+  return t.status==='waiting_information' && (t.participation==='confirm' || t.participation==='progress');
+}
+export function waitingForProgress(t:ParticipationTask) {
+  return t.status==='waiting_information' && (t.participation==='waiting' || t.participation==='watch');
+}
+export function participationLabel(t:ParticipationTask) {
+  if (t.status!=='waiting_information' || !t.participation) return '';
+  return {action:'待我处理',confirm:'可能需要我跟进',waiting:'等待进展',watch:'等待结论',progress:'有新进展'}[t.participation];
+}
 export function taskTab(t:AgentTask, pending:Set<string>):TaskTab | null {
   if (t.legacyCandidate || t.status==='cancelled' || (t.bodyDeleted && t.status!=='unknown')) return null;
   if (t.status==='completed') return 'done';
   if (t.delegation) return delegationTab(t.delegation.stage);
-  return needsAttention(t.status) || pending.has(t.taskId) ? 'confirm' : 'todo';
+  return participationReview(t) || needsAttention(t.status) || pending.has(t.taskId) ? 'confirm' : 'todo';
 }
 
 const pad = (n:number) => String(n).padStart(2,'0');
@@ -72,7 +86,7 @@ function timing(t:AgentTask) {
 }
 export function taskDate(t:AgentTask, today:string) {
   const {day,time} = timing(t);
-  const kind = t.status==='completed' ? '完成' : t.localOnly ? '截止' : '跟进';
+  const kind = t.status==='completed' ? '完成' : t.localOnly && !t.participation ? '截止' : '跟进';
   if (!day) return '未设'+kind+'时间';
   return dayName(day,today) + (time ? ' '+time+' ' : '') + kind;
 }
@@ -94,8 +108,12 @@ export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:S
   return results;
 }
 export function taskGroups(rows:TaskRow[], tab:TaskTab, today:string) {
-  const buckets = new Map<string,TaskRow[]>(), unread:TaskRow[]=[];
+  const buckets = new Map<string,TaskRow[]>(), unread:TaskRow[]=[], waiting:TaskRow[]=[];
   for (const row of rows) {
+    if (tab==='todo' && waitingForProgress(row.task)) {
+      waiting.push(row);
+      continue;
+    }
     const feedback=tab==='done' && completedFeedback(row.task);
     if (feedback && feedback.unread) {
       const at=feedback.atMs;
@@ -107,16 +125,23 @@ export function taskGroups(rows:TaskRow[], tab:TaskTab, today:string) {
     group.push(row);
     buckets.set(row.day,group);
   }
-  const groups=[...buckets].sort(([a],[b])=> !a ? 1 : !b ? -1 : tab==='done' ? b.localeCompare(a) : a.localeCompare(b))
+  const byDay=(a:string,b:string)=>a===b ? 0 : !a ? 1 : !b ? -1 : tab==='done' ? b.localeCompare(a) : a.localeCompare(b);
+  const byTime=(a:TaskRow,b:TaskRow)=>(a.time||'99').localeCompare(b.time||'99') || b.task.updatedAtMs-a.task.updatedAtMs;
+  const groups=[...buckets].sort(([a],[b])=>byDay(a,b))
     .map(([day,items])=>({
       day, label:dayName(day,today)+(tab==='done'?'完成':''),
       overdue:tab!=='done' && !!day && day<today,
-      rows:items.sort((a,b)=>tab==='done' ? completedAt(b.task)-completedAt(a.task)
-        : (a.time||'99').localeCompare(b.time||'99') || b.task.updatedAtMs-a.task.updatedAtMs)
+      rows:items.sort(tab==='done' ? (a,b)=>completedAt(b.task)-completedAt(a.task) : byTime)
     }));
   if (unread.length) {
     const latest=(row:TaskRow)=>row.task.delegation?.feedback?.atMs ?? row.task.updatedAtMs;
     groups.unshift({day:'feedback',label:'新反馈',overdue:false,rows:unread.sort((a,b)=>latest(b)-latest(a))});
+  }
+  if (waiting.length) {
+    waiting.sort((a,b)=>byDay(a.day,b.day) || byTime(a,b));
+    groups.push({day:'waiting',label:'等待进展',overdue:false,rows:waiting.map(row=>({
+      ...row,time:row.day ? [dayName(row.day,today),row.time].filter(Boolean).join(' ') : '',
+    }))});
   }
   return groups;
 }
@@ -127,10 +152,14 @@ export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, gr
   const completion = completionEvidence(t)?.messageIds?.[0];
   const generated = !t.localOnly && (t.businessKey.startsWith('commitment:') || 'ownerApprovalId' in t.source);
   const manual = !t.localOnly && !generated && t.source.type==='owner_gui';
+  // Peer progress is evidence, never an owner statement. It remains separate
+  // even when two senders quote the same original text.
+  const progress = t.participation==='progress' && t.contextMessageIds?.at(-1);
   const rows = messages.filter(m=>m.chatId===t.chatId && (!t.threadId || !m.threadId || m.threadId===t.threadId)).map(m=>{
     const me = m.source==='self_unattributed';
     const author = me ? '我' : m.source==='agent_echo' ? '青雀' : m.senderName || (group ? '群成员' : room);
-    const tag = completion===m.messageId && !m.deleted && !m.bodyDeleted ? '完成依据'
+    const tag = m.deleted || m.bodyDeleted ? '' : completion===m.messageId ? '完成依据'
+      : progress===m.messageId && m.source==='peer' ? '最新进展'
       : me && t.source.messageIds.includes(m.messageId) ? '我的原话' : '';
     return {id:m.messageId,me,author,at:m.createTimeMs,tag,
       text:m.deleted || m.bodyDeleted ? '消息已删除' : m.text || (m.msgType==='image' ? '图片消息' : '暂无文字内容')};
@@ -142,4 +171,15 @@ export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, gr
       tag:manual ? '我的要求' : generated ? '任务说明' : mine ? '我的原话' : '',at:manual || generated ? t.createdAtMs : 0,text:t.instruction});
   }
   return rows;
+}
+
+export function taskSourcePreview(t:AgentTask, rows:ReturnType<typeof taskSources>) {
+  if (rows.length<=3) return rows;
+  if (!t.participation) return [rows[0],...rows.slice(-2)];
+  // Keep the owner's own words beside the new evidence, even after a long exchange.
+  const owner=rows.find(r=>r.id===t.source.messageIds[0]);
+  const evidence=rows.find(r=>r.tag==='最新进展' || r.tag==='完成依据');
+  const priority=[owner,evidence,rows[0],rows.at(-1),rows.at(-2)];
+  const preview=[...new Set(priority.filter(Boolean))].slice(0,3);
+  return rows.filter(row=>preview.includes(row));
 }

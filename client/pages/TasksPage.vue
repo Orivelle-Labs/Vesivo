@@ -9,7 +9,7 @@ import { useLocalPage } from '../composables/useLocalPage';
 import { useTaskDeletion } from '../composables/useTaskDeletion';
 import { useTaskExit } from '../composables/useTaskExit';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
-import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
+import { localDay, participationLabel, participationReview, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
 import { completedFeedback, delegationArchived, delegationLabels, feedbackAttention, type DelegationSeed } from '../delegation';
 import { contactLabels } from '../communication';
 import Icon from '../components/Icon.vue';
@@ -199,12 +199,12 @@ watch([()=>route.query.task,tasks,loaded],([id,,ready],prev)=>{
   if (typeof id==='string') select(id);
   else if (!lists.value.todo.length && lists.value.confirm.length) switchTab('confirm');
 },{immediate:true});
-// A planned task can move to 待确认 or 已完成 on a later worker snapshot.
+// A delegation or a group follow-up can move tabs on a later snapshot.
 // Keep that exact task open without pulling the user out of another draft.
 watch(tasks,rows=>{
   if (composer.value || picking.value || deletion.value || search.value.trim()) return;
   const current=rows.find(t=>t.taskId===activeId.value);
-  if (!current?.delegation) return;
+  if (!current || !current.delegation && !participationReview(current)) return;
   const to=taskTab(current,pending.value);
   if (to && to!==tab.value) { tab.value=to; reveal(); }
 });
@@ -247,7 +247,8 @@ async function saveLocal(change:LocalTaskChange, message:string) {
 function savePersonal(fields:PersonalTaskFields) {
   const task=form.value?.task;
   if (changed(task)) return;
-  if (task?.localVersion) void saveLocal({action:'edit',...fields,taskId:task.taskId,version:task.localVersion},'已保存更改');
+  if (task?.localVersion) void saveLocal({action:'edit',...fields,taskId:task.taskId,version:task.localVersion},
+    participationReview(task)?'已加入待办':'已保存更改');
   else if (!task) void saveLocal({action:'create',...fields},'已创建待办');
 }
 async function savedDelegation(id:string) {
@@ -305,9 +306,15 @@ function review(entries:ReviewDecision[]) {
   const removed = entries.filter(e=>e.choice==='remove').length;
   void saveLocal({action:'review',entries},'已移出 '+removed+' 条，保留 '+(entries.length-removed)+' 条');
 }
-type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive';
+type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive'|'accept'|'dismissProgress';
 async function action(task:AgentTask,name:Action,confirmed=false) {
   if (taskLocked(task) || changed(task)) return;
+  if (name==='accept' || name==='dismissProgress' || name==='remove' && participationReview(task)) {
+    if (!task.localOnly || !task.localVersion || !participationReview(task)) return;
+    if (name==='remove' && task.participation!=='confirm' || name==='dismissProgress' && task.participation!=='progress') return;
+    const message={accept:'已加入待办',dismissProgress:'已忽略进展，继续跟进原事项',remove:'已忽略建议，群聊原文已保留'};
+    return saveLocal({taskId:task.taskId,version:task.localVersion,action:name},message[name]);
+  }
   if (!confirmed && (name==='remove' || name==='archive' || (name==='complete' && !task.localVersion))) {
     confirm.value={task,action:name};return;
   }
@@ -344,6 +351,8 @@ function caption(t:AgentTask) {
   if (t.delegation) return delegationLabels[t.delegation.stage];
   if (t.status==='unknown') return '待核对结果';
   if (t.status==='failed') return '未完成';
+  const label=participationLabel(t);
+  if (label) return label;
   if (tab.value==='confirm') return '等你确认';
   if (t.status==='paused') return '已暂停';
   return t.localOnly ? '' : '青雀跟进';
