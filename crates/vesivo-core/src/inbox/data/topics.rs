@@ -105,7 +105,13 @@ impl Service {
             since,
             now,
             names,
-            query: s(&p["query"]).trim().to_lowercase(),
+            // Match the single spaces in TopicText even when a pasted
+            // phrase contains multiple spaces or a non-breaking space.
+            query: s(&p["query"])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase(),
         })
     }
 

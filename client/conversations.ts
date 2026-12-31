@@ -36,7 +36,11 @@ export function chatKind(chat: Chat) {
 // and the open thread must forget cached text when this boundary changes.
 export function topicReadScope(chat:Chat|undefined, state:ClientSnapshot|null, now:number) {
   if (!state || chat?.chatType!=='group' || !chat.selected || !chat.selectable ||
-      chat.paused || chat.decision!=='allowed' || chat.readMode==='off') return '';
+      chat.paused || chat.decision!=='allowed' || chat.readMode==='off' || !chat.actions?.read_context ||
+      (chat.expiresAtMs!=null && chat.expiresAtMs<=now)) return '';
+  // readReady can remain true with only private-chat access.
+  const scopes=state.connection.scopeGranted;
+  if (!scopes?.includes('im:message') || !scopes.includes('im:message.group_msg:get_as_user')) return '';
   const grant=state.readGrants?.find(g=>g.decision==='allowed' && g.chatIds.includes(chat.chatId)
     && (g.expiresAtMs==null || g.expiresAtMs>now)
     && (g.scope==='global')===(chat.readMode==='inherit'));

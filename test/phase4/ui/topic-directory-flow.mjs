@@ -198,8 +198,9 @@ export async function checkTopicDirectory(page,work) {
   await open();
   assert.equal(await news.getAttribute('aria-current'),'true');
   await screenshot('topic-rich-open');
-  await search.fill('正式上线 Kimi');
+  await search.fill('正式上线   Kimi');
   await total(1);
+  assert.equal(await news.locator('.topic-preview mark').innerText(),'正式上线 Kimi');
   await choose(announcement);
   await active.locator('mark').first().waitFor();
   assert.equal((await active.locator('mark').allTextContents()).join(''),'正式上线 Kimi');

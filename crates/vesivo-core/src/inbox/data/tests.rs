@@ -207,6 +207,14 @@ fn rich_topic_labels_and_search_excerpts_are_plain_without_rewriting_messages() 
         json!({"chatId":CHAT,"query":"font color"}),
     );
     assert_eq!(markup["total"], 0);
+    let spaced = json!({"chatId":CHAT,"query":" 正式上线   Kimi "});
+    let page = call(&mut v, "data.topics", spaced.clone());
+    assert_eq!(page["topics"][0]["messageId"], "om_root");
+    let thread = merged(spaced, &json!({"threadId":"omt_news"}));
+    assert_eq!(
+        call(&mut v, "data.messages", thread)["hitMessageId"],
+        "om_root"
+    );
     for params in [
         json!({"chatId":CHAT}),
         json!({"chatId":CHAT,"threadId":"omt_news"}),
