@@ -380,11 +380,22 @@ fn add_relationships(chosen: &[&V], rows: &mut [V], owner: &str) {
 // Use whole identifiers and adjacent Han characters so a case can match
 // a question even when the wording and punctuation are different.
 pub(crate) fn terms(text: &str) -> HashSet<&str> {
+    extract_terms(text, 3)
+}
+
+// A short identifier such as IR can disambiguate two otherwise identical
+// rules. Count it as one clue, not a match on its own. Recipient selection
+// keeps its stricter minimum length.
+pub(crate) fn knowledge_terms(text: &str) -> HashSet<&str> {
+    extract_terms(text, 2)
+}
+
+fn extract_terms(text: &str, min_ascii: usize) -> HashSet<&str> {
     let mut terms = HashSet::new();
     for part in pattern!(r"\p{Han}+|[a-z0-9]+(?:[._-][a-z0-9]+)*").find_iter(text) {
         let word = part.as_str();
         if word.is_ascii() {
-            if word.len() >= 3
+            if word.len() >= min_ascii
                 && (word.contains(|c: char| c.is_ascii_alphabetic())
                     || word.parse::<std::net::Ipv4Addr>().is_ok())
             {
@@ -427,7 +438,7 @@ fn subject(line: &str) -> Option<&str> {
 fn matches_subject(text: &str, query: &HashSet<&str>) -> bool {
     text.lines().filter_map(subject).any(|subject| {
         let subject = subject.to_ascii_lowercase();
-        let words = terms(&subject);
+        let words = knowledge_terms(&subject);
         !words.is_empty() && words.is_subset(query)
     })
 }
@@ -438,7 +449,13 @@ fn case_match<'a>(text: &str, query: &HashSet<&'a str>) -> (usize, HashSet<&'a s
     let weight = |terms: &HashSet<&str>| -> usize {
         terms
             .iter()
-            .map(|word| if word.is_ascii() { 2 } else { 1 })
+            .map(|word| {
+                if word.is_ascii() && word.len() >= 3 {
+                    2
+                } else {
+                    1
+                }
+            })
             .sum()
     };
     let mut context = String::new();
@@ -453,7 +470,7 @@ fn case_match<'a>(text: &str, query: &HashSet<&'a str>) -> (usize, HashSet<&'a s
     }
     // The body can mention several independent procedures. Only the title
     // and explicit conditions identify when a structured note is useful.
-    let mut matched = terms(if context.is_empty() { text } else { &context });
+    let mut matched = knowledge_terms(if context.is_empty() { text } else { &context });
     matched.retain(|word| query.contains(*word));
     matched.retain(|word| {
         !matches!(
@@ -477,21 +494,22 @@ fn case_match<'a>(text: &str, query: &HashSet<&'a str>) -> (usize, HashSet<&'a s
                 | "一下"
         )
     });
-    if context.is_empty() {
-        return (weight(&matched), HashSet::new());
-    }
     let shared: HashSet<_> = matched
         .iter()
         .filter_map(|word| query.get(*word).copied())
         .collect();
     let focus = weight(&shared);
+    if context.is_empty() {
+        return (focus, shared);
+    }
     (if focus < 2 { 0 } else { focus * 4 }, shared)
 }
 
-pub(crate) fn structured_score(text: &str, query: &HashSet<&str>) -> Option<usize> {
-    text.lines()
-        .any(|line| subject(line).is_some())
-        .then(|| case_match(text, query).0)
+// Structured legacy cases only match on their subject and conditions. A
+// plain sentence can also be found with the older exact-keyword lookup.
+pub(crate) fn knowledge_score(text: &str, query: &HashSet<&str>) -> Option<usize> {
+    let score = case_match(text, query).0;
+    (score >= 2 || text.lines().any(|line| subject(line).is_some())).then_some(score)
 }
 
 pub(super) fn reference_excerpt(text: &str) -> String {
@@ -526,10 +544,14 @@ fn reply_memories<'a>(available: &'a [V], rows: &[V], t: &V, limit: usize) -> Ve
         }
     }
     query.make_ascii_lowercase();
-    let query = terms(&query);
+    let query = knowledge_terms(&query);
     let mut cases: Vec<_> = available
         .iter()
-        .filter(|m| reference(m) && m["scope"] != "global" && learning::usable_knowledge(m))
+        .filter(|m| {
+            reference(m)
+                && learning::usable_knowledge(m)
+                && (m["scope"] != "global" || learning::can_use_global(m))
+        })
         .filter_map(|m| {
             let body = s(&m["text"]).to_ascii_lowercase();
             let (score, shared) = case_match(&body, &query);
@@ -790,12 +812,18 @@ impl Service {
 
     pub(super) fn task_memories(&self, t: &V, query: &str) -> Result<Vec<V>> {
         let lower = query.to_lowercase();
-        let key_terms = terms(&lower);
+        let key_terms = knowledge_terms(&lower);
         let words: Vec<_> = pattern!(r"[\s，。！？,.;:]+")
             .split(&lower)
             .filter(|w| !w.is_empty())
             .take(12)
             .collect();
+        // An explicit search can ask for the identifier alone. Match it as
+        // a whole word in the subject, never as the "ir" in "Fire".
+        let short_id = match words.as_slice() {
+            [id] if id.len() == 2 && id.is_ascii() && key_terms.contains(*id) => Some(*id),
+            _ => None,
+        };
         let entries = applicable(
             self.memories(s(&t["accountKey"]))?,
             s(&t["chatId"]),
@@ -805,8 +833,16 @@ impl Service {
             .into_iter()
             .filter_map(|m| {
                 let content = s(&m["text"]).to_lowercase();
+                if reference(&m)
+                    && let Some(id) = short_id
+                {
+                    return case_match(&content, &key_terms)
+                        .1
+                        .contains(id)
+                        .then_some((1, m));
+                }
                 let score = reference(&m)
-                    .then(|| structured_score(&content, &key_terms))
+                    .then(|| knowledge_score(&content, &key_terms))
                     .flatten()
                     .unwrap_or_else(|| words.iter().filter(|w| content.contains(**w)).count());
                 (score > 0).then_some((score, m))
@@ -1255,6 +1291,23 @@ mod tests {
                 && short.contains("核实库存")
         );
     }
+    #[test]
+    fn short_product_names_disambiguate_rules_without_matching_an_unrelated_word() {
+        let saved = vec![
+            json!({"category":"knowledge","text":"HR 漏洞由内部负责修复。"}),
+            json!({"category":"knowledge","text":"IR 漏洞由供应商负责修复。"}),
+            json!({"category":"knowledge","text":"Fire 系统漏洞由服务商修复。"}),
+        ];
+        for text in ["IR 漏洞谁处理？", "ir漏洞由谁负责修复？"] {
+            let current = json!({"current":true,"text":text});
+            assert_eq!(reply_memories(&saved, &[current], &V::Null, 3), [&saved[1]]);
+        }
+        for text in ["IR", "谁处理一下？"] {
+            let current = json!({"current":true,"text":text});
+            assert!(reply_memories(&saved, &[current], &V::Null, 3).is_empty());
+        }
+    }
+
     #[test]
     fn every_knowledge_heading_matches_its_subject_without_promoting_an_unrelated_action() {
         for label in ["问题", "规则", "流程", "事实", "决策", "排查"] {

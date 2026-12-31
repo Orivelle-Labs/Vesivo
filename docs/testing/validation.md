@@ -25,9 +25,9 @@
   - [断连提示与表情审批](../../test/phase4/ui/feishu-browser-flow.mjs)区分主动断开和登录中断，检查明暗主题提示、保留草稿、补授权入口和过期建议。模拟重新核对后，仍需单独点击「确认添加」。[会话测试](../../test/phase4/ui/conversation-sync.test.mjs)还覆盖暂停和缺权时禁止确认。
   - [群话题](../../test/phase4/ui/topic-directory-flow.mjs)核对目录展开与收起、跨页搜索、富文本预览、草稿隔离和专项收信授权。免打扰群只在主动搜索时进入普通搜索结果。浏览器使用模拟话题数据，原帖可见性、标题提取与搜索定位由 [Rust 本机查询测试](../../crates/vesivo-core/src/inbox/data/tests.rs)验证。
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
-  - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
+  - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突、核对依据更新和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
   - 浏览器用例不连接真实模型。[分批测试](../../crates/vesivo-core/src/agent/organization/model.rs)核对跨批覆盖和请求大小。[整理回归](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)与[学习回归](../../crates/vesivo-core/src/agent/learning_tests.rs)核对输入、失败保留旧建议、逐组确认和每周计划。[原生授权测试](../../src-tauri/src/worker/model_tests.rs)验证手动和每周整理共用学习模型。[本机回环测试](../../src-tauri/src/agent_model.rs)核对实际请求中的指定模型和默认模型。
-- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。[删除流程](../../test/phase4/ui/completed-task-flow.mjs)核对单项、搜索跨页多选、清空、冲突与减少动态效果，确认同一回执只触发一次退场和补位。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
+- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。[后续反馈](../../test/phase4/ui/delegation-feedback-browser-flow.mjs)核对新反馈排序、更正、标记已读、补查、撤权和继续跟进，覆盖明暗主题及窄屏。[删除流程](../../test/phase4/ui/completed-task-flow.mjs)核对单项、搜索跨页多选、清空、冲突与减少动态效果，确认同一回执只触发一次退场和补位。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
 - `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、云文档开关、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
 
 ### 委托的离线验收
@@ -37,19 +37,20 @@
 | 阶段 | 关键判断 |
 | --- | --- |
 | 单会话 | 重名要求补充，原消息和待办变化拒绝旧确认。只观察不能授权首次发送。区分已通知、同意、正式手续、已有答复与空泛回应。 |
-| 持续跟进 | 同群多任务只归属一次，未提及的有效回复可以更新。覆盖本人插话、暂停、撤回、到时未同步、周末、次数、未知回执及重启。 |
+| 持续跟进 | 同群多任务只分配一次回复权，未提及的有效回复可以更新。覆盖本人插话、暂停、撤回、到时未同步、周末、次数、未知回执及重启。 |
+| 完成后反馈 | [请求与调度](../../crates/vesivo-core/src/agent/delegation/tests/feedback_acceptance.rs)覆盖跨天、换话题、多项关联、版本歧义、按原话更正、回执核对期间的来信和历史补查。[边界检查](../../crates/vesivo-core/src/agent/delegation/tests/feedback_boundaries.rs)覆盖权限与身份、长消息、分批和删除。另跑 `cargo test --locked --offline -p vesivo --lib completed_feedback_uses` 核对原生任务模型和工具权限。 |
 | 跨会话 | 原群提出阻塞，确认新增对象，协助方答复后回原群核实，实际交付后完成。覆盖同名对象确选、会话变化后重审、拒绝扩联后跟进原会话。 |
 | 主动发现 | 复用关注与待办线索，检查来源、授权与调用间隔。忽略不建任务，采纳不发信，确认前没有调度权限。 |
 
 ### 回复和待办的业务回归
 
-调整[记忆分类原则](../../crates/vesivo-core/src/learning/principles.txt)时，核对[立即学习与定期学习](../../crates/vesivo-core/src/agent/learning_tests.rs)、[单次复盘](../../crates/vesivo-core/src/agent/tests.rs)和[会话总结](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)实际发送的提示词。用同一条本人回复生成两类建议，检查逐条确认和忽略、来源与会话范围、上下文不足时的限制，以及任务结果不能单独证明个人偏好。批量学习还需验证两类合计六条可接受，七条整批拒绝且保留样本。
+调整[记忆分类原则](../../crates/vesivo-core/src/learning/principles.txt)时，核对[立即学习与定期学习](../../crates/vesivo-core/src/agent/learning_tests.rs)、[单次复盘](../../crates/vesivo-core/src/agent/tests.rs)和[会话总结](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)实际发送的提示词。用同一条本人回复生成两类建议，检查逐条确认和忽略、来源与会话范围、上下文不足时的限制，以及任务结果不能单独证明个人偏好。检查知识正文可直接使用单句，无需标题，保留必要条件和有顺序的步骤。检查旧标题简化显示、仅改范围保留原文和依据、修改结论重置执行证据、编辑接口拒绝指定内部分类或验证状态。批量学习还需验证两类合计六条可接受，七条整批拒绝且保留样本。
 
 记忆分类变更时，运行[旧库迁移测试](../../crates/vesivo-core/src/agent/learning_migration_tests.rs)和[原生升级测试](../../src-tauri/src/takeover/tests.rs)中的 `memory_upgrade_matches_the_trial_and_rolls_back_to_the_exact_old_rows`。前者按会话核对实际可引用的记忆、待确认队列、整理绑定和重复启动，后者核对升级预演、回滚和再次升级。
 
 调整会话总结时，运行[核心回归](../../crates/vesivo-core/src/agent/learning_summary_tests.rs)、[原生授权测试](../../src-tauri/src/worker/model_tests.rs)和[核对窗口测试](../../test/phase4/ui/conversation-summary.test.mjs)。覆盖一次调用返回零条、单类或两类建议，拒绝重复类别和越界引用，核对本人发言归属、分别确认与忽略、旧版单条建议和独立的会话范围。[浏览器流程](../../test/phase4/ui/feishu-browser-flow.mjs)使用模拟结果检查切换时保留编辑和逐条提交。
 
-调整模型记忆输入时，检查[学习与排重](../../crates/vesivo-core/src/agent/learning_tests.rs)、[整理](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)、[回复](../../crates/vesivo-core/src/agent/inbox_tests.rs)、[群聊关注](../../crates/vesivo-core/src/agent/focus_tests.rs)和[任务与搜索](../../crates/vesivo-core/src/agent/tests.rs)的模拟请求。跨会话用例需覆盖仅保存、指定会话、全局偏好和已失效记忆。确认原生端拒绝错类或越界输入，旧任务恢复时保留工具回执，并核对满批输入的字节上限。
+调整模型记忆输入时，检查[学习与排重](../../crates/vesivo-core/src/agent/learning_tests.rs)、[整理](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)、[回复](../../crates/vesivo-core/src/agent/inbox_tests.rs)、[群聊关注](../../crates/vesivo-core/src/agent/focus_tests.rs)和[任务与搜索](../../crates/vesivo-core/src/agent/tests.rs)的模拟请求。两类记忆均需覆盖仅此会话、指定会话、全部会话和仅保存。检查跨会话引用、旧知识不自动扩范围、重启后保留选择、取消全局后恢复指定范围，以及停用和已失效记忆不再引用。检查短标识和无关主题的匹配，确认全局知识不能单独决定委托对象或期限。确认原生端拒绝错类或越界输入，旧任务恢复时保留工具回执，并核对满批输入的字节上限。
 
 浏览器中的表情审批使用合成回执，发送与核验逻辑在 Rust 核心中测试。可在 `cargo test --locked --offline -p vesivo-core` 后附下表中的单个过滤条件，确认实际运行的用例和结果。
 
@@ -82,12 +83,16 @@
 
 对已接手的事项，追加催促应保留原卡片。另起话题再连续追问两次，确认旧事项不会吞掉追问。引用原请求时应能回到原事项。对尚未核实发送结果的辅助回复，核对后仍须保留事项和原操作记录。
 
+## 更新等待与状态恢复
+
+运行 `cargo test --locked --offline -p vesivo --lib updates::`，再将 `cargo build --locked --offline -p vesivo-worker` 生成的工作进程路径传给 `node tools/transition/verify-update-handoff.mjs`。脚本在项目内创建隔离数据目录，构造忙碌窗口，分别从运行和暂停状态检查等待、取消、重试及重启后的写入。构建前端后运行 `node test/github/browser-updates.mjs` 检查等待、安装和失败后的重试界面。
+
 ## 正式版的离线升级演练
 
 macOS [正式工作流](../../.github/workflows/release.yml)先准备签名资产，再分三步核验。
 
 1. [原版安装器](../../tools/transition/verify-original.sh)从各起点版本的源码编译，分别验证 1.0.0 → 1.1.0、1.1.0 → 待发版、上一正式版 → 待发版。原始 1.0.0 文件未预置时脚本会从 GitHub 下载，离线演练须提前备齐。
-2. 待发版的[原生更新器](../../src-tauri/src/update_install.rs)再核对上一正式版 → 待发版。它使用真实签名归档和合成 SQLite 数据，验证交换、中断、回滚与重试，不运行应用。
+2. 待发版的[原生更新器](../../src-tauri/src/update_install.rs)再核对上一正式版 → 待发版。它使用真实签名归档和合成 SQLite 数据，验证备份失败时原应用可重启、交换、中断、回滚、重试及暂停设置保留，不运行应用。
 3. 在托管 macOS 运行机上[隔离启动](../../tools/transition/signed-startup.mjs)各版应用，并从空目录全新启动待发版。核对窗口、工作进程、数据库、重启、接管登记与退出。使用空账号，不登录飞书，不注销或重启操作系统。
 
 **单独复核第 2 步。** 将上一正式版与待发版的完整文件分别放在 `.local/previous-release/` 和 `.local/github-release/`。两个 v5 目录各有自己的 `release.json`，两份 `latest.json` 均须与 [1.1.0 过渡版](../../tools/github/transition-receipt.json)一致。设置更新公钥 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`、目标标签 `VESIVO_RELEASE_TAG` 和上一正式标签 `VESIVO_PREVIOUS_TAG`，标签含 `v` 前缀。

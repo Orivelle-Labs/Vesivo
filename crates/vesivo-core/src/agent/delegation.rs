@@ -7,6 +7,7 @@ mod analysis;
 pub(super) mod delivery;
 pub(super) mod discovery;
 mod evidence;
+mod feedback;
 pub(super) mod planning;
 mod progress;
 mod routing;

@@ -147,6 +147,7 @@ impl Service {
         }
         let ambiguous = hits.len() != 1 || best == 1;
         let mut claimed = None;
+        let mut review = ambiguous;
         for mut t in hits {
             let id = s(&t["taskId"]).to_owned();
             let uncertain = t["status"] == "unknown" || self.uncertain(&id)?;
@@ -202,13 +203,17 @@ impl Service {
             }
             bump(&mut t, self.now());
             self.save_task(&t)?;
-            if !ambiguous {
+            if t["delegation"]["kind"] == "notify" {
+                // While awaiting readback, still leave a question in the
+                // ordinary inbox. The notification cannot own the reply.
+                review = true;
+            } else if !ambiguous {
                 claimed = Some(id);
             }
         }
         // A directed question that only weakly matches a task still belongs
         // in the conversation inbox. Keep it out of automatic sending.
-        Ok((claimed, ambiguous))
+        Ok((claimed, review))
     }
 
     pub(in crate::agent) fn delegation_takeover(&self, p: &V, m: Option<&V>) -> Result<()> {

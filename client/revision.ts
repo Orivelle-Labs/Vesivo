@@ -22,6 +22,8 @@ export function beforeClaim(reply:Failed, method:ProductMethod) {
   if (method.startsWith('model.') || method.startsWith('data.')) return false;
   if (error.code != null) return error.code==='stale_revision'
     || (method==='memory.manage' && error.code==='memory_changed');
+  // Completed deletion shipped with explicit pre-registration codes.
+  if (method==='tasks.deleteCompleted') return false;
   // Older workers have exactly one pre-registration rejection with this text.
   return error.message==='状态已变化，请刷新后再确认。';
 }
@@ -93,6 +95,14 @@ const retryIf = (ok:unknown):Recovery=>ok?'retry':undefined;
 export async function recoverMutation(request:Mutation,before:ClientSnapshot,latest:ClientSnapshot,
     checks:RevisionChecks,retried:boolean):Promise<Recovery> {
   const {method,params}=request;
+  if (method==='tasks.deleteCompleted') {
+    // Message retention can run independently of the task list. A partial
+    // expiry reloads all work pages before the confirmation is checked again.
+    if (retried || !before.data.workCount || before.data.workCount!==latest.data.workCount
+        || params.workVersion!==before.agent.workVersion || params.workVersion!==latest.agent.workVersion
+        || (before.data.bodyCount>0 && latest.data.bodyCount===0)) return;
+    return retryIf(await checks.canRetryDelete?.());
+  }
   if (latest.data.bodyCount < before.data.bodyCount) return;
   if (method==='tasks.inbox' && (params.action==='redraft' || params.action==='answer')) {
     const task = [...before.agent.tasks,...(before.agent.extraDecisions ?? [])]
@@ -179,6 +189,7 @@ const conflictReasons: Partial<Record<ProductMethod, readonly string[]>> = {
     '原消息已有待核对的回复，请先在会话中核对发送结果。',
     '原消息仍有待处理的回复，请先在会话中处理或选择「无需回复」。',
     '委托已更新，请查看最新内容。', '请先确认会话授权和模型设置。', '相关会话或消息已变化，请重新生成计划。',
+    '委托或原会话已变化，请重新核对。', '请先确认原会话的读取授权、联系对象和模型设置。', '正在核对反馈，请稍后查看。',
     '当前步骤不支持此操作。', '委托参数无效。', '原会话、消息或待办已变化，请从最新内容重新发起。',
     '原话题内没有可引用的对方消息，请改选该话题内的一条有效回复。',
     '没有符合当前读取与模型授权的会话或话题，请先检查授权和原消息。',
@@ -223,6 +234,7 @@ export function revisionMessage(method:ProductMethod,params:MethodMap[ProductMet
   if (method==='agent.learnNow') return '学习范围已更新，请重新核对要学习的内容。';
   if (method==='approvals.decide') return '待确认的操作已更新，请核对最新内容后再决定。';
   if (method==='tasks.delegate') return '委托或授权已更新，请核对最新内容后再操作。';
+  if (method==='tasks.deleteCompleted') return '本次未删除任务，请核对最新列表后重试。';
   if (method==='tasks.inbox' || method==='tasks.handled' || method==='agent.takeover')
     return '会话已更新，请查看最新消息后再操作。';
   if (method.startsWith('tasks.')) return '任务已更新，请查看最新进展后再操作。';

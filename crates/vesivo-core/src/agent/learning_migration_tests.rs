@@ -166,6 +166,35 @@ fn resumed_task_rechecks_legacy_context_and_preserves_receipts_without_replaying
 }
 
 #[test]
+fn updating_the_evidence_instructions_does_not_rebind_a_changed_reference() {
+    let (_dir, h, v) = setup();
+    let mut task = json!({"accountKey":v.active_key().unwrap(),"chatId":PERSON});
+    let note = merged(
+        confirmed_row(&v, "old", "设备重装后已恢复。"),
+        &json!({"category":"knowledge","kind":"fact","knowledgeType":"procedure","verification":"pending"}),
+    );
+    v.save_memory(&note).unwrap();
+    let mut cached = task_memory(&note);
+    cached["verification"] = json!("verified");
+    let previous = memory_migration::PREVIOUS_VERIFICATION_GUIDANCE;
+    let mut history = json!([
+        {"role":"system","content":format!("{MEMORY_GUIDANCE}{previous}")},
+        {"role":"user","content":json!({"memories":[cached]}).to_string()}
+    ]);
+    assert!(v.refresh_memory_context(&mut task, &mut history).unwrap());
+    assert_eq!(
+        history[0]["content"],
+        format!("{MEMORY_GUIDANCE}{VERIFICATION_GUIDANCE}")
+    );
+    assert_eq!(
+        parse(s(&history[1]["content"])).unwrap()["memories"],
+        json!([])
+    );
+    assert!(!v.refresh_memory_context(&mut task, &mut history).unwrap());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
 fn resumed_current_context_drops_expired_search_receipts_and_invalidated_references() {
     let (_dir, h, v) = setup();
     let account = v.active_key().unwrap();
@@ -230,8 +259,12 @@ fn legacy_pending_memory_call_resumes_once_with_its_matching_history() {
         let id = s(&task["taskId"]).to_owned();
         let mut history = v.initial_context(&mut task, &policy).unwrap();
         history[0]["content"] = json!("Use the supplied tools to advance the actual task.");
-        let args =
-            json!({"text":"按报表日期核对","sourceMessageIds":["om_report"],"expiresAtMs":null});
+        let raw = if kind == "fact" {
+            "规则　报表日期\n按报表日期核对"
+        } else {
+            "按报表日期核对"
+        };
+        let args = json!({"text":raw,"sourceMessageIds":["om_report"],"expiresAtMs":null});
         let mut legacy = tool("memory_remember", args.clone());
         legacy["toolCalls"][0]["arguments"]["kind"] = json!(kind);
         task["status"] = json!("running");
@@ -254,6 +287,7 @@ fn legacy_pending_memory_call_resumes_once_with_its_matching_history() {
         let notes = v.proposals(&account, None).unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0]["category"], "knowledge");
+        assert_eq!(notes[0]["text"], "按报表日期核对");
         assert_eq!(notes[0]["source"]["messageIds"], json!(["om_report"]));
         assert_eq!(notes[0]["pending"], true);
         assert!(v.memories(&account).unwrap().is_empty());
@@ -452,6 +486,79 @@ fn two_categories_preserve_every_record_and_the_actual_audience_across_restarts(
         .unwrap();
     assert_eq!(restored["scope"], "chat");
     assert_eq!(restored["allowedChatIds"], json!([GROUP, PERSON]));
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn global_knowledge_survives_restarts_only_with_recorded_owner_consent() {
+    let (dir, h, mut v) = setup();
+    let owner = v.active_key().unwrap();
+    let shared = call(
+        &mut v,
+        "memory.save",
+        json!({"chatId":PERSON,"category":"knowledge","text":"通用规则",
+            "expiresAtMs":null,"scope":"global","allowedChatIds":[]}),
+    )["agent"]["memories"][0]
+        .clone();
+    for (id, extra) in [
+        ("legacy", json!({})),
+        ("not_approved", json!({"globalKnowledgeApproved":1})),
+        ("local_only", json!({"allowedChatIds":[]})),
+        (
+            "disabled",
+            json!({"disabled":true,"globalKnowledgeApproved":true}),
+        ),
+        (
+            "retired",
+            json!({"verification":"invalidated","globalKnowledgeApproved":true}),
+        ),
+        (
+            "expired",
+            json!({"expiresAtMs":NOW,"globalKnowledgeApproved":true}),
+        ),
+        (
+            "pending",
+            json!({"trust":"third_party","pending":true,"globalKnowledgeApproved":true}),
+        ),
+    ] {
+        let old = merged(
+            confirmed_row(&v, id, id),
+            &json!({"category":"knowledge","kind":"fact","scope":"global"}),
+        );
+        let old = merged(old, &extra);
+        assert!(learning::applicable(vec![old.clone()], GROUP, NOW).is_empty());
+        insert_old(&v, &old);
+    }
+    for _ in 0..2 {
+        drop(v);
+        v = restore(&dir, &h);
+        let rows = v.memories(&owner).unwrap();
+        assert_eq!(rows.len(), 7);
+        assert_eq!(
+            learning::applicable(rows.clone(), GROUP, NOW),
+            std::slice::from_ref(&shared)
+        );
+        let scoped = learning::applicable(rows, PERSON, NOW);
+        assert_eq!(scoped.len(), 3);
+        for id in ["legacy", "not_approved"] {
+            let row = scoped.iter().find(|m| m["memoryId"] == id).unwrap();
+            assert_eq!(row["scope"], "chat");
+            assert_eq!(row["allowedChatIds"], json!([PERSON]));
+            assert!(row.get("globalKnowledgeApproved").is_none());
+        }
+        let pending = &v.proposals(&owner, None).unwrap()[0];
+        assert_eq!(pending["scope"], "chat");
+        assert!(pending.get("globalKnowledgeApproved").is_none());
+    }
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":"pending","action":"confirm"}),
+    );
+    assert_eq!(
+        learning::applicable(v.memories(&owner).unwrap(), GROUP, NOW),
+        [shared]
+    );
     assert_eq!((h.count(), h.writes()), (0, 0));
 }
 

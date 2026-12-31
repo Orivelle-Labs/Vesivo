@@ -104,7 +104,8 @@ export const useClientStore = defineStore('client', () => {
   let unlistenPause: UnlistenFn | undefined;
   let refreshing: Promise<unknown> | undefined;
   // Aggregate only for maintenance, account changes and background scheduling.
-  const busy = computed(() => operations.value.length > 0);
+  const installingUpdate = ref(false);
+  const busy = computed(() => installingUpdate.value || operations.value.length > 0);
   function busyFor(area: Operation['area'], target?: OperationTarget) {
     return operations.value.some(op => blocks(op, area, target));
   }
@@ -637,8 +638,8 @@ export const useClientStore = defineStore('client', () => {
         const alert=next.agent.delegationAlert;
         if (!alert || !previous || previous.revision>=next.revision || next.connection.identityState!=='verified'
           || !sameLogin(previous.connection,next.connection)) return;
-        if (alert.kind==='attention') notify('有委托需要你确认，请查看任务。');
-        if (alert.kind==='progress') notify('委托有新进展，请查看任务。');
+        if (alert.kind==='attention') notify(alert.feedback?'委托反馈需要你处理，请到任务中查看。':'有委托需要你确认，请查看任务。');
+        if (alert.kind==='progress') notify(alert.feedback?'已完成的委托有新反馈，请到任务中查看。':'委托有新进展，请查看任务。');
         if (alert.kind==='done') notify('有委托已完成，请在任务中查看结果。');
       });
     } catch {
@@ -685,7 +686,7 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, delegationSeed, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
-    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
+    installingUpdate, canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending,
     contactNames, canEditCommunication, contactMatches };
 });

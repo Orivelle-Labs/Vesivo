@@ -23,9 +23,18 @@ const watchCompletions = (done: () => void) => observeCompletions(client, done);
 const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
-const updateLabel = computed(() => updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本');
+const updateLabel = computed(() => {
+  if (updates.operation === 'install') return updates.waitingForIdle ? '等待中' : '安装中';
+  if (updates.operation === 'download') return '下载中';
+  return updates.ready ? '可安装' : '有新版本';
+});
 const updateHint = computed(() => updates.offered ? `${updateLabel.value} · v${updates.target}` : undefined);
 const conversations = computed(() => route.name === 'conversations');
+const taskCount = computed(() => client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0);
+const participationHint = computed(() => {
+  const pending = client.snapshot?.agent.overview?.participationPending;
+  return pending ? `${pending} 条群聊事项待确认` : undefined;
+});
 const routes = [
   { name: 'overview', path: '/overview', label: '概览', icon: 'overview' },
   { name: 'conversations', path: '/conversations', label: '会话', icon: 'messages' },
@@ -79,7 +88,13 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
         <nav class="vs-nav" aria-label="主导航">
           <RouterLink v-for="item in routes" :key="item.name" :to="item.path" class="vs-nav-item" :class="{ 'is-active': route.name === item.name }" :aria-current="route.name === item.name ? 'page' : undefined"
-            @click.exact="conversations && item.name==='conversations' && (client.conversationTarget='列表')"><Icon :name="item.icon" /><span>{{ item.label }}</span><span v-if="item.name === 'conversations' && client.queue.badgeCount" class="vs-nav-count">{{ client.queue.badgeCount }}</span><span v-if="item.name === 'tasks'" class="vs-nav-count">{{ client.snapshot?.agent.overview?.openCount ?? client.snapshot?.data.workCount ?? 0 }}</span></RouterLink>
+            :title="item.name === 'tasks' ? participationHint : undefined"
+            :aria-label="item.name === 'tasks' && participationHint ? `任务 ${taskCount}，${participationHint}` : undefined"
+            @click.exact="conversations && item.name==='conversations' && (client.conversationTarget='列表')">
+            <Icon :name="item.icon" /><span :class="{ 'has-review': item.name === 'tasks' && participationHint }">{{ item.label }}</span>
+            <span v-if="item.name === 'conversations' && client.queue.badgeCount" class="vs-nav-count">{{ client.queue.badgeCount }}</span>
+            <span v-if="item.name === 'tasks'" class="vs-nav-count">{{ taskCount }}</span>
+          </RouterLink>
         </nav>
         <div class="vs-side-bottom">
           <RouterLink to="/settings" class="vs-nav-item" :class="{ 'is-active': route.name === 'settings' }"

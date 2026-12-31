@@ -322,6 +322,14 @@ impl Service {
     pub(crate) fn connection_busy(&self) -> bool {
         self.feishu.job.is_some() || !self.ephemeral.is_null()
     }
+    pub(crate) fn restoring_connection(&self) -> bool {
+        self.ephemeral.is_null()
+            && self
+                .feishu
+                .job
+                .as_ref()
+                .is_some_and(|job| matches!(job.action, Action::Restore))
+    }
     pub(super) fn schedule_connection(&mut self, due: i64, action: Action) {
         self.feishu.job = Some(Job {
             epoch: self.epoch,

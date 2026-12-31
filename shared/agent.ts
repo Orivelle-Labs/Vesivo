@@ -22,7 +22,14 @@ export interface HumanHandling {
 }
 export type DelegationStage = 'planning'|'first'|'clarify'|'observe'|'expand'|'follow'|'waiting'|'decision'|'manual'|'sending'|'completed'|'paused'|'unknown'|'failed';
 export interface DelegationCandidate { chatId:string; reason:string; threadId?:string; messageId?:string }
-export interface DelegationEvent { chatId:string; messageId?:string; threadId?:string; atMs:number; author:string; text:string; clue?:boolean }
+export interface DelegationEvent { chatId:string; messageId?:string; threadId?:string; atMs:number; author:string; text:string; clue?:boolean; feedback?:boolean }
+export interface DelegationFeedback {
+  unread:boolean; canReview:boolean;
+  state?:'acknowledged'|'planned'|'reported'|'blocked'|'question'|'update'|'clue';
+  atMs?:number; pending?:boolean; more?:boolean; error?:boolean;
+  /** Only tasks.get returns a summary backed by currently readable messages. */
+  summary?:string;
+}
 export interface Delegation {
   confirmed?:boolean;
   canRecheck?:boolean;
@@ -33,6 +40,7 @@ export interface Delegation {
   plan?:string; draft?:string; candidates?:DelegationCandidate[];
   reminderLimit?:number; reminderIntervalMinutes?:number;
   originalDue?:string; estimate?:string; blocker?:string; summary?:string;
+  feedback?:DelegationFeedback;
   events?:DelegationEvent[]; originChatId?:string; contacts?:{chatId:string;threadId?:string}[];
 }
 export interface DelegationSuggestion {
@@ -40,6 +48,8 @@ export interface DelegationSuggestion {
 }
 export interface AgentTask {
   delegation?:Delegation;
+  participation?:'action'|'confirm'|'waiting'|'watch'|'progress';
+  contextMessageIds?:string[];
   threadId?:string;
   rewriting?:boolean;
   humanHandling?:HumanHandling;
@@ -59,6 +69,7 @@ export interface MemorySuggestion {
   memoryIds:[string,string];
   title:string;
   suggestedText?:string;
+  evidenceOnly?:boolean;
 }
 export interface MemoryOrganizationRun {
   runId:string;
@@ -76,9 +87,9 @@ export interface AgentApproval {callId?:string;canRecheck?:boolean;previousDraft
 export interface SummaryProposal {memoryId:string; category:MemoryCategory; indices:number[]}
 export interface SummaryResult {id:string; chatId:string; status:TaskStatus; reason:string|null; proposals:SummaryProposal[]}
 export interface LearningConfig {conversation?:SummaryResult;generation?:string;includeImages?:boolean;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;deferredImageSamples?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
-export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'> & {delegated?:true};
-export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'expiresAtMs'>;
-export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
+export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'|'participation'> & {delegated?:true};
+export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'knowledgeType'|'expiresAtMs'>;
+export type AgentOverview = {openCount:number; dueToday:number; participationPending?:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto'; cloudDocuments?: boolean };
 export type FocusSettings = {chatId:string;instruction:string;role:string;notify:boolean;link:boolean;until:number|null;modelFingerprint:string};
 export type FocusRule = FocusSettings & {
@@ -102,7 +113,7 @@ export type ConversationTask = Pick<AgentTask, 'taskId' | 'chatId' | 'threadId' 
   & {hasPendingCalls?:boolean; mergedInto?:string; title?:string; steps?:TaskStep[]};
 export interface AgentSnapshot {
   delegationSuggestions?:DelegationSuggestion[];
-  delegationAlert?:{taskId:string;kind:'progress'|'attention'|'done'};
+  delegationAlert?:{taskId:string;kind:'progress'|'attention'|'done';feedback?:boolean};
   memoryOrganization?:MemoryOrganizationRun;memorySuggestions?:MemorySuggestion[];workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
 export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}

@@ -42,7 +42,10 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
     let day =
         |at| DateTime::from_timestamp_millis(at).map(|dt| dt.with_timezone(&Local).date_naive());
     let today = day(now);
-    let due_today = open.iter().filter(|t| day(due_time(t)) == today).count();
+    let due_today = open
+        .iter()
+        .filter(|t| t["participation"] != "confirm" && day(due_time(t)) == today)
+        .count();
     let upcoming = open
         .iter()
         .take(3)
@@ -56,6 +59,7 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
                     "dueAtMs",
                     "dueDay",
                     "status",
+                    "participation",
                     "updatedAtMs",
                 ],
             );
@@ -92,7 +96,21 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
             )
         })
         .collect::<Vec<_>>();
-    json!({"openCount":open.len(),"dueToday":due_today,"upcoming":upcoming,"notes":notes})
+    let mut summary =
+        json!({"openCount":open.len(),"dueToday":due_today,"upcoming":upcoming,"notes":notes});
+    // A change in an existing item doesn't change openCount. Count across
+    // the whole list, even when the item isn't among the three upcoming ones.
+    let pending = open
+        .iter()
+        .filter(|t| {
+            t["status"] == "waiting_information"
+                && one_of(&t["participation"], &["confirm", "progress"])
+        })
+        .count();
+    if pending > 0 {
+        summary["participationPending"] = json!(pending);
+    }
+    summary
 }
 
 impl Service {
@@ -215,12 +233,12 @@ impl Service {
             })
             .collect();
         let mut tasks = visible.into_iter().take(100).cloned().collect::<Vec<_>>();
+        self.present_delegations(&mut tasks, false)?;
         for t in &mut tasks {
             if owner_decision::show_reconsideration(t) {
                 t["canReconsiderReply"] = json!(true);
             }
             rewrite::present_rewrite(t);
-            self.present_delegation(t, false)?;
             let stage = self.agent.image_request.borrow();
             if t["status"] == "running" && stage["taskId"] == t["taskId"] && !stage.is_null() {
                 t["imageRequest"] = stage.clone();
@@ -395,7 +413,13 @@ impl Service {
         self.agent.requested = true;
         self.agent.next = None;
     }
-    fn continuing(&self, epoch: u64) -> Result<bool> {
+    fn continuing(&mut self, epoch: u64) -> Result<bool> {
+        if self.host.update_pending() {
+            // agent_cycle consumed its wake-up. Preserve the remaining work
+            // if the installer gives the coordinator back to this process.
+            self.agent.requested = true;
+            return Ok(false);
+        }
         Ok(!self.agent.stopped
             && !self.cancelled()
             && self.epoch == epoch
@@ -405,6 +429,11 @@ impl Service {
             && self.verified_connection()
             && model_ready(&self.model)
             && yes(&self.aget("enabled", json!(false))?))
+    }
+    // These accepted requests can span several ticks. Their remaining
+    // batches are held in memory, unlike ordinary scheduled tasks.
+    pub(crate) fn update_batches_pending(&self) -> bool {
+        self.agent.organization.running() || !self.agent.manual_batches.is_empty()
     }
     pub(crate) fn agent_tick(&mut self) -> Result<()> {
         if self.agent.active || self.cancelled() {
@@ -570,9 +599,16 @@ impl Service {
             self.agent_ingest(chat)?;
             break;
         }
+        let mut feedback = Vec::new();
         for t in self.agent_tasks(&account, None)? {
             if !self.continuing(epoch)? {
                 return Ok(());
+            }
+            if t["status"] == "completed" && delegation::managed(&t) {
+                if t["delegationState"]["feedback"]["due"].is_i64() {
+                    feedback.push(t);
+                }
+                continue;
             }
             if yes(&t["localOnly"])
                 || !t["learning"].is_null()
@@ -635,6 +671,9 @@ impl Service {
         }
         if self.continuing(epoch)? {
             self.extract_next(&account)?;
+        }
+        if self.continuing(epoch)? {
+            self.tick_feedback(&account, feedback)?;
         }
         if self.continuing(epoch)? {
             self.delegation_discover(&account)?;
@@ -1081,6 +1120,9 @@ impl Service {
                         "factAnswerVersion",
                         "lastProgress",
                         "note",
+                        "participation",
+                        "beforeProgress",
+                        "participationStopped",
                         "extractionGeneration",
                         "extractionObject",
                         "extractionThread",
@@ -1125,10 +1167,7 @@ impl Service {
                 if note["source"]["type"] == "merged" {
                     self.forget_memory_origins(s(&note["accountKey"]), &note)?;
                 }
-                self.db.execute(
-                    "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
-                    params![s(&note["accountKey"]),digest(&selected(&note,&["chatId","text"])),self.now()],
-                )?;
+                self.forget_memory_content(s(&note["accountKey"]), &note)?;
             }
             self.db.execute_batch(
                 "DELETE FROM agent_samples;

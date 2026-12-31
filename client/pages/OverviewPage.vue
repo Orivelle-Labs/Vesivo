@@ -7,8 +7,9 @@ import { useTurnClickGuard } from '../composables/useTurnClickGuard';
 import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
+import { participationLabel, participationReview } from '../tasks';
 import { replyBody } from '../agent';
-import { memoryTypes } from '../memory';
+import { memoryTypes, memoryText } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
@@ -49,7 +50,7 @@ const reviewGlobal = computed(() => client.snapshot?.agent.enabled && !client.sn
   && expanded.value?.review?.recovery?.target!=='review-model' && needsGlobalModelReview(client.snapshot,client.now));
 const noReply = computed(() => client.quickNoReply(expanded.value));
 const review = computed(() => pending.value.find(r=>reviewIdentity(r)===reviewKey.value));
-const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value && !t.delegated));
+const task = computed(() => tasks.value.find(t=>t.taskId===completeId.value && !t.delegated && !participationReview(t)));
 const note = computed(() => notes.value.find(n=>n.memoryId===noteId.value));
 // Never transfer an open editor or a completion action to a replacement row.
 watch(review, r => { if (!r) reviewKey.value=''; });
@@ -109,12 +110,13 @@ function reviewAction(row:ConversationItem) {
   return '查看详情';
 }
 function canComplete(t:UpcomingTask) {
-  return !t.delegated && !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
+  return !t.delegated && !participationReview(t) && !client.busyFor('task', t) && !['unknown','completed','cancelled'].includes(t.status);
 }
 function taskTiming(t:UpcomingTask) {
   if (t.delegated && t.status==='waiting_owner') return '待确认';
   if (t.delegated && t.status==='unknown') return '待核对';
-  return dueLabel(t,client.now) || (t.status==='unknown'?'待核对':'待跟进');
+  if (participationReview(t)) return t.participation==='progress'?'有新进展':'待确认';
+  return dueLabel(t,client.now) || participationLabel(t) || (t.status==='unknown'?'待核对':'待跟进');
 }
 async function complete() {
   const t = task.value;
@@ -200,9 +202,9 @@ async function complete() {
         </div>
         <div class="upcoming">
           <div v-for="t in tasks" :key="t.taskId" class="job">
-            <button v-if="!t.delegated" class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
-            <RouterLink class="jobinfo" :class="{delegated:t.delegated}" :to="{name:'tasks',query:{task:t.taskId}}">
-              <Icon v-if="t.delegated" name="spark"/>
+            <button v-if="!t.delegated && !participationReview(t)" class="todo" :aria-label="'完成'+t.title" :disabled="!canComplete(t)" @click="completeId=t.taskId"><i/></button>
+            <RouterLink class="jobinfo" :class="{delegated:t.delegated,review:participationReview(t)}" :to="{name:'tasks',query:{task:t.taskId}}">
+              <Icon v-if="t.delegated" name="spark"/><Icon v-else-if="participationReview(t)" name="decision"/>
               <div><strong>{{t.title}}</strong><small class="source">{{t.delegated && !t.chatId?'青雀委托':chatName(t.chatId)}}</small></div>
               <span :class="{today:taskTiming(t).startsWith('今天')}">{{taskTiming(t)}}</span>
             </RouterLink>
@@ -217,7 +219,7 @@ async function complete() {
         <div class="notes">
           <button v-for="n in notes" :key="n.memoryId" class="note" @click="noteId=n.memoryId">
             <span class="stamp"><Icon :name="memoryTypes[n.category].icon"/></span>
-            <span><b>{{memoryTypes[n.category].label}}</b><span class="summary">{{n.text}}</span></span>
+            <span><b>{{memoryTypes[n.category].label}}</b><span class="summary">{{memoryText(n)}}</span></span>
           </button>
           <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
         </div>
@@ -245,7 +247,7 @@ async function complete() {
     </div>
   </Modal>
   <Modal v-if="note" :open="true" :title="memoryTypes[note.category].label" @update:open="noteId=''">
-    <p class="vs-preserve-text">{{note.text}}</p>
+    <p class="vs-preserve-text">{{memoryText(note)}}</p>
     <div class="vs-form-actions"><RouterLink to="/memory" class="vs-button">查看记忆</RouterLink></div>
   </Modal>
 </template>

@@ -1669,6 +1669,111 @@ fn confirmed_task_outcome_must_still_be_live_complete_and_within_scope() {
 }
 
 #[test]
+fn legacy_knowledge_prose_stays_removed_after_restart_and_new_citations() {
+    let body = "报销系统由供应商维护。";
+    let legacy = format!("规则　报销系统\n{body}");
+    let mut reappeared = Vec::new();
+    for action in ["dismiss", "edit", "delete", "clear"] {
+        let (root, h, mut v) = setup();
+        let a = v.active_key().unwrap();
+        let old = merged(
+            note(&v, &legacy, "knowledge", &["om_old"]),
+            &json!({"knowledgeType":"rule","verification":"pending"}),
+        );
+        assert!(v.learning_propose(&old).unwrap());
+        let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
+        let mut decision = json!({"memoryId":id,"action":"confirm"});
+        match action {
+            "dismiss" => decision["action"] = json!("dismiss"),
+            "edit" => extend(
+                &mut decision,
+                json!({"category":"knowledge","text":"新的负责人由财务部指定。"}),
+            ),
+            _ => {}
+        }
+        call(&mut v, "memory.manage", decision);
+        if action == "delete" {
+            call(&mut v, "memory.delete", json!({"memoryId":id}));
+        } else if action == "clear" {
+            call(&mut v, "data.deleteBodies", json!({}));
+        }
+        drop(v);
+        let v = restore(&root, &h);
+        let propose = |text: &str| {
+            v.learning_propose(&note(&v, text, "knowledge", &["om_new"]))
+                .unwrap()
+        };
+        assert!(!propose(&legacy));
+        if propose(body) {
+            reappeared.push(action);
+        }
+        assert!(propose("海外项目\n报销系统由供应商维护。"));
+        assert!(
+            v.learning_propose(&merged(
+                note(&v, body, "knowledge", &["om_group"]),
+                &json!({"chatId":GROUP}),
+            ))
+            .unwrap()
+        );
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+    assert!(reappeared.is_empty(), "{reappeared:?}");
+}
+
+#[test]
+fn legacy_knowledge_prose_does_not_discard_manual_or_conditional_titles() {
+    for (source, title) in [("owner_gui", "报销系统"), ("scheduled", "仅限海外项目")] {
+        let (_dir, _h, mut v) = setup();
+        let body = "报销系统由供应商维护。";
+        let row = merged(
+            confirmed_row(&v, "old", &format!("规则　{title}\n{body}")),
+            &json!({"category":"knowledge","kind":"fact","knowledgeType":"rule",
+                "source":{"type":source,"messageIds":[]}}),
+        );
+        v.save_memory(&row).unwrap();
+        call(&mut v, "memory.delete", json!({"memoryId":"old"}));
+        assert!(
+            v.learning_propose(&note(&v, body, "knowledge", &["om_new"]))
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn legacy_knowledge_prose_stays_suppressed_across_merge_and_deletion() {
+    let (_dir, h, mut v) = setup();
+    let body = "报销系统由供应商维护。";
+    let legacy = format!("规则　报销系统\n{body}");
+    for (id, text) in [("old", legacy.as_str()), ("other", "先核对保修范围。")] {
+        let row = merged(
+            confirmed_row(&v, id, text),
+            &json!({"category":"knowledge","kind":"fact","knowledgeType":"rule"}),
+        );
+        v.save_memory(&row).unwrap();
+    }
+    let scan = scan_with(&mut v, &h, &["complement"]);
+    let out = call(
+        &mut v,
+        "memory.resolve",
+        json!({"groupId":scan["agent"]["memorySuggestions"][0]["groupId"],"action":"merge",
+            "text":"维护报销系统前先与供应商核对保修范围。"}),
+    );
+    let id = &out["agent"]["memories"][0]["memoryId"];
+    for deleted in [false, true] {
+        if deleted {
+            call(&mut v, "memory.delete", json!({"memoryId":id}));
+        }
+        for text in [legacy.as_str(), body] {
+            assert!(
+                !v.learning_propose(&note(&v, text, "knowledge", &["om_new"]))
+                    .unwrap(),
+                "{deleted}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombstones() {
     let (dir, h, mut v) = setup();
     let a = v.active_key().unwrap();
@@ -1751,14 +1856,19 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
         "memory.manage",
         json!({"memoryId":fact["memoryId"],"action":"confirm"}),
     );
-    assert_eq!(
-        request(
-            &mut v,
-            "memory.manage",
-            json!({"memoryId":fact["memoryId"],"action":"global"})
-        )["ok"],
-        false
+    assert!(applied(&v, GROUP).is_empty());
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":fact["memoryId"],"action":"global"}),
     );
+    assert_eq!(applied(&v, GROUP)[0]["memoryId"], fact["memoryId"]);
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":fact["memoryId"],"action":"chat"}),
+    );
+    assert!(applied(&v, GROUP).is_empty());
     call(&mut v, "memory.delete", json!({"memoryId":id}));
     drop(v);
     let v = restore(&dir, &h);
@@ -2628,6 +2738,43 @@ fn old_single_reply_prompts_do_not_restore_stale_drafts_or_grant_learning() {
 }
 
 #[test]
+fn update_finishes_accepted_summary_and_organization_batches_before_restart() {
+    for organize in [false, true] {
+        let (_dir, h, mut v) = setup();
+        v.startup_handled = true;
+        let response = if organize {
+            seed_pair(&v, "答复尽量简短。", "用短句。");
+            assert_eq!(start_scan(&mut v)["memoryOrganization"]["batchCount"], 1);
+            r#"{"groups":[]}"#
+        } else {
+            enable(&mut v);
+            h.feed(&mut v, mine("om_learn", "先给结论"));
+            call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
+            r#"{"notes":[]}"#
+        };
+        let count = h.count();
+        let prepare =
+            json!({"method":"runtime.prepareUpdate","requestId":"native-drain","params":{}});
+        assert_eq!(v.handle(&prepare, true)["data"]["ready"], false);
+        let other = merged(prepare.clone(), &json!({"requestId":"native-second"}));
+        assert_eq!(v.handle(&other, true)["ok"], false);
+        assert!(v.update_batches_pending());
+        h.push(answer(response));
+        v.tick().unwrap();
+        assert!(!v.update_batches_pending());
+        assert_eq!(h.count(), count + 1);
+        assert_eq!(v.handle(&prepare, true)["data"]["ready"], true);
+        v.agent.requested = true;
+        v.tick().unwrap();
+        assert!(v.agent.requested);
+        assert_eq!(h.writes(), 0);
+        let cancel = json!({"method":"runtime.cancelUpdate","requestId":"native-cancel","params":{"prepareId":"native-drain"}});
+        assert_eq!(v.handle(&cancel, true)["data"]["released"], true);
+        assert!(!v.paused && v.prepared_update.is_none());
+    }
+}
+
+#[test]
 fn manual_learning_keeps_chats_separate_and_does_not_absorb_late_replies() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);
@@ -2861,7 +3008,7 @@ fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merg
 }
 
 #[test]
-fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_category() {
+fn confirm_with_scope_is_atomic_and_allows_explicit_global_for_either_category() {
     let (_dir, _host, mut v) = setup();
     let a = v.active_key().unwrap();
     let active = |v: &Service, c: &str| learning::applicable(v.memories(&a).unwrap(), c, v.now());
@@ -2869,7 +3016,8 @@ fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_catego
         .unwrap();
     let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
     for invalid in [
-        json!({"action":"confirm","scope":"global","allowedChatIds":[]}),
+        json!({"action":"confirm","scope":"global","allowedChatIds":[PERSON]}),
+        json!({"action":"confirm","scope":"global","allowedChatIds":[],"globalKnowledgeApproved":true}),
         json!({"action":"confirm","scope":"chat","allowedChatIds":[PERSON,"oc_not_selected"]}),
         json!({"action":"confirm","scope":"chat","allowedChatIds":[PERSON,PERSON]}),
         json!({"action":"confirm","scope":"unknown","allowedChatIds":[]}),
@@ -2909,6 +3057,26 @@ fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_catego
     );
     assert_eq!(active(&v, PERSON)[0]["text"], "先给结论");
     assert_eq!(active(&v, GROUP).len(), 2);
+    let rule = "IR 漏洞由供应商负责修复。";
+    v.learning_propose(&note(&v, rule, "knowledge", &["om_rule"]))
+        .unwrap();
+    let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":id,"action":"confirm","scope":"global","allowedChatIds":[]}),
+    );
+    assert_eq!(active(&v, GROUP).len(), 3);
+    assert_eq!(active(&v, PERSON).len(), 2);
+    let rows = active(&v, OTHER_GROUP);
+    let row = rows.iter().find(|m| m["memoryId"] == id).unwrap();
+    assert_eq!(row["globalKnowledgeApproved"], true);
+    assert_eq!(row["text"], rule);
+    assert_eq!(row["source"]["messageIds"], json!(["om_rule"]));
+    assert_eq!(
+        learning::model_note(row, rule),
+        json!({"category":"knowledge","text":rule})
+    );
 }
 
 #[test]
@@ -2947,7 +3115,8 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
     let a = v.active_key().unwrap();
     let save = json!({"chatId":PERSON,"category":"preference","text":"预约时给两个时间","expiresAtMs":null,"allowedChatIds":[],"scope":"global"});
     for bad in [
-        json!({"category":"knowledge"}),
+        json!({"category":"unknown"}),
+        json!({"category":"knowledge","globalKnowledgeApproved":true}),
         json!({"scope":"typo"}),
         json!({"allowedChatIds":[PERSON]}),
     ] {
@@ -2976,6 +3145,98 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
         learning::applicable(v.memories(&a).unwrap(), PERSON, v.now()).len(),
         1
     );
+}
+
+#[test]
+fn global_knowledge_can_be_drafted_in_another_chat_but_cannot_bleed_into_unrelated_responses() {
+    for (text, related) in [
+        ("IR 漏洞由谁负责修复？", true),
+        ("下周例会安排在哪天？", false),
+    ] {
+        let (_dir, h, mut v) = setup();
+        let rule = "IR 漏洞由供应商负责修复。";
+        let args = json!({"chatId":GROUP,"category":"knowledge","text":rule,
+            "expiresAtMs":null,"scope":"global","allowedChatIds":[]});
+        let result = call(&mut v, "memory.save", args);
+        let row = &result["agent"]["memories"][0];
+        assert_eq!(row["globalKnowledgeApproved"], true);
+        assert_eq!(row["scope"], "global");
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":GROUP,"category":"knowledge",
+            "text":"Fire 系统权限由管理员分配。","expiresAtMs":null,"scope":"global","allowedChatIds":[]}),
+        );
+        let found = v
+            .task_memories(
+                &json!({"accountKey":row["accountKey"],"chatId":PERSON}),
+                "IR",
+            )
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["text"], rule);
+        h.push(answer("我核对一下。"));
+        h.feed(&mut v, incoming(PERSON, "om_question", text));
+        let data = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
+        assert_eq!(
+            items(&data["references"]).len(),
+            usize::from(related),
+            "{data}"
+        );
+        if related {
+            assert_eq!(
+                data["references"][0],
+                json!({"category":"knowledge","text":rule})
+            );
+        }
+        assert!(!data.to_string().contains("globalKnowledgeApproved"));
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn a_scope_edit_keeps_citations_and_reclassification_drops_implicit_global_scope() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let original = merged(
+        confirmed_row(&v, "rule", "规则　票据\n发票必须保存原件。"),
+        &json!({"category":"knowledge","kind":"fact","knowledgeType":"rule","verification":"verified"}),
+    );
+    v.save_memory(&original).unwrap();
+    let save = selected(
+        &original,
+        &["memoryId", "category", "text", "chatId", "expiresAtMs"],
+    );
+    call(
+        &mut v,
+        "memory.save",
+        merged(save.clone(), &json!({"scope":"global","allowedChatIds":[]})),
+    );
+    let shared = &v.memories(&a).unwrap()[0];
+    assert_eq!(shared["globalKnowledgeApproved"], true);
+    assert_eq!(shared["source"], original["source"]);
+    assert_eq!(shared["verification"], "verified");
+    assert_eq!(shared["allowedChatIds"], json!([PERSON]));
+    for category in ["preference", "knowledge"] {
+        call(
+            &mut v,
+            "memory.save",
+            merged(
+                save.clone(),
+                &json!({"category":category,"allowedChatIds":[PERSON]}),
+            ),
+        );
+        let scoped = &v.memories(&a).unwrap()[0];
+        assert_eq!(scoped["scope"], "chat");
+        assert!(scoped.get("globalKnowledgeApproved").is_none());
+        assert!(learning::applicable(v.memories(&a).unwrap(), GROUP, NOW).is_empty());
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":"rule","action":"global"}),
+        );
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
 }
 
 #[test]

@@ -344,3 +344,8 @@
   #vesivo-ui .vt-review-actions span {flex-basis:100%}
   #vesivo-ui .vt .name-time {flex-wrap:wrap;gap:4px}
 }
+@media(max-width:410px) {
+  #vesivo-ui .vt .foot.participation {gap:5px;padding-inline:9px}
+  #vesivo-ui .vt .foot.participation .btn {padding-inline:8px}
+  #vesivo-ui .vt .foot.participation .btn svg {display:none}
+}

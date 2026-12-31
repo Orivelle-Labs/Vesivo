@@ -72,7 +72,7 @@ fn toast(kind: Event) -> WinResult<ToastNotification> {
 // changes the user's choice. The in-app feed is independent of delivery.
 fn can_show(kind: Event, installed: bool, setting: Option<NotificationSetting>) -> bool {
     installed
-        && matches!(kind, Event::Urgent | Event::Delegation)
+        && matches!(kind, Event::Urgent | Event::Delegation | Event::Feedback)
         && setting == Some(NotificationSetting::Enabled)
 }
 
@@ -114,8 +114,11 @@ impl Queue {
             return false;
         }
         let kind = event(snapshot);
-        if matches!(kind, Some(Event::Delegation | Event::Urgent)) {
-            self.delegation = kind == Some(Event::Delegation);
+        if matches!(
+            kind,
+            Some(Event::Delegation | Event::Feedback | Event::Urgent)
+        ) {
+            self.delegation = matches!(kind, Some(Event::Delegation | Event::Feedback));
         }
         let next = account(snapshot, self.delegation);
         if self.account != next {

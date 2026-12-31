@@ -10,6 +10,7 @@ declare const __VESIVO_VERSION__: string;
 type Status = 'idle' | 'disabled' | 'current' | 'available' | 'verified';
 type Action = 'check' | 'download' | 'install';
 type Progress = { requestId: string; downloaded: number; total: number | null };
+type InstallProgress = { requestId: string; phase: 'installing' };
 const interval = 2 * 60 * 60 * 1000;
 
 export const useUpdates = defineStore('updates', () => {
@@ -20,6 +21,7 @@ export const useUpdates = defineStore('updates', () => {
   // even when an existing profile has automatic checks turned off.
   const status = ref<Status>(isTauri() && !client.isWindows ? 'idle' : 'disabled');
   const operation = ref<Action | null>(null);
+  const waitingForIdle = ref(false);
   const target = ref('');
   const error = ref('');
   const cancelling = ref(false);
@@ -47,6 +49,10 @@ export const useUpdates = defineStore('updates', () => {
     const requestId = crypto.randomUUID();
     active = requestId;
     operation.value = action;
+    if (action === 'install') {
+      client.installingUpdate = true;
+      waitingForIdle.value = true;
+    }
     progress.value = null;
     error.value = '';
     const request: ProductRequest = action === 'check'
@@ -70,6 +76,10 @@ export const useUpdates = defineStore('updates', () => {
       error.value = '更新服务不可用，请稍后重试。';
       return;
     } finally {
+      if (action === 'install') {
+        client.installingUpdate = false;
+        waitingForIdle.value = false;
+      }
       active = '';
       operation.value = null;
       cancelling.value = false;
@@ -96,8 +106,11 @@ export const useUpdates = defineStore('updates', () => {
     periodic = setInterval(() => {
       if (automatic.value) void perform('check', true);
     }, interval);
-    void listen<Progress>('vesivo://update-progress', ({payload}) => {
-      if (operation.value==='download' && payload.requestId===active) progress.value=payload;
+    void listen<Progress | InstallProgress>('vesivo://update-progress', ({payload}) => {
+      if (payload.requestId !== active) return;
+      if ('phase' in payload) {
+        if (operation.value === 'install' && payload.phase === 'installing') waitingForIdle.value = false;
+      } else if (operation.value === 'download') progress.value = payload;
     }).then(unlisten => { if (periodic === undefined) unlisten(); else stop=unlisten; }).catch(()=>{});
     unwatch = watch(automatic, enabled => {
       if (enabled) void perform('check', true);
@@ -113,6 +126,6 @@ export const useUpdates = defineStore('updates', () => {
   }
   return {
     version: __VESIVO_VERSION__, status, automatic, operation, target, error, ready, offered,
-    cancelling, percent, progressLabel, perform, cancel, start, dispose,
+    waitingForIdle, cancelling, percent, progressLabel, perform, cancel, start, dispose,
   };
 });

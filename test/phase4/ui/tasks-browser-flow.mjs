@@ -5,7 +5,9 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 import { delegationFlow, delegationMutation } from './delegation-browser-flow.mjs';
+import { delegationFeedbackFlow, feedbackMutation } from './delegation-feedback-browser-flow.mjs';
 import { completedTaskFlow } from './completed-task-flow.mjs';
+import { participationFlow } from './participation-browser-flow.mjs';
 
 const out=resolve(process.env.VESIVO_TASK_SHOTS || '.local/task-browser');
 mkdirSync(out,{recursive:true});
@@ -55,15 +57,28 @@ state.agent.approvals=[{approvalId:'draft-id',callId:'send-notice',taskId:'notic
   policyVersion:1,digest:'first',expiresAtMs:now+3600000,status:'pending',reason:'请核对并确认这条回复。'}];
 state.data.bodyCount=8;
 function listProjection(t) {
+  if (!t.delegation && t.sourceMessages) {
+    const {sourceMessages,contextMessageIds,...personal}=t;
+    return personal;
+  }
   if (!t.delegation) return t;
   const {sourceMessages,delegation:{events,needsRefresh,...delegation},...task}=t;
+  if (delegation.feedback) {
+    const {summary,...status}=delegation.feedback;
+    delegation.feedback=status;
+  }
   return {...task,delegation};
 }
 function snapshot() {
   state.agent.tasks=work.slice(0,100).map(listProjection);
   state.data.workCount=work.length;
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
-  return structuredClone(state);
+  const pending=work.filter(t=>t.status==='waiting_information' && ['confirm','progress'].includes(t.participation)).length;
+  if (pending) state.agent.overview.participationPending=pending;
+  else delete state.agent.overview.participationPending;
+  const snapshot=structuredClone(state);
+  if (!work.length) delete snapshot.agent.workVersion;
+  return snapshot;
 }
 let undo, held, changed, completing, conflictingTask, rejectDelete=false, next=0;
 const mutations=[], reads=[], faults=[];
@@ -82,7 +97,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   }
   const t=work.find(t=>t.taskId===p.taskId);
   if (method==='tasks.get') {
-    if (t.delegation) return result(t);
+    if (t.delegation || t.sourceMessages) return result(t);
     if (held && p.taskId==='meeting') { changed(); await held.promise; }
     const msg={messageId:'om_'+t.taskId,chatId:t.chatId,createTimeMs:at(10,25),source:'self_unattributed',text:t.instruction};
     const peer={messageId:'om_peer',chatId:t.chatId,createTimeMs:at(10,23),source:'peer',senderName:'林悦',text:'今天下班前能把本周的进展和下周计划发到群里吗？'};
@@ -106,7 +121,16 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
     assert.equal(targets.length,ids.size);
     assert.ok(targets.every(t=>t.status==='completed' && !t.bodyDeleted));
     if (rejectDelete) {
+      const reason=rejectDelete;
       rejectDelete=false;
+      if (reason!=='domain') {
+        if (reason==='expired' || reason==='edited') state.data.bodyCount--;
+        if (reason==='inbox') state.data.bodyCount++;
+        if (reason==='relogin') state.connection.sessionId='session-c';
+        if (reason==='changed') state.agent.workVersion++;
+        if (reason==='changed' || reason==='edited') targets[0].title+='（已更新）';
+        return {ok:false,requestId,revision:++state.revision,error:{kind:'conflict',code:'stale_revision',message:'状态已变化，请刷新后再确认。'}};
+      }
       return {ok:false,requestId,revision,error:{kind:'conflict',message:'已完成任务已变化，请重新核对后再删除。'}};
     }
     work.splice(0,work.length,...work.filter(t=>!ids.has(t.taskId)));
@@ -131,8 +155,22 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
         work.push(task(receipt.taskId,p.title,0,'',p.dueAtMs,{note:p.note,dueDay:p.dueDay,chatId:'',source:{type:'owner_gui',messageIds:[]},businessKey:'personal:new'}));
       } else {
         assert.equal(p.version,t.localVersion);receipt.taskId=t.taskId;
-        if (p.action==='edit') Object.assign(t,{title:p.title,note:p.note,dueDay:p.dueDay,dueAtMs:p.dueAtMs});
-        else t.status=({complete:'completed',remove:'cancelled',reopen:'waiting_information',pause:'paused',resume:'waiting_information'})[p.action];
+        if (p.action==='edit') {
+          Object.assign(t,{title:p.title,note:p.note,dueDay:p.dueDay,dueAtMs:p.dueAtMs});
+          delete t.participation;
+        } else if (p.action==='accept') {
+          assert.ok(t.localOnly && t.status==='waiting_information' && ['confirm','progress'].includes(t.participation));
+          t.participation='action';
+        } else if (p.action==='dismissProgress') {
+          assert.ok(t.localOnly && t.status==='waiting_information' && t.participation==='progress');
+          t.participation=t.beforeProgress;
+          delete t.beforeProgress;
+          delete t.lastProgress;
+          t.contextMessageIds.pop();
+          t.sourceMessages.pop();
+          t.localVersion='c'.repeat(64);
+          t.updatedAtMs=at(13,1);
+        } else t.status=({complete:'completed',remove:'cancelled',reopen:'waiting_information',pause:'paused',resume:'waiting_information'})[p.action];
         if (p.action==='reopen') t.result=null;
       }
     }
@@ -141,7 +179,8 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
       conflictingTask=undefined;
       return {ok:false,requestId,revision,error:{kind:'conflict',message:'相关会话有变化，请重新核对后再发送。'}};
     }
-    delegationMutation({state,work,task,agent,request:p,receipt});
+    const args={state,work,task,agent,request:p,receipt};
+    if (!feedbackMutation(args)) delegationMutation(args);
   } else if (method==='tasks.create') {
     receipt.taskId='resources-'+ ++next;
     work.push(task(receipt.taskId,p.title,0,p.instruction,p.dueAtMs,{...agent,...p,status:'queued'}));
@@ -506,7 +545,8 @@ try {
   await delegationFlow({page,state,work,mutations,push,at,el,button,click,tab,shot,dialog,
     rejectNextConfirmation:id=>{conflictingTask=id;}});
   await completedTaskFlow({page,state,work,mutations,push,el,button,click,tab,shot,dialog,search,
-    rejectNextDelete:()=>{rejectDelete=true;}});
+    rejectNextDelete:(reason='domain')=>{rejectDelete=reason;}});
+  await delegationFeedbackFlow({page,state,task,agent,work,mutations,push,at,el,button,click,tab,shot,dialog});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));
@@ -519,8 +559,36 @@ try {
   work=[];state.agent.workVersion++;state.data.bodyCount=0;
   await push();await dialog.waitFor({state:'hidden'});
   await page.getByText('暂无任务',{exact:true}).waitFor();
+  assert.equal(await el('[data-tab="todo"]').getAttribute('aria-pressed'),'true');
   assert.ok(!(await page.locator('body').innerText()).includes(original));
   assert.equal(await el('.snack').count(),0);
+  work.push(task('last','最后一项已完成',2,'',null,{status:'completed'}));
+  state.agent.workVersion++;await push();
+  await tab('done');
+  await click('查看 最后一项已完成');
+  await click('删除任务');
+  const beforeLogin=mutations.length;
+  rejectDelete='relogin';
+  await click('确认删除',dialog);
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await el('[data-tab="todo"]').getAttribute('aria-pressed'),'true','a new session resets the workspace');
+  assert.equal(await el('.vs-error-banner').count(),0,'stale confirmation feedback must not leak into the new session');
+  assert.equal(mutations.length,beforeLogin+1);
+  assert.equal(work.length,1);
+  await tab('done');
+  await click('查看 最后一项已完成');
+  await click('删除任务');
+  const lastDelete=mutations.length;
+  rejectDelete='inbox';
+  await click('确认删除',dialog);
+  await dialog.waitFor({state:'hidden'});
+  await page.getByText('暂无任务',{exact:true}).waitFor();
+  assert.equal(await el('[data-tab="done"]').getAttribute('aria-pressed'),'true');
+  assert.equal(work.length,0);
+  assert.equal(mutations.length,lastDelete+2);
+  assert.deepEqual(mutations.at(-1),mutations.at(-2));
+  assert.deepEqual(mutations.at(-1).taskIds,['last']);
+  await participationFlow({page,state,task,getWork:()=>work,at,mutations,push,el,button,click,tab,shot,heading,dialog,undoLast,search});
   assert.deepEqual(faults,[]);
   console.log('Task workspace passed',JSON.stringify({mutations:mutations.length,reads:reads.length}));
 } catch(e) {

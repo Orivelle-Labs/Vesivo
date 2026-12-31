@@ -125,6 +125,14 @@
   #vesivo-ui .vc .detail-title {gap:6px}
 }
 
+#vesivo-ui .vc-capture .vs-field-help {font-size:12px;overflow-wrap:anywhere}
+#vesivo-ui .vc-capture .vs-input {margin-top:6px;border-radius:8px;font-size:14px}
+#vesivo-ui .vc-capture .vs-form-actions {justify-content:flex-end}
+#vesivo-ui .vc-capture .vs-button {min-width:62px;min-height:36px;padding:0 14px;border-radius:8px;font-size:13px;font-weight:500}
+#vesivo-ui .vc-capture .capture-delegate {margin-right:auto;color:var(--blue);background:var(--vs-blue-tint);border-color:color-mix(in srgb,var(--blue) 24%,var(--paper))}
+#vesivo-ui .vc-capture .capture-delegate:enabled:hover {background:color-mix(in srgb,var(--blue) 16%,var(--paper));border-color:var(--vs-blue)}
+#vesivo-ui .vc-capture .capture-delegate svg {width:16px;height:16px}
+
 /* Owner-selected conversation summary, kept outside the scrolling thread. */
 #vesivo-ui .vs-dialog:has(.summary-panel) {width:min(600px,calc(100% - 32px));padding:23px 26px}
 #vesivo-ui .summary-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:18px;font-size:13px}

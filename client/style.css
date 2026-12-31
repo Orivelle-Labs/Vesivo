@@ -35,6 +35,8 @@
 #vesivo-ui .vs-nav-item:hover {background:var(--vs-soft);color:var(--vs-ink)}
 #vesivo-ui .vs-nav-item.is-active {background:var(--vs-tint);color:var(--vs-accent);font-weight:600}
 #vesivo-ui .vs-nav-count {margin-left:auto;min-width:16px;text-align:right;color:var(--vs-dim);font-size:11px;font-weight:400}
+#vesivo-ui .vs-nav-item .has-review {position:relative}
+#vesivo-ui .vs-nav-item .has-review::before {content:"";position:absolute;left:calc(100% + 6px);top:calc(50% - 3px);width:6px;height:6px;border-radius:50%;background:var(--vs-amber)}
 #vesivo-ui .vs-side-bottom {margin-top:auto;padding-top:120px}
 #vesivo-ui .vs-connection {display:flex;align-items:center;gap:9px;width:100%;padding:12px 8px;margin-bottom:8px;border:1px solid var(--vs-line);border-radius:9px;text-align:left;background:var(--vs-paper)}
 #vesivo-ui .vs-connection strong {display:block;font-size:11px;font-weight:600}

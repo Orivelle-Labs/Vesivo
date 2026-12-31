@@ -10,8 +10,20 @@ interface Deletion {
   login:string;
 }
 
+// The snapshot only includes a prefix. Match against the complete visible
+// selection, including rows reloaded from later pages after message expiry.
+function unchanged(plan:Deletion, rows:TaskRow[]) {
+  if (plan.all && plan.rows.length!==rows.length) return false;
+  const current=new Map(rows.map(r=>[r.task.taskId,r]));
+  return plan.rows.every(({task,room})=>{
+    const row=current.get(task.taskId);
+    return row && row.room===room && (row.task===task || JSON.stringify(row.task)===JSON.stringify(task));
+  });
+}
+
 export function useTaskDeletion(
   tasks:Readonly<Ref<AgentTask[]>>, rows:Readonly<Ref<TaskRow[]>>, search:Ref<string>, locked:Readonly<Ref<boolean>>,
+  latestItems:()=>Promise<AgentTask[]|undefined>,
   deleted:(ids:Set<string>, all:boolean, animate:boolean)=>void,
 ) {
   const client = useClientStore();
@@ -22,7 +34,8 @@ export function useTaskDeletion(
   const version = computed(()=>client.snapshot?.agent.workVersion);
   const blocked = computed(()=>locked.value || version.value==null || deleting.value);
   const stale = computed(()=>!!deletion.value && (deletion.value.workVersion!==version.value
-    || deletion.value.login!==client.reviewKey('') || deletion.value.all && !!search.value.trim()));
+    || deletion.value.login!==client.reviewKey('') || deletion.value.all && !!search.value.trim()
+    || !unchanged(deletion.value,rows.value)));
   const deleteError = computed(()=>deleting.value ? '' : stale.value ? '已完成任务已变化，请重新核对后再删除。' : failure.value);
 
   // Changing the filter never keeps invisible choices. A refresh can remove
@@ -71,7 +84,14 @@ export function useTaskDeletion(
     try {
       const params=await completedDeletion(tasks.value,plan.rows.map(r=>r.task.taskId),plan.workVersion);
       if (deletion.value!==plan || stale.value || locked.value) return;
-      const result=await client.call('tasks.deleteCompleted',params);
+      const result=await client.call('tasks.deleteCompleted',params,{
+        isCurrent:()=>plan.login===client.reviewKey(''),
+        canRetryDelete:async()=>{
+          const current=await latestItems();
+          return !!current && current.length===client.snapshot?.data.workCount
+            && deletion.value===plan && deleting.value && !stale.value;
+        },
+      });
       if (deletion.value!==plan) return;
       if (!result) failure.value=client.error || '未能删除任务，请重新核对。';
       else if (plan.login===client.reviewKey('')) finish(plan,false);

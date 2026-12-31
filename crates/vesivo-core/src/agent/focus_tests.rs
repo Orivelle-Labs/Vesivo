@@ -649,6 +649,35 @@ fn first_arrival_keeps_its_deadline_across_restarts_and_ordinary_messages_do_not
 }
 
 #[test]
+fn global_knowledge_needs_a_relevant_group_topic_and_never_carries_source_identifiers() {
+    let (_dir, h, mut v) = setup();
+    watch(&mut v, GROUP);
+    let rule = "IR 漏洞由供应商负责修复。";
+    for text in [rule, "HR 漏洞由内部负责修复。", "财务系统按季度结算。"] {
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":PERSON,"category":"knowledge",
+            "text":text,"expiresAtMs":null,"scope":"global","allowedChatIds":[]}),
+        );
+    }
+    send_report(
+        &mut v,
+        &h,
+        GROUP,
+        "om_report",
+        "P0 IR 漏洞谁处理？",
+        json!({}),
+    );
+    let data = input(&h, 0);
+    assert_eq!(
+        data["memories"],
+        json!([{"category":"knowledge","text":rule}])
+    );
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
 fn group_watch_sends_only_typed_excerpts_of_applicable_confirmed_memories() {
     let (_dir, h, mut v) = setup();
     watch(&mut v, GROUP);

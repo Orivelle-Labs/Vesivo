@@ -23,6 +23,79 @@ fn proposals(v: &Service) -> Vec<V> {
 }
 
 #[test]
+fn learning_a_responsibility_stores_just_the_rule_and_keeps_the_source_for_review() {
+    let (_dir, h, mut v) = setup();
+    let question = "IR 漏洞谁来处理？";
+    let reply = "IR 漏洞由供应商负责修复。这次先核对数量，再跟进修复进展。";
+    let rule = "IR 漏洞由供应商负责修复。";
+    contextual_learning_reply(&mut v, &h, question, reply);
+    let note = json!({"category":"knowledge","knowledgeType":"rule","text":rule,
+        "verification":"pending","indices":[0],"conflict":false});
+    next(&mut v, &h, &json!({"notes":[note]}).to_string());
+    let model_request = h.requests.lock().unwrap().last().unwrap().clone();
+    assert_eq!(model_request["messages"][0]["content"], LEARNING_PROMPT);
+    for prompt in [LEARNING_PROMPT, SUMMARY_PROMPT, REPLY_REVIEW_PROMPT] {
+        assert!(prompt.contains("能用一句话说清就只写一句"));
+        assert!(prompt.contains("不把一次跟进写成固定流程"));
+        assert!(prompt.contains("不写标题、分类前缀"));
+        assert!(!prompt.contains("\"title\""));
+    }
+    let pending = proposals(&v);
+    assert_eq!(pending.len(), 1);
+    let row = &pending[0];
+    assert_eq!(row["text"], rule);
+    assert_eq!(row["knowledgeType"], "rule");
+    assert_eq!(row["verification"], "pending");
+    assert_eq!(row["allowedChatIds"], json!([PERSON]));
+    let review = call(
+        &mut v,
+        "memory.list",
+        json!({"section":"source","memoryId":row["memoryId"]}),
+    );
+    assert_eq!(review["messages"][1]["text"], reply);
+    for override_field in [
+        json!({"verification":"verified"}),
+        json!({"knowledgeType":"fact"}),
+    ] {
+        let invalid = merged(
+            json!({"action":"confirm","memoryId":row["memoryId"]}),
+            &override_field,
+        );
+        assert_eq!(request(&mut v, "memory.manage", invalid)["ok"], false);
+        assert_eq!(proposals(&v), pending);
+    }
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"action":"confirm","memoryId":row["memoryId"]}),
+    );
+    let account = v.active_key().unwrap();
+    assert_eq!(v.memories(&account).unwrap()[0]["text"], rule);
+    assert!(learning::applicable(v.memories(&account).unwrap(), GROUP, h.now()).is_empty());
+    assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn selected_messages_and_reply_review_accept_title_free_knowledge_without_weakening_evidence() {
+    let rule = "仅在原单仍占用发票时，先释放占用再提交。";
+    let sample = json!({"speaker":"本人","text":rule,"actual":rule});
+    let note = json!({"category":"knowledge","knowledgeType":"rule","text":rule,
+        "verification":"verified","proof":"实测可用","indices":[0]});
+    let result = json!({"notes":[note]}).to_string();
+    for notes in [
+        learning::conversation::summary_notes(&result, std::slice::from_ref(&sample)),
+        learning::conversation::review_notes(&result, &sample),
+    ] {
+        let rows = notes.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].body,
+            json!({"text":rule,"knowledgeType":"rule","verification":"pending"})
+        );
+    }
+}
+
+#[test]
 fn personal_handling_needs_two_different_requests_and_explicit_owner_confirmation() {
     let first = "这次争议我亲自和双方谈。";
     let second = "这件分歧我会当面协调。";

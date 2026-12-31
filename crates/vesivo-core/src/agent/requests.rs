@@ -384,7 +384,7 @@ impl Service {
                         t["status"] = json!("queued")
                     }
                     if yes(&t["localOnly"]) {
-                        remove(&mut t, &["extractionGeneration", "extractionObject"]);
+                        local_tasks::mark_edited(&mut t);
                         if !p["dueAtMs"].is_null() {
                             remove(&mut t, &["dueDay"]);
                         }
@@ -404,7 +404,7 @@ impl Service {
                     "请从任务列表选择待办。",
                 )?;
                 if delegation::managed(&task) {
-                    self.present_delegation(&mut task, true)?;
+                    self.present_delegations(std::slice::from_mut(&mut task), true)?;
                 } else if is_work(&task) && !yes(&task["bodyDeleted"]) {
                     self.present_task_sources(&mut task)?;
                 }
@@ -506,14 +506,7 @@ impl Service {
                     .find(|x| x["memoryId"] == p["memoryId"])
                     .ok_or_else(|| Error::new("permission", "记忆不属于当前账号。"))?;
                 self.agent_tx(|| {
-                    self.db.execute(
-                        "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
-                        params![
-                            account,
-                            digest(&selected(&m, &["chatId", "text"])),
-                            self.now()
-                        ],
-                    )?;
+                    self.forget_memory_content(&account, &m)?;
                     self.forget_memory_origins(&account, &m)?;
                     self.forget_organization_note(&account, s(&m["memoryId"]))?;
                     self.db.execute(
@@ -606,9 +599,9 @@ impl Service {
                 ),
                 params![account, limit, offset],
             )?;
+            self.present_delegations(&mut tasks, false)?;
             for t in &mut tasks {
                 rewrite::present_rewrite(t);
-                self.present_delegation(t, false)?;
                 self.count_missing(t, "task")?;
             }
             self.present_incoming(tasks.iter_mut())?;
@@ -654,8 +647,8 @@ impl Service {
         let total = rows.len();
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
+        self.present_delegations(page, false)?;
         for t in page.iter_mut() {
-            self.present_delegation(t, false)?;
             if yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) {
                 t["localVersion"] = json!(digest(t));
                 if legacy_candidate(t) {
@@ -686,6 +679,10 @@ impl Service {
             "请在会话中管理关注。",
         )?;
         allow(t["extraction"].is_null(), "待办识别由自主代理自动处理。")?;
+        allow(
+            p["action"] != "complete" || t["participation"] != "confirm",
+            "请先确认是否加入待办。",
+        )?;
         allow(t["learning"].is_null(), "请在记忆中管理学习。")?;
         allow(
             t["review"].is_null() || t["status"] != "cancelled",
@@ -955,12 +952,16 @@ impl Service {
     pub(crate) fn memory_scope(&self, p: &V, category: &str, old: &V) -> Result<V> {
         let ids = &p["allowedChatIds"];
         valid(list(ids, chat_id, 50), "请核对记忆的适用会话。")?;
-        let can_use_global = category == "preference";
         let scope = match p.get("scope") {
-            None if old["scope"] == "global" && can_use_global => "global",
+            None if old["scope"] == "global"
+                && old["category"] == category
+                && learning::can_use_global(old) =>
+            {
+                "global"
+            }
             None => "chat",
             Some(v) if v == "chat" => "chat",
-            Some(v) if v == "global" && items(ids).is_empty() && can_use_global => {
+            Some(v) if v == "global" && items(ids).is_empty() && valid_category(category) => {
                 self.agent_owner()?;
                 "global"
             }
@@ -979,7 +980,11 @@ impl Service {
         } else {
             ids
         };
-        Ok(json!({"scope":scope, "allowedChatIds":saved_ids}))
+        let mut result = json!({"scope":scope, "allowedChatIds":saved_ids});
+        if scope == "global" && category == "knowledge" {
+            result["globalKnowledgeApproved"] = json!(true);
+        }
+        Ok(result)
     }
     fn save_owner_memory(&self, p: &V) -> Result<()> {
         fields(
@@ -991,7 +996,7 @@ impl Service {
                 "expiresAtMs",
                 "allowedChatIds",
             ],
-            &["memoryId", "scope", "knowledgeType", "verification"],
+            &["memoryId", "scope"],
         )?;
         let account = self.local_owner()?;
         let category = s(&p["category"]);
@@ -1018,17 +1023,25 @@ impl Service {
             self.agent_chat(s(&p["chatId"]))?;
         }
         let mut mem = merged(p.clone(), &self.memory_scope(p, category, &old)?);
-        learning::edit_metadata(&mut mem, &old, p)?;
+        learning::edit_metadata(&mut mem, &old);
         extend(
             &mut mem,
             json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
-        // Editing a merged note must not lose its original source bindings.
-        if old["source"]["type"] == "merged" {
+        // Keep merged origins and the citations of unchanged knowledge when
+        // the owner only edits its scope or expiry.
+        if old["source"]["type"] == "merged"
+            || category == "knowledge"
+                && old["category"] == category
+                && old["chatId"] == p["chatId"]
+                && old["text"] == p["text"]
+                && old["source"].is_object()
+        {
             mem["source"] = old["source"].clone();
         }
-        // Only an explicit enable action may reactivate a disabled memory.
-        if yes(&old["disabled"]) {
+        // Changing category removes knowledge metadata. Do not let that
+        // silently restore a legacy invalidated note.
+        if yes(&old["disabled"]) || old["verification"] == "invalidated" {
             mem["disabled"] = json!(true);
         }
         self.save_memory(&mem)?;

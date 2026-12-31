@@ -93,21 +93,25 @@ fn short_list<'a>(
     query: &Query,
     origin: &Origin,
     addresses: &HashSet<String>,
-) -> Result<Vec<Candidate<'a>>> {
-    let mut knowledge: HashMap<&str, Vec<V>> = HashMap::new();
-    let mut preferences = Vec::new();
+) -> Result<(Vec<Candidate<'a>>, Vec<V>)> {
+    let mut scoped: HashMap<&str, Vec<V>> = HashMap::new();
+    let mut global = Vec::new();
     for note in v.memories(account)? {
         if note["scope"] == "global" {
-            preferences.push(note);
+            global.push(note);
         } else {
             for chat in items(&note["allowedChatIds"]) {
                 if let Some((key, _)) = scopes.get_key_value(s(chat)) {
-                    knowledge.entry(key).or_default().push(note.clone());
+                    scoped.entry(key).or_default().push(note.clone());
                 }
             }
         }
     }
-    let preferences = learning::applicable(preferences, "", v.now());
+    // A rule available in every chat identifies no particular recipient.
+    // Keep it out of candidate ranking, address matching and due-date proof.
+    let (preferences, general): (Vec<_>, Vec<_>) = learning::applicable(global, "", v.now())
+        .into_iter()
+        .partition(|m| m["category"] == "preference");
     let mut chats = Vec::new();
     for (id, scope) in scopes {
         let pin = &origin.pin;
@@ -119,11 +123,8 @@ fn short_list<'a>(
         let name = s(&scope.chat["name"]).trim().to_lowercase();
         let addressed = addresses.contains(id);
         let exact = addressed || named(&query.text, &name);
-        let mut notes = learning::applicable(
-            knowledge.remove(id.as_str()).unwrap_or_default(),
-            id,
-            v.now(),
-        );
+        let mut notes =
+            learning::applicable(scoped.remove(id.as_str()).unwrap_or_default(), id, v.now());
         notes.extend(preferences.iter().cloned());
         let mut notes = notes
             .into_iter()
@@ -168,7 +169,7 @@ fn short_list<'a>(
     }
     rank(&mut chats);
     chats.truncate(MAX_CHATS);
-    Ok(chats)
+    Ok((chats, general))
 }
 
 fn rank(chats: &mut [Candidate<'_>]) {
@@ -403,7 +404,8 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
         )
     };
     let mut choices = Vec::new();
-    for c in short_list(v, &scopes, &account, &query, &origin, &addresses)? {
+    let (shortlist, general) = short_list(v, &scopes, &account, &query, &origin, &addresses)?;
+    for c in shortlist {
         // Resolve a shared address locally. No new conversational context
         // or saved profile has to leave the device to ask this question.
         if addresses.len() > 1 && c.addressed {
@@ -529,6 +531,40 @@ pub(super) fn build(v: &Service, request: &V, now: i64) -> Result<Input> {
                     remove(&mut body["candidates"][i], &["communication"]);
                 }
             }
+        }
+    }
+    // Useful background must not displace the selected chat or its evidence.
+    if !general.is_empty()
+        && !address_ambiguous
+        && items(&body["candidates"])
+            .iter()
+            .any(|c| yes(&c["matched"]))
+    {
+        let clues = knowledge_terms(&query.text);
+        let mut references: Vec<_> = general
+            .iter()
+            .filter(|m| {
+                (m["verification"] != "pending" || one_of(&m["knowledgeType"], &["rule", "fact"]))
+                    && !untrusted_instruction(s(&m["text"]))
+            })
+            .filter_map(|m| {
+                let score = knowledge_score(&s(&m["text"]).to_lowercase(), &clues)?;
+                (score > 0).then_some((score, m))
+            })
+            .collect();
+        references.sort_by_key(|(score, _)| Reverse(*score));
+        body["references"] = json!([]);
+        for (_, m) in references.into_iter().take(2) {
+            push(
+                &mut body["references"],
+                learning::model_note(m, s(&m["text"])),
+            )?;
+            if !fits(&body) {
+                body["references"].as_array_mut().unwrap().pop();
+            }
+        }
+        if items(&body["references"]).is_empty() {
+            remove(&mut body, &["references"]);
         }
     }
     Ok(Input {

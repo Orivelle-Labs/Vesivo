@@ -4,24 +4,16 @@ use super::*;
 
 const METADATA: [&str; 2] = ["knowledgeType", "verification"];
 
-pub(crate) fn edit_metadata(note: &mut V, old: &V, choice: &V) -> Result<()> {
+// Evidence belongs to the specific claim, never to a setting in the editor.
+// Scope-only changes retain the original assessment. Editing cannot certify
+// a new result or reactivate a retired one.
+pub(crate) fn edit_metadata(note: &mut V, old: &V) {
     let knowledge = note["category"] == "knowledge";
-    if choice
-        .get("knowledgeType")
-        .is_some_and(|x| !knowledge || !valid_knowledge_type(s(x)))
-        || choice
-            .get("verification")
-            .is_some_and(|x| !knowledge || !valid_verification(s(x)))
-    {
-        return fail("validation", "请核对知识类型和验证状态。");
-    }
     for key in METADATA {
         if !knowledge {
             if let Some(fields) = note.as_object_mut() {
                 fields.remove(key);
             }
-        } else if let Some(value) = choice.get(key) {
-            note[key] = value.clone();
         } else if old["category"] == "knowledge" {
             if key == "verification"
                 && old[key] != "invalidated"
@@ -33,7 +25,6 @@ pub(crate) fn edit_metadata(note: &mut V, old: &V, choice: &V) -> Result<()> {
             }
         }
     }
-    Ok(())
 }
 
 // Filter mechanical close receipts and generic filler as whole statements.
@@ -313,18 +304,67 @@ fn supported_status(note: &V, samples: &[&V]) -> &'static str {
     }
 }
 
+// Only process generated text. Never rewrite an owner's free-form note, or
+// remove the subject of an older response whose body relies on its title.
+pub(crate) fn knowledge_prose(raw: &str) -> &str {
+    let raw = raw.trim();
+    if let Some((label, rest)) = raw.split_once('　')
+        && matches!(label, "问题" | "排查" | "规则" | "流程" | "决策" | "事实")
+        && let Some((title, body)) = rest.split_once('\n')
+        && !title.trim().is_empty()
+        && !body.trim().is_empty()
+        && !body.starts_with("适用条件　")
+    {
+        return if body.contains(title.trim()) {
+            body.trim()
+        } else {
+            rest.trim()
+        };
+    }
+    raw
+}
+
+// A title-free suggestion can repeat an older generated note. Compare the
+// same visible prose as the editor, while keeping the original digest for
+// review. A manual heading or a distinct condition remains part of the claim.
+fn visible(note: &V) -> &str {
+    let text = s(&note["text"]).trim();
+    if note["category"] == "knowledge"
+        && note["source"]["type"] != "owner_gui"
+        && (note["knowledgeType"].is_string() || note["source"]["type"] == "merged")
+    {
+        knowledge_prose(text)
+    } else {
+        text
+    }
+}
+
+// Once a generated heading is gone, future suggestions use the displayed
+// wording. Keep its chat-bound digest alongside the original, without text.
+pub(crate) fn prose_digest(note: &V) -> Option<String> {
+    let text = visible(note);
+    (text != s(&note["text"]).trim()).then(|| digest(&json!({"chatId":note["chatId"],"text":text})))
+}
+
+pub(crate) fn same_knowledge_text(a: &V, b: &V) -> bool {
+    a["category"] == "knowledge"
+        && b["category"] == "knowledge"
+        && (s(&a["text"]).trim() == s(&b["text"]).trim() || visible(a) == visible(b))
+}
+
 pub(super) fn draft(note: &V, samples: &[&V], batch: bool) -> Option<V> {
     let kind = s(&note["knowledgeType"]);
     let title = s(&note["title"]).trim();
-    let body = s(&note["text"]).trim();
+    let body = knowledge_prose(s(&note["text"]));
     if note["category"] != "knowledge"
         || !valid_knowledge_type(kind)
         || !matches!(
             s(&note["verification"]),
             "pending" | "executed" | "verified"
         )
-        || !nonempty_text(&note["title"], 240)
-        || title.contains(['\r', '\n', '\t'])
+        || note
+            .get("title")
+            .is_some_and(|v| !nonempty_text(v, 240) || title.contains(['\r', '\n', '\t']))
         || !nonempty_text(&note["text"], 1_700)
         || body.chars().count() > 400
         || note.get("proof").is_some_and(|q| !nonempty_text(q, 600))
@@ -347,19 +387,15 @@ pub(super) fn draft(note: &V, samples: &[&V], batch: bool) -> Option<V> {
     {
         return None;
     }
-    let heading = match kind {
-        "troubleshooting" => "问题",
-        "investigation" => "排查",
-        "procedure" => "流程",
-        "decision" => "决策",
-        "rule" => "规则",
-        "fact" => "事实",
-        _ => return None,
+    // The current schema is title-free. In-flight older requests may still
+    // send a title containing the only mention of the product or condition.
+    let text = if title.is_empty() || body.contains(title) {
+        json!(body)
+    } else {
+        json!(format!("{title}\n{body}"))
     };
     let verification = supported_status(note, samples);
-    Some(
-        json!({"text":format!("{heading}　{title}\n{body}"),"verification":verification,"knowledgeType":kind}),
-    )
+    Some(json!({"text":text,"verification":verification,"knowledgeType":kind}))
 }
 
 /// Keep the model's zero-based position out of storage. Resolve only against
@@ -370,6 +406,7 @@ pub(super) fn related(note: &V, hints: &[(V, V)], chat: &str) -> Option<V> {
     let relation = s(&note["relation"]);
     if old["category"] != "knowledge"
         || note["category"] != "knowledge"
+        || old["scope"] == "global"
         || old["chatId"] != chat
         || old["allowedChatIds"] != json!([chat])
         || !old["expiresAtMs"].is_null()
@@ -386,7 +423,7 @@ pub(super) fn related(note: &V, hints: &[(V, V)], chat: &str) -> Option<V> {
         if !nonempty_text(&note["mergeDraft"], 2_000) || empty_action(s(&note["mergeDraft"])) {
             return None;
         }
-        link["draft"] = note["mergeDraft"].clone();
+        link["draft"] = json!(knowledge_prose(s(&note["mergeDraft"])));
     }
     Some(link)
 }
@@ -394,6 +431,42 @@ pub(super) fn related(note: &V, hints: &[(V, V)], chat: &str) -> Option<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knowledge_keeps_conditions_and_discards_only_generated_formatting() {
+        let rule = "报销系统由供应商维护。";
+        let note = json!({"category":"knowledge","knowledgeType":"rule","verification":"pending",
+            "text":rule, "indices":[0]});
+        for legacy in [
+            json!({}),
+            json!({"title":"报销系统"}),
+            json!({"text":format!("规则　报销系统\n{rule}")}),
+        ] {
+            let candidate = merged(note.clone(), &legacy);
+            let result = draft(&candidate, &[], false).unwrap();
+            assert!(useful(&candidate, &result));
+            assert_eq!(result["text"], rule);
+        }
+        let legacy = merged(note.clone(), &json!({"title":"仅限华北区域"}));
+        assert_eq!(
+            draft(&legacy, &[], false).unwrap()["text"],
+            format!("仅限华北区域\n{rule}")
+        );
+        let steps = "离线部署时先导入证书。\n再按环境选择配置文件。";
+        assert_eq!(knowledge_prose(steps), steps);
+        for invalid in [
+            json!({"title":""}),
+            json!({"title":"拆行\n无效"}),
+            json!({"title":false}),
+            json!({"scope":"global"}),
+            json!({"globalKnowledgeApproved":true}),
+            json!({"knowledgeType":"invalid"}),
+            json!({"verification":"invalidated"}),
+            json!({"text":"甲".repeat(401)}),
+        ] {
+            assert!(draft(&merged(note.clone(), &invalid), &[], false).is_none());
+        }
+    }
 
     #[test]
     fn a_quote_does_not_lose_its_original_negation_speaker_or_question() {

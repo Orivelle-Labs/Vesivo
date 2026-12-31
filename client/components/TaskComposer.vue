@@ -6,13 +6,14 @@ import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
 import { useClientStore } from '../stores/client';
 import { localDateInput, withinTextLimit } from '../agent';
-import { localDay, timeName } from '../tasks';
+import { localDay, participationReview, timeName } from '../tasks';
 import { resourceTaskOptions } from '../delegation';
 
 const props = defineProps<{ task?: AgentTask | null; resources?:boolean; stale:boolean; locked:boolean }>();
 const emit = defineEmits<{ close: []; pause: []; saved: [taskId:string]; personal:[fields:PersonalTaskFields] }>();
 const client = useClientStore();
 const task = props.task;
+const review = task && participationReview(task);
 const resources = !task && !!props.resources;
 const delegated = resources || !!task && !task.localOnly;
 const chatId=ref(''), instruction=ref(''), permissionChanged=ref(false);
@@ -34,7 +35,7 @@ watch(day, v=>{ if (!v) time.value = ''; });
 const currentChat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===task?.chatId)?.name || '关联会话');
 const dueMs = computed(()=>delegated ? (due.value ? new Date(due.value).getTime() : null)
   : day.value && time.value ? new Date(day.value+'T'+time.value).getTime() : null);
-const pauseAvailable = computed(()=>task?.localOnly && task.localVersion && task.status==='waiting_information'
+const pauseAvailable = computed(()=>!review && task?.localOnly && task.localVersion && task.status==='waiting_information'
   && title.value===task.title && note.value===(task.note ?? '') && day.value===(task.dueAtMs ? localDay(task.dueAtMs) : task.dueDay || '')
   && time.value===(task.dueAtMs ? timeName(task.dueAtMs) : ''));
 const issue = computed(()=>{
@@ -76,8 +77,8 @@ async function save() {
 }
 </script>
 <template>
-  <Modal :open="true" :title="resources ? '查资料或安排日程' : task ? '编辑任务' : '新建待办'"
-    :description="resources ? '确认后按会话授权查资料或安排日程，已授权的日程和邀请可能直接创建。发消息前会核对正文。' : delegated ? '青雀按关联会话的授权执行。' : task ? '修改标题和备注不会改动会话原文。' : '创建一条自己跟进的待办，保存在本机。'"
+  <Modal :open="true" :title="resources ? '查资料或安排日程' : review ? '编辑并加入待办' : task ? '编辑任务' : '新建待办'"
+    :description="resources ? '确认后按会话授权查资料或安排日程，已授权的日程和邀请可能直接创建。发消息前会核对正文。' : delegated ? '青雀按关联会话的授权执行。' : task?.participation ? '保存后由你自己跟进，青雀停止核对群内进展。群聊原文会保留。' : task ? '修改标题和备注不会改动会话原文。' : '创建一条自己跟进的待办，保存在本机。'"
     @update:open="v=>{if(!v) emit('close')}">
     <form class="vt-form" @submit.prevent="save">
       <div v-if="resources" class="vs-field">
@@ -116,7 +117,7 @@ async function save() {
       <div class="vs-form-actions">
         <button v-if="pauseAvailable" class="vs-button vs-ghost vt-pause" type="button" :disabled="locked || stale" @click="emit('pause')">暂停跟进</button>
         <button class="vs-button" type="button" @click="emit('close')">取消</button>
-        <button class="vs-button vs-primary" type="submit" :disabled="disabled">{{ resources ? '确认创建任务' : task ? '保存' : '新建待办' }}</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="disabled">{{ resources ? '确认创建任务' : review ? '加入待办' : task ? '保存' : '新建待办' }}</button>
       </div>
     </form>
   </Modal>

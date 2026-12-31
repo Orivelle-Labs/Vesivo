@@ -9,8 +9,8 @@ import { useLocalPage } from '../composables/useLocalPage';
 import { useTaskDeletion } from '../composables/useTaskDeletion';
 import { useTaskExit } from '../composables/useTaskExit';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
-import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
-import { delegationArchived, delegationLabels, type DelegationSeed } from '../delegation';
+import { localDay, participationLabel, participationReview, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
+import { completedFeedback, delegationArchived, delegationLabels, feedbackAttention, type DelegationSeed } from '../delegation';
 import { contactLabels } from '../communication';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -48,13 +48,14 @@ const labels = computed(()=>new Map(client.snapshot?.chats.filter(c=>c.communica
 const pending = computed(()=>new Set(client.pendingApprovals.map(a=>a.taskId)));
 const legacy = computed(()=>tasks.value.filter(t=>t.legacyCandidate && t.localVersion));
 const lists = computed(()=>taskLists(tasks.value,names.value,pending.value,search.value,labels.value));
+const unreadFeedback = computed(()=>lists.value.done.filter(row=>completedFeedback(row.task)?.unread).length);
 const groups = computed(()=>taskGroups(lists.value[tab.value],tab.value,today.value));
 const selected = computed(()=>lists.value[tab.value].find(r=>r.task.taskId===activeId.value) ?? groups.value[0]?.rows[0]);
 const locked = computed(()=>!loaded.value || loading.value || client.busyFor('taskList'));
 const completed = computed(()=>tab.value==='done' ? groups.value.flatMap(g=>g.rows).filter(r=>r.task.status==='completed') : []);
 const {prepareExit,leaveRow}=useTaskExit(feed);
 const {picking,checked,picked,allChecked,toggle,toggleAll,stopPicking,deletion,deleting,
-  deleteError,stale,blocked,askDelete,deleteCompleted}=useTaskDeletion(tasks,completed,search,locked,afterDeletion);
+  deleteError,stale,blocked,askDelete,deleteCompleted}=useTaskDeletion(tasks,completed,search,locked,latestItems,afterDeletion);
 function afterDeletion(ids:Set<string>,all:boolean,animate:boolean) {
   const rows=completed.value;
   // Keep the reader's place, including a filtered list and its last row.
@@ -137,9 +138,21 @@ function notify(text:string,changeId?:string,before?:ReturnType<typeof view>) {
 }
 function closeDialogs() { stopPicking(); form.value=undefined; confirm.value=undefined; reviewOpen.value=false; composer.value=undefined; }
 let epoch = 0, lastChangeRevision = 0, navigation = 0;
-function reset() { epoch++; lastChangeRevision=0; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; tab.value='todo'; }
-watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),reset);
-watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{ if (n!=null && prev!=null && n<prev) reset(); });
+function reset() { epoch++; lastChangeRevision=0; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; }
+// Message retention can invalidate cached details in any tab. Only a change of
+// login needs to reset the workspace to the initial tab.
+watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),()=>{
+  reset();
+  tab.value='todo';
+});
+watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{
+  if (n==null || prev==null || n>=prev) return;
+  // useLocalPage discards obsolete source details. Keep only the in-flight
+  // deletion for a same-login, unchanged work list until it can be rechecked.
+  const plan=deletion.value;
+  if (n>0 && deleting.value && plan && plan.workVersion===client.snapshot?.agent.workVersion && plan.login===client.reviewKey('')) return;
+  reset();
+});
 onBeforeUnmount(()=>{epoch++;stopPicking();clearNotice();window.removeEventListener('keydown',shortcut);});
 function shortcut(e:KeyboardEvent) {
   if (e.isComposing || document.querySelector('[role="dialog"]')) return;
@@ -186,12 +199,12 @@ watch([()=>route.query.task,tasks,loaded],([id,,ready],prev)=>{
   if (typeof id==='string') select(id);
   else if (!lists.value.todo.length && lists.value.confirm.length) switchTab('confirm');
 },{immediate:true});
-// A planned task can move to 待确认 or 已完成 on a later worker snapshot.
+// A delegation or a group follow-up can move tabs on a later snapshot.
 // Keep that exact task open without pulling the user out of another draft.
 watch(tasks,rows=>{
   if (composer.value || picking.value || deletion.value || search.value.trim()) return;
   const current=rows.find(t=>t.taskId===activeId.value);
-  if (!current?.delegation) return;
+  if (!current || !current.delegation && !participationReview(current)) return;
   const to=taskTab(current,pending.value);
   if (to && to!==tab.value) { tab.value=to; reveal(); }
 });
@@ -234,7 +247,8 @@ async function saveLocal(change:LocalTaskChange, message:string) {
 function savePersonal(fields:PersonalTaskFields) {
   const task=form.value?.task;
   if (changed(task)) return;
-  if (task?.localVersion) void saveLocal({action:'edit',...fields,taskId:task.taskId,version:task.localVersion},'已保存更改');
+  if (task?.localVersion) void saveLocal({action:'edit',...fields,taskId:task.taskId,version:task.localVersion},
+    participationReview(task)?'已加入待办':'已保存更改');
   else if (!task) void saveLocal({action:'create',...fields},'已创建待办');
 }
 async function savedDelegation(id:string) {
@@ -253,7 +267,7 @@ function editPlan(task:AgentTask) {
   composer.value={source:{taskId:task.taskId,version:task.informationVersion},instruction:task.instruction};
 }
 async function delegate(request:DelegationRequest) {
-  const plan=request.action==='plan';
+  const plan=request.action==='plan' || request.action==='continue';
   if (plan && (planning.value || staleSeed.value || client.busyFor('create'))) return;
   const id='taskId' in request ? request.taskId : undefined;
   const task=id ? tasks.value.find(t=>t.taskId===id) : undefined;
@@ -269,6 +283,11 @@ async function delegate(request:DelegationRequest) {
   // A conversion removes the old row before the receipt can select the new
   // local task. Only an explicit navigation should suppress that selection.
   if (generation!==epoch || composer.value!==draft || navigation!==page) return;
+  if (request.action==='readFeedback' || request.action==='reviewFeedback') {
+    if (request.action==='reviewFeedback') notify('已安排补查，不会发送消息。');
+    reveal();
+    return;
+  }
   const target=result.taskChange?.taskId || id;
   if (request.action==='plan') composer.value=undefined;
   if (rows && target && request.action!=='cancel') {
@@ -287,9 +306,15 @@ function review(entries:ReviewDecision[]) {
   const removed = entries.filter(e=>e.choice==='remove').length;
   void saveLocal({action:'review',entries},'已移出 '+removed+' 条，保留 '+(entries.length-removed)+' 条');
 }
-type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive';
+type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive'|'accept'|'dismissProgress';
 async function action(task:AgentTask,name:Action,confirmed=false) {
   if (taskLocked(task) || changed(task)) return;
+  if (name==='accept' || name==='dismissProgress' || name==='remove' && participationReview(task)) {
+    if (!task.localOnly || !task.localVersion || !participationReview(task)) return;
+    if (name==='remove' && task.participation!=='confirm' || name==='dismissProgress' && task.participation!=='progress') return;
+    const message={accept:'已加入待办',dismissProgress:'已忽略进展，继续跟进原事项',remove:'已忽略建议，群聊原文已保留'};
+    return saveLocal({taskId:task.taskId,version:task.localVersion,action:name},message[name]);
+  }
   if (!confirmed && (name==='remove' || name==='archive' || (name==='complete' && !task.localVersion))) {
     confirm.value={task,action:name};return;
   }
@@ -316,11 +341,18 @@ async function action(task:AgentTask,name:Action,confirmed=false) {
 }
 function caption(t:AgentTask) {
   if (delegationArchived(t)) return '已归档';
-  if (tab.value==='done') return '';
+  if (tab.value==='done') {
+    const feedback=completedFeedback(t);
+    if (feedbackAttention(feedback)) return '需处理';
+    if (feedback?.error) return '待补查';
+    return feedback?.unread ? feedback.state==='clue'?'待核实':'新反馈' : '';
+  }
   if (t.delegation?.stage==='clarify' && !t.delegation.candidates?.length) return '待补充信息';
   if (t.delegation) return delegationLabels[t.delegation.stage];
   if (t.status==='unknown') return '待核对结果';
   if (t.status==='failed') return '未完成';
+  const label=participationLabel(t);
+  if (label) return label;
   if (tab.value==='confirm') return '等你确认';
   if (t.status==='paused') return '已暂停';
   return t.localOnly ? '' : '青雀跟进';
@@ -346,8 +378,10 @@ function caption(t:AgentTask) {
           <button class="textbtn" type="button" @click="stopPicking">取消</button>
         </div>
         <div v-else ref="tabbar" class="tabbar" :class="{manageable:completed.length && !composer}" role="group" aria-label="任务类型">
-          <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key" @click="switchTab(key)">
+          <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key"
+            :aria-description="key==='done' && unreadFeedback ? unreadFeedback+' 项新反馈' : undefined" @click="switchTab(key)">
             {{label}}<b v-if="key!=='done' || search.trim()">{{lists[key].length}}</b>
+            <span v-if="key==='done' && unreadFeedback" class="feedback-dot" aria-hidden="true" :title="unreadFeedback+' 项新反馈'"></span>
           </button>
           <DropdownMenuRoot v-if="completed.length && !composer" :modal="false">
             <DropdownMenuTrigger class="textbtn manage" :disabled="blocked">管理<Icon name="down"/></DropdownMenuTrigger>
@@ -389,7 +423,7 @@ function caption(t:AgentTask) {
                 <span class="meta">
                   <template v-if="time"><span class="time"><Icon name="clock"/>{{time}}</span><span class="vert"></span></template>
                   <span class="clip from" :title="room">{{room}}</span>
-                  <span v-if="caption(task)" class="line">{{caption(task)}}</span>
+                  <span v-if="caption(task)" class="line" :class="{attention:feedbackAttention(completedFeedback(task))}">{{caption(task)}}</span>
                 </span>
               </span>
             </div>

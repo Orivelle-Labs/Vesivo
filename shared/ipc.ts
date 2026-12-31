@@ -1,5 +1,5 @@
 /** Product-only IPC v2. A renderer cannot supply a command, executable path, URL to open, or API route. */
-import type { AgentSnapshot, AgentPolicyInput, KnowledgeDetails, MemoryCategory, MemoryOrganizationRun, ReplySettings, FocusAction, FocusSettings } from './agent';
+import type { AgentSnapshot, AgentPolicyInput, MemoryCategory, MemoryOrganizationRun, ReplySettings, FocusAction, FocusSettings } from './agent';
 export type ErrorKind = 'validation'|'conflict'|'permission'|'auth'|'network'|'protocol'|'process'|'rate_limit'|'storage'|'unsupported'|'unknown';
 export type Appearance = 'system'|'light'|'dark';
 export type CloseBehavior = 'keep_running'|'quit';
@@ -44,6 +44,8 @@ export interface ClientSnapshot {communicationAvailable?:boolean;communicationCh
 export type DelegationRequest =
   | {action:'plan'; instruction:string; chatId?:string;messageId?:string;focusItemId?:string;sourceTaskId?:string;suggestionId?:string;taskId?:string;version?:number}
   | {action:'confirm';taskId:string;version:number;text?:string}
+  | {action:'readFeedback'|'reviewFeedback';taskId:string;version:number}
+  | {action:'continue';taskId:string;version:number;note:string}
   | {action:'decline'|'pause'|'resume'|'cancel'|'complete'|'recheck'|'personal'|'archive'|'refresh';taskId:string;version:number}
   | {action:'answer';taskId:string;version:number;note:string;chatId?:string}
   | {action:'dismiss';suggestionId:string};
@@ -64,7 +66,7 @@ export type ReviewDecision = TaskReference & ({choice:'remove'|'keep'} | {choice
 export type LocalTaskChange =
   | ({action:'create'} & PersonalTaskFields)
   | ({action:'edit'} & TaskReference & PersonalTaskFields)
-  | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'} & TaskReference)
+  | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'|'accept'|'dismissProgress'} & TaskReference)
   | {action:'review'; entries:ReviewDecision[]}
   | {action:'undo'; changeId:string};
 export type DiagnosticSettings = { enabled:boolean; days:1|3|7 };
@@ -151,7 +153,7 @@ export interface MethodMap {
     | {groupId:string;action:'choose';memoryId:string}
     | {groupId:string;action:'keep'}
     | {action:'undo';changeId:string};
-  'memory.manage': KnowledgeDetails & {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
+  'memory.manage': {memoryId:string;memoryVersion?:string;action:'confirm'|'dismiss'|'enable'|'disable'|'global'|'chat';text?:string;category?:MemoryCategory;scope?:'chat'|'global';allowedChatIds?:string[]};
   'agent.configure': {enabled:boolean};
   'agent.policy.save': AgentPolicyInput;
   'agent.replies': ReplySettings;
@@ -174,7 +176,7 @@ export interface MethodMap {
   'memory.list': {offset?:number;limit?:number;section?:'proposals'|'samples'} | {section:'source'|'proposal';memoryId:string};
   'approvals.decide': {approvalId:string;decision:'approve'|'reject'|'recheck';replyText?:string;review?:boolean}
     | {approvalId:string;decision:'rewrite';replyText:string;instruction:string};
-  'memory.save': KnowledgeDetails & {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
+  'memory.save': {memoryId?:string;scope?:'chat'|'global';chatId:string;text:string;category:MemoryCategory;expiresAtMs:number|null;allowedChatIds:string[]};
   'memory.delete': {memoryId:string};
 }
 export type ProductMethod = keyof MethodMap;

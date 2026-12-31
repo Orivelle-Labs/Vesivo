@@ -34,7 +34,7 @@ pub(super) fn record_peer(t: &mut V, m: &V) -> Result<()> {
     Ok(())
 }
 
-fn same(e: &V, m: &V) -> bool {
+pub(super) fn same(e: &V, m: &V) -> bool {
     e["chatId"] == m["chatId"]
         && e["messageId"] == m["messageId"]
         && (e["fingerprint"].is_null()
@@ -89,7 +89,7 @@ impl Service {
     // The permission revision represents the local chat, not necessarily
     // its current peer. Keep a separate, non-displayable identity stamp
     // which survives a new salutation for that same person.
-    fn delegation_recipient(&self, account: &str, chat: &str) -> Result<V> {
+    pub(super) fn delegation_recipient(&self, account: &str, chat: &str) -> Result<V> {
         Ok(self
             .communication_recipient(account, chat)?
             .map_or(V::Null, |peer| recipient_stamp(account, chat, &peer)))
@@ -219,13 +219,7 @@ impl Service {
             let mut kept = vec![];
             for e in items(&t["delegationState"][key]) {
                 let valid = if e["kind"] == "sent" {
-                    self.sent_operation(t, e)?.is_some()
-                        && !self
-                            .list_messages(s(&e["chatId"]), Some(&json!([e["messageId"]])))?
-                            .iter()
-                            .any(|m| {
-                                yes(&m["deleted"]) || yes(&m["bodyDeleted"]) || !topic::same(m, e)
-                            })
+                    self.sent_operation(t, e)?.is_some() && self.sent_source_current(e)?
                 } else {
                     self.delegation_source(e)?
                         .is_some_and(|m| !planning::untrusted_instruction(vision::content(&m)))
@@ -318,7 +312,29 @@ impl Service {
 
     /// Only tasks.get needs the full, authorized timeline. Lists and progress
     /// snapshots must not contain transient permits, policy stamps or notes.
-    pub(in crate::agent) fn present_delegation(&self, t: &mut V, detail: bool) -> Result<()> {
+    pub(in crate::agent) fn present_delegations(
+        &self,
+        tasks: &mut [V],
+        detail: bool,
+    ) -> Result<()> {
+        let mut scopes = HashMap::new();
+        if let Some(t) = tasks.iter().find(|t| {
+            managed(t) && !yes(&t["bodyDeleted"]) && (detail || t["status"] == "completed")
+        }) {
+            scopes = planning::scopes(self, s(&t["accountKey"]))?;
+        }
+        for t in tasks {
+            self.present_delegation(t, detail, &scopes)?;
+        }
+        Ok(())
+    }
+
+    fn present_delegation(
+        &self,
+        t: &mut V,
+        detail: bool,
+        scopes: &HashMap<String, planning::Scope>,
+    ) -> Result<()> {
         if !managed(t) {
             return Ok(());
         }
@@ -326,10 +342,12 @@ impl Service {
         if can_select_contact(t) {
             t["delegation"]["canSelectContact"] = json!(true);
         }
-        if yes(&t["delegation"]["confirmed"])
-            && t["status"] == "waiting_owner"
-            && one_of(&t["delegation"]["stage"], &["first", "follow", "expand"])
-            && (t["delegation"]["draft"].is_null()
+        // A first proposal can go stale without a task version change. Show
+        // the same check as confirm, including plans that only observe.
+        let stage = &t["delegation"]["stage"];
+        if t["status"] == "waiting_owner"
+            && one_of(stage, &["first", "observe", "follow", "expand"])
+            && (stage != "observe" && t["delegation"]["draft"].is_null()
                 || detail
                     && (!self.delegation_target_valid(t).unwrap_or(false)
                         || !self.delegation_history_valid(t).unwrap_or(false)))
@@ -342,8 +360,8 @@ impl Service {
         {
             t["delegation"]["canRecheck"] = json!(id.is_some());
         }
+        self.present_feedback(t, detail, scopes)?;
         if detail && !yes(&t["bodyDeleted"]) {
-            let scopes = planning::scopes(self, s(&t["accountKey"]))?;
             let mut sources = Vec::new();
             let mut events = Vec::new();
             for (id, refs) in grouped(t, true) {
@@ -355,6 +373,9 @@ impl Service {
                 let page = self.message_views(id, Some(&json!(ids)), 0, ids.len())?;
                 for e in refs {
                     let mut event = selected(e, &["chatId", "threadId", "messageId", "atMs"]);
+                    if e["state"].is_string() {
+                        event["feedback"] = json!(true);
+                    }
                     if e["kind"] == "clue" {
                         event["clue"] = json!(true);
                     }
@@ -363,7 +384,9 @@ impl Service {
                         .iter()
                         .find(|m| m["messageId"] == e["messageId"]);
                     if e["kind"] == "sent" {
-                        if row.is_some_and(|m| yes(&m["deleted"]) || yes(&m["bodyDeleted"])) {
+                        if row.is_some_and(|m| {
+                            yes(&m["deleted"]) || yes(&m["bodyDeleted"]) || !topic::same(m, e)
+                        }) {
                             continue;
                         }
                         let Some(op) = self.sent_operation(t, e)? else {
@@ -384,7 +407,10 @@ impl Service {
                             .as_str()
                             .or(scope.chat["name"].as_str())
                             .unwrap_or("对方");
-                        let text = view["text"].as_str().unwrap_or_else(|| vision::content(m));
+                        let text = e["proof"]
+                            .as_str()
+                            .or_else(|| view["text"].as_str())
+                            .unwrap_or_else(|| vision::content(m));
                         extend(&mut event, json!({"author":name,"text":excerpt(text,500)}));
                         sources.push(selected(
                             view,

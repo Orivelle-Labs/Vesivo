@@ -38,11 +38,14 @@ enum Event {
     Request,
     Urgent,
     Delegation,
+    Feedback,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 fn wording(kind: Event) -> (&'static str, &'static str) {
-    if kind == Event::Delegation {
+    if kind == Event::Feedback {
+        ("Vesivo · 任务", "已完成的委托有新反馈，请打开任务查看。")
+    } else if kind == Event::Delegation {
         ("Vesivo · 任务", "委托有新进展，请打开任务查看。")
     } else {
         (TITLE, BODY)
@@ -67,7 +70,11 @@ fn event(s: &Value) -> Option<Event> {
             Some("attention" | "progress" | "done")
         )
     {
-        return Some(Event::Delegation);
+        return Some(if alert["feedback"] == true && alert["kind"] != "done" {
+            Event::Feedback
+        } else {
+            Event::Delegation
+        });
     }
     match s["agent"]["focus"]["alert"].as_str()? {
         "request" => Some(Event::Request),
@@ -265,6 +272,13 @@ mod tests {
         assert_eq!(event(&s), Some(Event::Delegation));
         #[cfg(any(windows, target_os = "macos"))]
         assert!(!wording(Event::Delegation).1.contains("personal"));
+        s["agent"]["delegationAlert"]["feedback"] = json!(true);
+        assert_eq!(event(&s), Some(Event::Feedback));
+        #[cfg(any(windows, target_os = "macos"))]
+        assert_eq!(
+            wording(Event::Feedback).1,
+            "已完成的委托有新反馈，请打开任务查看。"
+        );
         s["runtime"]["sleeping"] = json!(true);
         assert_eq!(event(&s), None);
         s["runtime"]["sleeping"] = json!(false);

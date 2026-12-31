@@ -42,6 +42,7 @@ const autoChangeBlocked = computed(() => !!autoReplyIssue.value
 const needsReactionGrant = computed(() => settings.delivery === 'auto' && client.missingFeishuPermissions?.reactions);
 const reactionHint = '在飞书账号补充表情回应权限后，才能自动发送。';
 const reactionConsent = '表情回应始终等你确认。';
+const extractionNotice = '青雀会从你的新发言中识别本机待办和你参与的群聊事项，并核对相关回复和进展。分析计入任务模型用量。';
 const action = computed(() => renew ? '确认并继续' : bind ? grant ? '开启自主代理' : '开启收信和起草' : '开启收信');
 const description = computed(() => {
   if (legacy) return '当前按需读取。请先在飞书账号中撤销原读取许可。';
@@ -51,8 +52,7 @@ const description = computed(() => {
   return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
     ' 判断是否需要你决定或补充事实。起草后会再调用模型核对回复。' + (settings.delivery === 'auto'
       ? (autoReplyIssue.value || (needsReactionGrant.value ? reactionHint : '文字回复将按范围自动发送。')) + reactionConsent
-      : '文字回复和表情回应都需逐条确认。') +
-    '任务模型会从你的新发言中识别本机待办。';
+      : '文字回复和表情回应都需逐条确认。') + extractionNotice;
 });
 client.error = null;
 function close() { client.conversationPanel = null; }
@@ -127,7 +127,7 @@ async function start() {
       <p class="vs-break-anywhere"><strong>{{client.modelLabel}}</strong>
         <span v-if="model?.protocol==='openai-responses'" class="vs-field-help"> · {{model.endpoint}}</span>
       </p>
-      <p class="vs-field-help">允许将必要的消息、图片、表情回应和相关记忆交给上述模型，用于判断、起草和复核回复，并从你的发言中识别待办。</p>
+      <p class="vs-field-help">允许将必要的消息、图片、表情回应和相关记忆交给上述模型，用于判断、起草和复核回复。{{extractionNotice}}</p>
       <p class="vs-field-help"><strong>之前因模型授权暂停的来信会重新处理，发送前仍需你确认。</strong>
         {{settings.delivery==='auto' ? (autoReplyIssue || (needsReactionGrant ? reactionHint : '后续新来信按原范围自动发送文字回复。')) + reactionConsent : '后续回复和表情回应仍需逐条确认。'}}
       </p>

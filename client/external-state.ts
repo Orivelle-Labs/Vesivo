@@ -73,7 +73,7 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
     return null;
   }
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;
-  if (method === 'tasks.delegate' && ['plan','confirm','answer','resume','recheck','refresh'].includes(String(p.action))) {
+  if (method === 'tasks.delegate' && ['plan','confirm','answer','resume','recheck','refresh','reviewFeedback','continue'].includes(String(p.action))) {
     const needsReply = p.action==='confirm' && 'text' in p || p.action==='answer' && 'chatId' in p;
     return delegationActionBlock(snapshot, needsReply);
   }

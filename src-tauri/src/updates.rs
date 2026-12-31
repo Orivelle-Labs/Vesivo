@@ -19,6 +19,8 @@ use std::{
 use tauri::{Emitter, Manager};
 use tokio::sync::watch;
 
+#[path = "update_handoff.rs"]
+mod handoff;
 #[path = "update_install.rs"]
 mod install;
 pub(crate) use install::Activation;
@@ -42,7 +44,7 @@ use manifest::{
 };
 #[cfg(test)]
 const TARGET: &str = "darwin-aarch64";
-const BUSY: &str = "仍有活动或配置操作正在进行，请稍后再试。";
+const BUSY: &str = "另一项更新操作正在进行，请等待它结束。";
 const STORAGE: &str = "无法安全保存更新，请检查磁盘空间和应用目录权限。";
 const CANCELLED: &str = "下载已取消。";
 
@@ -371,48 +373,7 @@ impl Updates {
         }
         valid(r.method == "update.install" && c.digest.is_some())?;
         let bytes = c.cached(&root, &key)?;
-        let target = c.version.clone();
-        let staged =
-            tauri::async_runtime::spawn_blocking(move || install::stage(root, bytes, &target))
-                .await
-                .map_err(|_| error(STORAGE))??;
-        let state = app.state::<HostState>();
-        let _activity = state.activity.try_write().map_err(|_| error(BUSY))?;
-        let _gate = services.gate.try_lock().map_err(|_| error(BUSY))?;
-        if services.sleeping.load(Ordering::SeqCst)
-            || !services.model.idle_for_update()
-            || services
-                .feishu_window
-                .lock()
-                .map_err(|_| error(BUSY))?
-                .is_some()
-            || state.quit.exiting()
-        {
-            return Err(error(BUSY));
-        }
-        crate::takeover::registered(&services.data_dir, CURRENT)?;
-        let reply = services
-            .worker
-            .internal("runtime.prepareUpdate", json!({}), None)?;
-        if reply["ok"] != true {
-            return Err(error(BUSY));
-        }
-        if !state.quit.begin() {
-            return Err(error(BUSY));
-        }
-        let result = services
-            .worker
-            .stop()
-            .and_then(|_| crate::lifecycle::close_all_isolated_auth(app))
-            .and_then(|_| staged.activate(&services.data_dir));
-        if result.is_err() {
-            state.quit.finish(false);
-            return Err(error(
-                "安装未完成。请退出并重新打开 Vesivo，原应用和数据已保留。",
-            ));
-        }
-        state.quit.finish(true);
-        app.restart()
+        handoff::install(app, services, &r.request_id, root, bytes, c.version.clone()).await
     }
 }
 
@@ -744,5 +705,9 @@ mod tests {
             assert!(!valid(m, json!({"version":"1.0.01","confirm":true})));
         }
         assert!(!valid("runtime.prepareUpdate", json!({})));
+        assert!(!valid(
+            "runtime.cancelUpdate",
+            json!({"prepareId":"native-first"})
+        ));
     }
 }

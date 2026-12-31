@@ -15,6 +15,83 @@ fn complete(proof: &str) -> V {
 }
 
 #[test]
+fn first_review_survives_read_receipts_directory_and_another_topic_but_not_changed_evidence() {
+    for change in ["none", "text", "rootId", "threadId", "deleted"] {
+        let (d, h, mut v) = fixture();
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, "om_release", "支付改造准备提测。"),
+                &json!({"threadId":"omt_release"}),
+            ),
+        );
+        let id = make_plan(
+            &mut v,
+            &h,
+            json!({"instruction":INSTRUCTION,"chatId":GROUP,"messageId":"om_release"}),
+            suggestion("notify"),
+        );
+        let t = detail(&mut v, &id);
+        assert_eq!(t["threadId"], "omt_release");
+        let chat = v
+            .chats()
+            .unwrap()
+            .into_iter()
+            .find(|c| c["chatId"] == GROUP)
+            .unwrap();
+        call(
+            &mut v,
+            "chats.markRead",
+            json!({"chatId":GROUP,"activityId":chat["activity"]["id"]}),
+        );
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, "om_other", "另一个话题。"),
+                &json!({"threadId":"omt_other"}),
+            ),
+        );
+        assert!(!yes(&detail(&mut v, &id)["delegation"]["needsRefresh"]));
+        let r = json!({"requestId":v.id(),"method":"tasks.delegate","expectedRevision":v.revision().unwrap(),
+            "params":{"taskId":id,"version":t["informationVersion"],"action":"confirm","text":DRAFT}});
+        call(
+            &mut v,
+            "chats.discover",
+            json!({"chatType":"all","recent":true}),
+        );
+        h.advance(31_000);
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        v.read_window(s(&grant), GROUP).unwrap();
+        assert!(v.only_read_progress(n(&r["expectedRevision"]), v.revision().unwrap()));
+        if change != "none" {
+            // Isolate source changes that do not bump the task or global
+            // version. A successful admission must never skip revalidation.
+            let db = message_db(&d, &v);
+            let value = if change == "deleted" {
+                json!(true)
+            } else {
+                json!("om_changed")
+            };
+            assert_eq!(db.execute("UPDATE messages SET message_json=json_set(message_json,?,json(?)) WHERE message_id='om_release'",
+                params![format!("$.{change}"),value.to_string()]).unwrap(), 1);
+        }
+        assert_eq!(
+            yes(&detail(&mut v, &id)["delegation"]["needsRefresh"]),
+            change != "none"
+        );
+        let result = v.handle(&r, false);
+        assert_eq!(
+            result["ok"],
+            change == "none",
+            "{change}: {}",
+            result["error"]
+        );
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), usize::from(change == "none"));
+    }
+}
+
+#[test]
 fn an_existing_ack_ticket_owner_request_or_superseded_update_cannot_close_a_query() {
     let goal = "支付改造现在联调进展怎样？";
     for (instruction, reply, correction) in [

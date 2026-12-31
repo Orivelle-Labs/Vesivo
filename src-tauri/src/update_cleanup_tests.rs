@@ -135,7 +135,7 @@ fn cleanup_restarts_on_both_sides_of_each_unlink() {
 
 #[test]
 fn legacy_rollback_keeps_its_receipt_but_not_message_copies() {
-    let (data, staged, snapshot) = fixture_for("1.0.0", "1.1.0");
+    let (data, mut staged, snapshot) = fixture_for("1.0.0", "1.1.0");
     let a = &staged.activation;
     let a = Activation {
         root: a.root.clone(),
@@ -177,7 +177,7 @@ fn cleanup_cannot_delete_a_replaced_download_or_unrelated_backup() {
 
 #[test]
 fn never_dispose_an_unconfirmed_exchange_or_a_mismatched_backup() {
-    let (data, staged, snapshot) = fixture();
+    let (data, mut staged, snapshot) = fixture();
     let a = &staged.activation;
     let a = Activation {
         root: a.root.clone(),
@@ -194,6 +194,17 @@ fn never_dispose_an_unconfirmed_exchange_or_a_mismatched_backup() {
     assert!(snapshot.is_file());
     assert!(a.root.join(PENDING).is_file());
     assert!(!a.root.join(CLEANUP).exists());
+    fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn failed_activation_cannot_relaunch_a_replaced_application_directory() {
+    let (data, staged, _) = fixture();
+    let app = &staged.activation.app;
+    fs::rename(app, data.join("original")).unwrap();
+    private_dir(app).unwrap();
+    assert!(matches!(staged.activate(&data), Outcome::Unverified));
+    assert!(data.join("original").is_dir() && data.join(NAME).is_dir());
     fs::remove_dir_all(data).unwrap();
 }
 

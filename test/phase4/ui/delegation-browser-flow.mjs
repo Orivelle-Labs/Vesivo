@@ -30,7 +30,7 @@ export function delegationMutation({state,work,task,agent,request:r,receipt}) {
     t.chatId=r.chatId || person;
     t.instruction=r.instruction;
     advance(t,r.suggestionId?'clarify':r.messageId==='om-release'?'first':r.taskId && r.chatId===original && !r.messageId?'observe':'planning',
-      {kind:'ask',plan:'等待主管明确答复。今天 15:00 核对最新进展。',candidates,confirmed:false,...(r.messageId==='om-release'?{draft:'周五发布安排确定了吗？'}:{})});
+      {kind:'ask',plan:'等待主管明确答复。今天 15:00 核对最新进展。',candidates,confirmed:false,needsRefresh:false,...(r.messageId==='om-release'?{draft:'周五发布安排确定了吗？'}:{})});
   } else if (r.action==='confirm') {
     assert.ok(!t.delegation.needsRefresh);
     if (t.delegation.stage==='observe') assert.ok(!('text' in r));
@@ -414,6 +414,31 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   await click('生成计划');
   await label('正在拟定计划').waitFor();
   assert.deepEqual(last(),{method:'tasks.delegate',action:'plan',instruction:'帮我查看本周发布安排。',taskId:work.at(-1).taskId,version:2});
+  // A source can change between the last detail read and approval without
+  // a corresponding update to this row or its chat's latest activity.
+  const old=work.at(-1);
+  advance(old,'first',{draft:'周五安排确认了吗？'});
+  await next();
+  await label('首次确认').waitFor();
+  await text.fill('保留这条未发送的修改');
+  old.delegation.needsRefresh=true;
+  rejectNextConfirmation(old.taskId);
+  const beforeConflict=mutations.length;
+  await click('确认并发送');
+  await button('重新生成计划',panel).waitFor();
+  assert.ok(await button('确认并发送',panel).isDisabled());
+  assert.equal(await text.inputValue(),'保留这条未发送的修改');
+  assert.equal(mutations.length,beforeConflict+1,'the refused confirmation is never replayed');
+  const version=old.informationVersion;
+  await click('重新生成计划',panel);
+  await label('正在拟定计划').waitFor();
+  assert.deepEqual(last(),{method:'tasks.delegate',action:'plan',instruction:old.instruction,taskId:old.taskId,version});
+  advance(old,'first',{draft:'请核对调整后的发布安排。'});
+  await next();
+  await label('首次确认').waitFor();
+  assert.equal(await text.inputValue(),'请核对调整后的发布安排。');
+  assert.ok(await button('确认并发送',panel).isEnabled());
+  assert.equal(mutations.length,beforeConflict+2,'the new proposal awaits another owner click');
   state.agent.delegationSuggestions=[];
   state.agent.focus={version:'1',count:1,rules:[{chatId:original,active:true,count:1}]};
   Object.assign(state.agent.policies[2],{actions:['search_documents'],documentIds:['doc-synthetic']});
@@ -424,8 +449,30 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   await page.getByLabel('搜索联系人或群聊').fill('产品项目组');
   await el('.vc .msg').filter({hasText:'周五提测暂时有风险'}).hover();
   await click('从此消息加入任务');
+  const delegate=button('交给青雀',dialog), titleField=dialog.getByLabel('任务名称');
+  const checkCapture=async name=>{
+    await shot(name);
+    const [field,left,icon,cancel,add]=await Promise.all([titleField,delegate,delegate.locator('svg'),
+      button('取消',dialog),button('加入',dialog)].map(item=>item.boundingBox()));
+    assert.ok(Math.abs(left.x-field.x)<1 && Math.abs(add.x+add.width-field.x-field.width)<1,
+      'delegation and local submission sit at opposite ends of the form');
+    assert.ok(left.x+left.width<cancel.x && cancel.x+cancel.width<add.x);
+    assert.ok([left,cancel,add].every(b=>b.y===add.y && b.height===add.height && b.height>=35));
+    assert.ok(icon.width>=15 && Math.abs(icon.y+icon.height/2-left.y-left.height/2)<1);
+  };
+  await delegate.waitFor();
+  await checkCapture('capture-delegate');
+  await page.setViewportSize({width:390,height:844});
+  state.preferences.appearance='dark';await push();
+  await checkCapture('capture-delegate-narrow-dark');
+  await page.setViewportSize({width:1248,height:868});
+  state.preferences.appearance='light';await push();
+  const beforeDelegate=mutations.length;
+  await titleField.fill('');
+  assert.ok(await button('加入',dialog).isDisabled());
   await click('交给青雀',dialog);
   await panel.getByText('周五提测暂时有风险，请和我核对。').waitFor();
+  assert.equal(mutations.length,beforeDelegate,'opening delegation does not save a local task');
   assert.equal(await text.inputValue(),'','peer content is context, never an owner instruction');
   assert.equal(await button('查资料或安排日程').count(),0,'a message source is not a blank composer');
   assert.ok(page.url().endsWith('#/tasks'),'no context in history');

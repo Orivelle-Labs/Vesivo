@@ -54,6 +54,14 @@
 #vesivo-ui .vt .delegate-schedule strong.risk {color:var(--gold)}
 #vesivo-ui .vt .delegate-schedule .upcoming:not(:first-child) {border-left:1px solid var(--edge);padding-left:15px}
 #vesivo-ui .vt .delegate-schedule .upcoming strong {color:var(--accent)}
+#vesivo-ui .vt .feedback-dot {position:absolute;top:calc(50% - 12px);right:-6px;width:6px;height:6px;border-radius:50%;background:var(--vs-blue)}
+#vesivo-ui .vt .meta .attention {color:var(--gold);font-weight:550}
+#vesivo-ui .vt .feedback-summary {background:var(--quiet);padding:13px 16px;border-radius:10px}
+#vesivo-ui .vt .feedback-summary .delegate-row {flex-wrap:wrap;margin-bottom:6px}
+#vesivo-ui .vt .delegation .feedback-summary .delegate-row h3 {margin:0}
+#vesivo-ui .vt .feedback-summary .textbtn {font-size:12px}
+#vesivo-ui .vt .delegation .peer-feedback {flex:none;font-style:normal;color:var(--accent)}
+#vesivo-ui .vt-content .continue-field {display:block;margin-top:14px}
 #vesivo-ui .vt .delegate-history {margin-top:17px}
 #vesivo-ui .vt .delegation .delegate-history .delegate-row h3 {margin:0}
 #vesivo-ui .vt .delegate-history ol {list-style:none;padding-left:6px;margin:14px 0 0}

@@ -1,4 +1,4 @@
-import type { AgentTask, Delegation, DelegationStage } from '../shared/agent';
+import type { AgentTask, Delegation, DelegationFeedback, DelegationStage } from '../shared/agent';
 import type { ClientSnapshot, DelegationRequest } from '../shared/ipc';
 import { ownerHandles } from './conversations.ts';
 import { canRunAgent, delegationActionBlock, externalActionBlock } from './external-state.ts';
@@ -27,6 +27,30 @@ export function delegationTab(stage:DelegationStage) {
 export function delegationArchived(task:AgentTask) {
   const result=task.result as {evidence?:{confirmedBy?:string}}|null;
   return task.delegation?.stage==='completed' && result?.evidence?.confirmedBy==='owner_archive';
+}
+
+export function completedFeedback(task:AgentTask) {
+  if (task.status==='completed' && task.delegation?.stage==='completed' && !task.bodyDeleted && !delegationArchived(task))
+    return task.delegation.feedback;
+}
+
+export const feedbackLabels:Record<NonNullable<DelegationFeedback['state']>,string> = {
+  acknowledged:'已知悉', planned:'已有安排', reported:'已反馈结果', blocked:'遇到问题',
+  question:'对方有疑问', update:'有新进展', clue:'可能相关',
+};
+export function feedbackAttention(feedback?:DelegationFeedback) {
+  return feedback?.state==='blocked' || feedback?.state==='question';
+}
+
+export function feedbackIssue(snapshot:ClientSnapshot|null,task:AgentTask,now:number) {
+  const feedback=completedFeedback(task);
+  if (!feedback || task.informationVersion==null) return '委托已变化，请重新核对。';
+  const blocked=delegationActionBlock(snapshot,false);
+  if (blocked) return blocked;
+  const origin=task.delegation?.originChatId || task.chatId;
+  if (!feedback.canReview || !delegationChats(snapshot,now).some(c=>c.chatId===origin))
+    return '请先核对原会话授权和模型设置。';
+  return '';
 }
 
 export function reminderSummary(plan:Delegation) {
@@ -117,7 +141,9 @@ export function confirmationIssue(snapshot:ClientSnapshot|null, task:AgentTask, 
   const version=task.informationVersion, stage=task.delegation?.stage;
   if (version==null || task.status!=='waiting_owner' || task.bodyDeleted || !stage || !['first','follow','expand','observe'].includes(stage))
     return '委托已变化，请重新核对。';
-  if (needsRefresh) return '相关会话有变化，请重新核对后再发送。';
+  if (needsRefresh) return task.delegation?.confirmed
+    ? '相关会话有变化，请重新核对后再发送。'
+    : '相关会话或消息已变化，请重新生成计划。';
   const blocked=externalActionBlock(snapshot,'tasks.delegate',{action:'confirm',taskId:task.taskId,version,...(stage==='observe'?{}:{text})});
   if (blocked) return blocked;
   const chat=delegationChats(snapshot,now).find(c=>c.chatId===task.chatId);

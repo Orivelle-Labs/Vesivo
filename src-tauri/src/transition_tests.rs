@@ -187,7 +187,7 @@ fn engineering_archives_real_workers_swap_recover_and_retry() {
     let restart_t = boot(&app, &data, "1.1.0", None, true);
     private_dir(&root).unwrap();
     for interrupted in [true, false] {
-        let staged = Staged::reserve(root.clone(), app.clone(), "1.1.0", "1.2.0").unwrap();
+        let mut staged = Staged::reserve(root.clone(), app.clone(), "1.1.0", "1.2.0").unwrap();
         let tx = &staged.activation.tx;
         let sibling = tx.sibling(&app);
         let other = extract(&r, &sibling).unwrap();
