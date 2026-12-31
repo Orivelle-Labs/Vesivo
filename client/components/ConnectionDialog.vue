@@ -414,7 +414,6 @@ function formatCredentialTime(value: string | null | undefined) {
           <div class="line">当前授权到期<em>{{formatCredentialTime(connection.refresh.accessExpiresAt)}}</em></div>
           <div class="line">续期凭据到期<em>{{formatCredentialTime(connection.refresh.expiresAt)}}</em></div>
           <div class="line">令牌类型<em>{{tokenType}}</em></div>
-          <div class="line">登录保护<em>{{bearer?'普通凭据 · 未绑定设备':connection.dpopPinned?'已绑定设备':'未确认'}}</em></div>
         </div>
         <div class="actions"><button class="btn" @click="back">返回</button><button class="btn primary" :disabled="client.busy" @click="start('create')">重新授权</button></div>
       </template>
