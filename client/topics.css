@@ -63,6 +63,11 @@
 #vesivo-ui .vc .caught::before {content:'';height:10px;border-left:1px solid var(--line);margin-inline:2px}
 #vesivo-ui .vc .topic-done {justify-content:center;padding:10px;min-height:50px;font-size:12.5px}
 #vesivo-ui .vc .topic-bar ~ .history .msg.current:not(.found) .bubble {box-shadow:inset 3px 0 color-mix(in srgb,var(--blue) 38%,var(--paper))}
+/* Keep all six results above the paging controls at the minimum window height. */
+@media (max-height:820px) {
+  #vesivo-ui .vc .topic-index {max-height:calc(100dvh - 178px)}
+  #vesivo-ui .vc .topic-entry {min-height:52px;padding-block:5px;gap:3px;margin-bottom:2px}
+}
 @media (max-height:740px) {
   #vesivo-ui .vc .topic-hitbar {min-height:35px;padding-block:4px}
   #vesivo-ui .vc .topic-hitbar+.history {gap:9px;padding-bottom:10px}
