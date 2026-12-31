@@ -9,14 +9,16 @@ export function memorySuggestionsFixture(page,work,accountKey,now) {
     ['preference','把结论放在回复开头，理由用一两句话带过。'],
     ['preference','开会前一天，把议题发到群里。'],
     ['preference','会前在议题里标出需要大家一起决定的事项。'],
-    ['knowledge','设计评审安排在每周三 15:00。'],
-    ['knowledge','每周四 15:00 开设计评审会。'],
+    ['knowledge','设计评审安排在每周三 15:00。','verified','global'],
+    ['knowledge','每周四 15:00 开设计评审会。','verified','global'],
+    // A learning update is bound to the original chat and its evidence.
     ['knowledge','报销前需检查发票是否已被草稿占用。','pending'],
     ['knowledge','报销前需检查发票是否已被草稿占用。'],
-  ].map(([category,text,verification='verified'],i,all)=>({
+  ].map(([category,text,verification='verified',scope='chat'],i,all)=>({
     memoryId:'confirmed-'+i,accountKey,category,text,trust:'owner',kind:category==='knowledge'?'fact':'owner_preference',
-    chatId:'oc_group',scope:'chat',allowedChatIds:['oc_group'],source:{type:'scheduled',messageIds:['om_confirmed_'+i]},
-    ...(category==='knowledge'?{scope:'global',globalKnowledgeApproved:true,knowledgeType:'rule',verification}:{}),
+    chatId:'oc_group',scope,allowedChatIds:['oc_group'],source:{type:'scheduled',messageIds:['om_confirmed_'+i]},
+    ...(category==='knowledge'?{knowledgeType:'rule',verification}:{}),
+    ...(scope==='global'?{globalKnowledgeApproved:true}:{}),
     createdAtMs:now-(all.length-i)*86400000,updatedAtMs:now-(all.length-i)*86400000,expiresAtMs:null,
   }));
   const pending=[{...original[0],pending:true,memoryId:'pending-only',text:'这条仍然需要本人确认。'}];
@@ -124,6 +126,7 @@ export function memorySuggestionsFixture(page,work,accountKey,now) {
     await item(3).click();
     const evidence=panel.getByRole('region',{name:'本组建议'});
     await evidence.getByText('依据更新',{exact:true}).waitFor();
+    await evidence.getByText('产品讨论群',{exact:true}).waitFor();
     await evidence.getByText(/^原有记录 · 来自/).waitFor();
     await evidence.getByText(/^新增依据 · 来自/).waitFor();
     assert.doesNotMatch(await evidence.innerText(),/冲突|验证状态|已验证|待验证|业务规则/);

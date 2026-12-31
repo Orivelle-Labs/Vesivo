@@ -160,10 +160,22 @@ fn knowledge_corrections_never_retire_the_older_record_until_owner_choice() {
 
 #[test]
 fn identical_text_with_new_evidence_preserves_an_explicit_choice_of_records() {
+    let body = "排查　服务异常\n切换模型做同条件对照。";
+    review_new_evidence(body, body);
+}
+
+#[test]
+fn a_title_free_update_can_advance_the_evidence_for_a_legacy_generated_note() {
+    review_new_evidence(
+        "排查　服务异常\n服务异常时切换模型做同条件对照。",
+        "服务异常时切换模型做同条件对照。",
+    );
+}
+
+fn review_new_evidence(original: &str, body: &str) {
     let (_dir, _h, mut v) = setup();
     let a = v.active_key().unwrap();
-    let body = "排查　服务异常\n切换模型做同条件对照。";
-    let old = known(&v, "old", body, "pending");
+    let old = known(&v, "old", original, "pending");
     v.save_memory(&old).unwrap();
     let candidate = json!({"accountKey":a,"chatId":PERSON,"category":"knowledge","text":body,
         "verification":"verified","knowledgeType":"investigation","source":{"type":"scheduled","messageIds":["om_next"]},

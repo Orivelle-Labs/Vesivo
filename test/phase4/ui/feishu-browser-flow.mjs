@@ -241,9 +241,10 @@ try {
   const replyChanges = [];
   let showingBroadcast = false;
   const deletions = [], scopeChanges = [];
+  const ruleText='IR 漏洞需要供应商修复。';
   const legacyRule = {
     memoryId:'experience-0', category:'knowledge', kind:'fact', chatId:'oc_fixture', scope:'chat', allowedChatIds:['oc_fixture'],
-    text:'规则　IR 漏洞\nIR 漏洞由供应商负责修复。', knowledgeType:'rule', verification:'verified', expiresAtMs:null,
+    text:'规则　IR 漏洞\n'+ruleText, knowledgeType:'rule', verification:'verified', expiresAtMs:null,
     source:{type:'scheduled',messageIds:['om_legacy_rule']},
   };
   let rejectDeletion = false;
@@ -1186,9 +1187,15 @@ try {
   const hiddenMetadata=/知识类型|验证状态|待验证|已执行|已验证|已失效|业务规则|操作流程/;
   const scopeDialog=page.getByRole('dialog',{name:'应用范围'});
   const picker=locator=>locator.getByRole('button',{name:/^应用范围，/});
-  const chooseGlobal=async locator=>{
+  const chooseGlobal=async (locator,preview=false)=>{
     await picker(locator).click();
     await scopeDialog.getByText('全部会话',{exact:true}).click();
+    if(preview){
+      assert.deepEqual(await scopeDialog.locator('.scope-select b').allInnerTexts(),
+        ['仅此会话','指定会话','全部会话','仅保存']);
+      await page.screenshot({path:join(work,'knowledge-scope.png'),animations:'disabled'});
+      assert.ok(await scopeDialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    }
     await scopeDialog.getByText('确定',{exact:true}).click();
     await scopeDialog.waitFor({state:'hidden'});
     assert.equal(await picker(locator).innerText(),'全部会话');
@@ -2096,8 +2103,8 @@ try {
   await dialog.getByRole('option',{name:'林悦'}).click();
   assert.equal(await picker(dialog).innerText(),'仅此会话');
   assert.doesNotMatch(await dialog.innerText(),hiddenMetadata);
-  await dialog.getByRole('textbox',{name:'内容'}).fill('IR 漏洞由供应商负责修复。');
-  await chooseGlobal(dialog);
+  await dialog.getByRole('textbox',{name:'内容'}).fill(ruleText);
+  await chooseGlobal(dialog,true);
   await screenshot('knowledge-global');
   await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
   await page.screenshot({path:join(work,'manual.png'),animations:'disabled'});
@@ -3119,7 +3126,6 @@ try {
   assert.deepEqual(storedMemory(saved.memoryId).allowedChatIds,saved.allowedChatIds);
   // Scope-only edits must not rewrite the old evidence-bearing note. The
   // generated heading stays out of the list, detail and editable text.
-  const ruleText='IR 漏洞由供应商负责修复。';
   await memorySearch.fill('IR 漏洞');
   const ruleRow=library.locator('.memrow').filter({hasText:ruleText});
   assert.doesNotMatch(await ruleRow.innerText(),hiddenMetadata);
