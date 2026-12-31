@@ -22,6 +22,8 @@ export function beforeClaim(reply:Failed, method:ProductMethod) {
   if (method.startsWith('model.') || method.startsWith('data.')) return false;
   if (error.code != null) return error.code==='stale_revision'
     || (method==='memory.manage' && error.code==='memory_changed');
+  // Completed deletion shipped with explicit pre-registration codes.
+  if (method==='tasks.deleteCompleted') return false;
   // Older workers have exactly one pre-registration rejection with this text.
   return error.message==='状态已变化，请刷新后再确认。';
 }
@@ -93,6 +95,14 @@ const retryIf = (ok:unknown):Recovery=>ok?'retry':undefined;
 export async function recoverMutation(request:Mutation,before:ClientSnapshot,latest:ClientSnapshot,
     checks:RevisionChecks,retried:boolean):Promise<Recovery> {
   const {method,params}=request;
+  if (method==='tasks.deleteCompleted') {
+    // Message retention can run independently of the task list. A partial
+    // expiry reloads all work pages before the confirmation is checked again.
+    if (retried || !before.data.workCount || before.data.workCount!==latest.data.workCount
+        || params.workVersion!==before.agent.workVersion || params.workVersion!==latest.agent.workVersion
+        || (before.data.bodyCount>0 && latest.data.bodyCount===0)) return;
+    return retryIf(await checks.canRetryDelete?.());
+  }
   if (latest.data.bodyCount < before.data.bodyCount) return;
   if (method==='tasks.inbox' && (params.action==='redraft' || params.action==='answer')) {
     const task = [...before.agent.tasks,...(before.agent.extraDecisions ?? [])]
@@ -223,6 +233,7 @@ export function revisionMessage(method:ProductMethod,params:MethodMap[ProductMet
   if (method==='agent.learnNow') return '学习范围已更新，请重新核对要学习的内容。';
   if (method==='approvals.decide') return '待确认的操作已更新，请核对最新内容后再决定。';
   if (method==='tasks.delegate') return '委托或授权已更新，请核对最新内容后再操作。';
+  if (method==='tasks.deleteCompleted') return '本次未删除任务，请核对最新列表后重试。';
   if (method==='tasks.inbox' || method==='tasks.handled' || method==='agent.takeover')
     return '会话已更新，请查看最新消息后再操作。';
   if (method.startsWith('tasks.')) return '任务已更新，请查看最新进展后再操作。';

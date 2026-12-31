@@ -12,6 +12,39 @@ export async function completedTaskFlow({page,state,work,mutations,push,el,butto
     await Promise.allSettled(board.getAnimations({subtree:true}).map(a=>a.finished));
     return globalThis.deleteMotion;
   });
+  assert.equal(await button('删除任务').count(),0);
+  // A retention sweep drops obsolete details, while the owner stays on 已完成.
+  const initialWrites=mutations.length;
+  const probe={...work.find(t=>t.taskId==='done0'),taskId:'probe',title:'删除回归'};
+  work.push(probe);state.agent.workVersion++;await push();
+  await tab('done');
+  await view(probe.title).click();
+  const submitProbe=async reason=>{
+    rejectNextDelete(reason);
+    await click('删除任务');
+    await dialog.getByText(probe.title,{exact:true}).waitFor();
+    await click('确认删除',dialog);
+  };
+  // Protect both a version change and a changed row on a reloaded page,
+  // even if a stale worker reported an unchanged list version.
+  for(const reason of ['changed','edited']) {
+    const previous=mutations.length;
+    await submitProbe(reason);
+    await dialog.getByRole('alert').filter({hasText:'已完成任务已变化，请重新核对后再删除。'}).waitFor();
+    assert.ok(await button('确认删除',dialog).isDisabled());
+    await cancel();
+    assert.equal(await el('[data-tab="done"]').getAttribute('aria-pressed'),'true');
+    assert.equal(mutations.length,previous+1);
+    await view(probe.title).click();
+  }
+  await submitProbe('expired');
+  await dialog.waitFor({state:'hidden'});
+  await view(probe.title).waitFor({state:'detached'});
+  assert.equal(mutations.length,initialWrites+4,'only unrelated expiry may be retried once');
+  assert.deepEqual(mutations.at(-1),mutations.at(-2));
+  assert.deepEqual(mutations.at(-1).taskIds,['probe']);
+  assert.equal(await el('[data-tab="done"]').getAttribute('aria-pressed'),'true','body expiry must not navigate');
+  assert.equal(await el('.vs-error-banner').count(),0);
   const before=mutations.length;
   const checkWrite=(offset,ids)=>{
     assert.equal(mutations.length,before+offset);
@@ -20,8 +53,6 @@ export async function completedTaskFlow({page,state,work,mutations,push,el,butto
     assert.deepEqual(new Set(taskIds),new Set(ids));
     assert.equal(workVersion,state.agent.workVersion-1);
   };
-  assert.equal(await button('删除任务').count(),0);
-  await tab('done');
   await search.fill('已完成样例');
   await view('已完成样例 0').click();
   await el('.vt .board').evaluate(board=>{

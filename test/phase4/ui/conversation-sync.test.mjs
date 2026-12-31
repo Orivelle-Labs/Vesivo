@@ -14,6 +14,7 @@ import * as modelState from '../../../client/model-state.ts';
 import { replyGrantIssue } from '../../../client/external-state.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
+import { completedDeletion } from '../../../client/tasks.ts';
 import { useGrowingTextarea } from '../../../client/composables/useGrowingTextarea.ts';
 import { observeCompletions } from '../../../client/completion-feedback.ts';
 
@@ -1607,6 +1608,59 @@ test('stale organization decisions are never replayed after refreshing the origi
   assert.equal(client.snapshot.revision,2);
   assert.deepEqual(errors,['本机状态已更新，请重新核对这组记忆。']);
   assert.equal(client.error,null);
+});
+
+test('completed task deletion rechecks the open confirmation once, never a changed list or an uncertain receipt',async t=>{
+  const client=reviewFixture(t);
+  const initial=structuredClone(client.snapshot);
+  initial.agent.workVersion=0;
+  const rows=Array.from({length:1800},(_,i)=>({taskId:'done-'+String(i).padStart(32,'0'),status:'completed'}));
+  initial.data.workCount=rows.length;
+  const mask=await completedDeletion(rows,rows.map(row=>row.taskId),0);
+  assert.ok(mask.selectionDigest);
+  for (const mode of ['inbox','mask','again','expired','erased','list','count','account','session','identity',
+    'closed','missing','navigate','changed','moved','relogin','claimed','unknown','domain','legacy']) {
+    client.snapshot=initial;
+    const next=structuredClone(initial), attempts=[];
+    const params=mode==='mask' ? mask : {workVersion:0,taskIds:[rows.at(-1).taskId]};
+    next.revision++;
+    next.data.bodyCount+=mode==='expired' ? -1 : 1;
+    if(mode==='erased')next.data.bodyCount=0;
+    if(mode==='list')next.agent.workVersion++;
+    if(mode==='count')next.data.workCount--;
+    if(mode==='account')next.connection.accountAlias='other';
+    if(mode==='session')next.connection.sessionId='other';
+    if(mode==='identity')next.connection.identityState='unverified';
+    mockIPC((_,{request})=>{
+      const answer={requestId:request.requestId,revision:next.revision};
+      if(request.method==='snapshot')return {...answer,ok:true,data:next};
+      assert.equal(request.method,'tasks.deleteCompleted');
+      attempts.push(structuredClone(request));
+      if(attempts.length===2 && mode!=='again')return {...answer,ok:true,revision:3,
+        data:{...next,revision:3,taskChange:{deletedTaskIds:params.taskIds ?? rows.map(row=>row.taskId)}}};
+      if(attempts.length===2)next.revision++;
+      const error=mode==='claimed'?{kind:'conflict',message:'这项操作仍在进行，请等待当前结果。'}
+        : mode==='unknown'?{kind:'unknown',code:'stale_revision'}
+        : mode==='legacy'?{kind:'conflict',message:'状态已变化，请刷新后再确认。'}
+        : mode==='domain'?{kind:'conflict',message:'已完成任务已变化，请重新核对后再删除。'}
+        : {kind:'conflict',code:'stale_revision'};
+      return {...answer,ok:false,revision:next.revision,error};
+    });
+    const canRetryDelete=async()=>{
+      assert.ok(client.busyFor('taskList'));
+      if(mode==='navigate')client.clearPageFeedback();
+      if(mode==='changed')params.taskIds.push('different');
+      if(mode==='moved')client.snapshot={...next,revision:3};
+      if(mode==='relogin')client.snapshot={...next,connection:{...next.connection,sessionId:'new'}};
+      return mode!=='closed';
+    };
+    const result=await client.call('tasks.deleteCompleted',params,mode==='missing'?{}:{canRetryDelete});
+    const retry=['inbox','mask','again','expired'].includes(mode);
+    assert.deepEqual(attempts.map(a=>a.expectedRevision),retry?[1,2]:[1],mode);
+    if(retry)assert.deepEqual(attempts[0].params,attempts[1].params);
+    assert.equal(!!result,retry && mode!=='again',mode);
+    assert.equal(client.busy,false);
+  }
 });
 
 test('one deletion confirmation survives an unrelated revision only before the worker claims it',async t=>{

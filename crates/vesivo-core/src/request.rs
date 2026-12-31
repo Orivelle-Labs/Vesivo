@@ -47,6 +47,7 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         | "tasks.capture"
         | "tasks.handled"
         | "tasks.inbox"
+        | "tasks.deleteCompleted"
         | "tasks.create"
         | "tasks.update"
         | "agent.focusSave"
@@ -109,7 +110,6 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         | "data.deleteBodies"
         | "data.clearConfiguration"
         | "data.eraseAll"
-        | "tasks.deleteCompleted"
         | "memory.delete"
         | "native.bump" => Exact,
         _ => return None,

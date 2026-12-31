@@ -54,7 +54,7 @@ const locked = computed(()=>!loaded.value || loading.value || client.busyFor('ta
 const completed = computed(()=>tab.value==='done' ? groups.value.flatMap(g=>g.rows).filter(r=>r.task.status==='completed') : []);
 const {prepareExit,leaveRow}=useTaskExit(feed);
 const {picking,checked,picked,allChecked,toggle,toggleAll,stopPicking,deletion,deleting,
-  deleteError,stale,blocked,askDelete,deleteCompleted}=useTaskDeletion(tasks,completed,search,locked,afterDeletion);
+  deleteError,stale,blocked,askDelete,deleteCompleted}=useTaskDeletion(tasks,completed,search,locked,latestItems,afterDeletion);
 function afterDeletion(ids:Set<string>,all:boolean,animate:boolean) {
   const rows=completed.value;
   // Keep the reader's place, including a filtered list and its last row.
@@ -137,9 +137,21 @@ function notify(text:string,changeId?:string,before?:ReturnType<typeof view>) {
 }
 function closeDialogs() { stopPicking(); form.value=undefined; confirm.value=undefined; reviewOpen.value=false; composer.value=undefined; }
 let epoch = 0, lastChangeRevision = 0, navigation = 0;
-function reset() { epoch++; lastChangeRevision=0; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; tab.value='todo'; }
-watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),reset);
-watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{ if (n!=null && prev!=null && n<prev) reset(); });
+function reset() { epoch++; lastChangeRevision=0; closeDialogs(); clearNotice(); activeId.value=''; mobile.value=false; search.value=''; }
+// Message retention can invalidate cached details in any tab. Only a change of
+// login needs to reset the workspace to the initial tab.
+watch(()=>[client.snapshot?.connection.accountAlias,client.snapshot?.connection.sessionId,client.snapshot?.connection.identityState].join('/'),()=>{
+  reset();
+  tab.value='todo';
+});
+watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{
+  if (n==null || prev==null || n>=prev) return;
+  // useLocalPage discards obsolete source details. Keep only the in-flight
+  // deletion for a same-login, unchanged work list until it can be rechecked.
+  const plan=deletion.value;
+  if (n>0 && deleting.value && plan && plan.workVersion===client.snapshot?.agent.workVersion && plan.login===client.reviewKey('')) return;
+  reset();
+});
 onBeforeUnmount(()=>{epoch++;stopPicking();clearNotice();window.removeEventListener('keydown',shortcut);});
 function shortcut(e:KeyboardEvent) {
   if (e.isComposing || document.querySelector('[role="dialog"]')) return;
