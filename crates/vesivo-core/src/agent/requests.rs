@@ -167,15 +167,9 @@ impl Service {
                     )?;
                 }
                 if changed || p.get("cloudDocuments").is_some() {
-                    allow(
-                        !changed
-                            || p["delivery"] != "auto"
-                            || contains(
-                                &self.connection["scopeGranted"],
-                                "im:message.send_as_user",
-                            ),
-                        "请在飞书账号中添加回复权限。",
-                    )?;
+                    if changed && p["delivery"] == "auto" {
+                        self.require_text_send_scope()?;
+                    }
                     self.agent_tx(|| {
                         if let Some(value) = p.get("cloudDocuments") {
                             self.set_cloud_reading(&account, yes(value))?;

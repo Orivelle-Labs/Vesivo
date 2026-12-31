@@ -86,6 +86,7 @@ struct Mock {
     reaction_writes: Mutex<Vec<V>>,
     reaction_result: Mutex<V>,
     missing_reaction_scope: AtomicBool,
+    missing_send_scope: AtomicBool,
     sent: Mutex<Vec<V>>,
     cloud_calls: Mutex<Vec<V>>,
     cloud_replies: Mutex<HashMap<String, V>>,
@@ -252,6 +253,12 @@ impl Host for Mock {
                     ]
                     .map(|v| json!(v)),
                 );
+                if self.missing_send_scope.load(SeqCst) {
+                    scopes
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|x| x != "im:message.send_as_user");
+                }
                 let mut data = if self.bearer {
                     json!({"tokenType":"Bearer","refreshTokenPresent":true,"expiresAt":"2026-12-26T09:00:00Z"})
                 } else {
@@ -748,6 +755,47 @@ fn feishu_read_direct_message_keeps_draft_pending_for_approval() {
     assert_eq!(chat["activity"]["preview"], "请核对");
     assert_eq!(approval(&v)["turn"], "message:1");
     assert_eq!(h.writes(), 0);
+}
+
+#[test]
+fn missing_send_scope_keeps_text_pending_until_the_owner_confirms_after_a_grant() {
+    let (_dir, h, mut v) = setup();
+    h.missing_send_scope.store(true, SeqCst);
+    v.assert_current_binding().unwrap();
+    h.push(answer("我会核对。"));
+    h.feed(&mut v, incoming(PERSON, "om_scope", "请核对"));
+    let draft = approval(&v);
+    let before = v.snapshot().unwrap();
+    assert_eq!(before["connection"]["readReady"], true);
+    assert!(!contains(
+        &before["connection"]["grantedCapabilities"],
+        "reply"
+    ));
+    assert_eq!(draft["toolName"], "messages_reply");
+    for params in [
+        json!({"approvalId":draft["approvalId"],"decision":"approve"}),
+        json!({"approvalId":draft["approvalId"],"decision":"approve","replyText":"下午核对。"}),
+    ] {
+        let result = request(&mut v, "approvals.decide", params);
+        assert_eq!(result["error"]["kind"], "permission");
+        assert_eq!(approval(&v), draft);
+        assert_eq!(first(&v)["status"], "waiting_owner");
+        assert!(v.known_ops(s(&draft["taskId"])).unwrap().is_empty());
+    }
+    h.missing_send_scope.store(false, SeqCst);
+    v.assert_current_binding().unwrap();
+    v.agent_tick().unwrap();
+    let restored = v.snapshot().unwrap();
+    assert!(contains(
+        &restored["connection"]["grantedCapabilities"],
+        "reply"
+    ));
+    assert_eq!(restored["connection"]["sendAvailable"], false);
+    assert_eq!(approval(&v), draft);
+    assert_eq!(h.writes(), 0);
+    approve(&mut v, &draft["approvalId"]);
+    assert_eq!(h.writes(), 1);
+    assert_eq!(first(&v)["status"], "completed");
 }
 
 #[test]

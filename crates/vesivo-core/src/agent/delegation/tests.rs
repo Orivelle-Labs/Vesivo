@@ -96,6 +96,37 @@ fn follow() -> V {
 }
 
 #[test]
+fn first_manual_confirmation_uses_the_current_grant_before_any_send_is_available() {
+    let (_d, h, mut v) = fixture();
+    let id = plan(&mut v, &h, PERSON, suggestion("notify"));
+    let task = todo(&v, &id);
+    let view = v.snapshot().unwrap();
+    assert_eq!(view["agent"]["replySettings"]["delivery"], "review");
+    assert!(contains(
+        &view["connection"]["grantedCapabilities"],
+        "reply"
+    ));
+    assert_eq!(view["connection"]["sendAvailable"], false);
+    assert_eq!(task["delegation"]["stage"], "first");
+
+    h.missing_send_scope.store(true, SeqCst);
+    v.assert_current_binding().unwrap();
+    let denied = request(
+        &mut v,
+        "tasks.delegate",
+        json!({"action":"confirm","taskId":id,"version":task["informationVersion"],"text":DRAFT}),
+    );
+    assert_eq!(denied["error"]["kind"], "permission");
+    assert_eq!(todo(&v, &id), task);
+    assert_eq!(h.writes(), 0);
+
+    h.missing_send_scope.store(false, SeqCst);
+    v.assert_current_binding().unwrap();
+    confirm(&mut v, &id, DRAFT);
+    assert_eq!(h.writes(), 1);
+}
+
+#[test]
 fn first_message_requires_an_exact_revision_and_deduplicates_even_with_global_auto() {
     let (_d, h, mut v) = fixture();
     global(&mut v, "auto");
