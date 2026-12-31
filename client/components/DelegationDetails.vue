@@ -28,6 +28,8 @@ const canRefresh=computed(()=>props.delegation.confirmed && !props.task.bodyDele
 // different version of the task or to a replacement draft.
 const refreshVersion=ref<number>();
 const needsRefresh=computed(()=>props.delegation.needsRefresh || refreshVersion.value!=null && refreshVersion.value===props.task.informationVersion);
+const detailCheck=ref(0);
+let submittedVersion:number|undefined;
 const info=ref(false), changing=ref(false), recipient=ref(''), clarification=ref('');
 const route=ref<DelegationCandidate>();
 const draft=ref(props.delegation.draft ?? ''), answer=ref('');
@@ -80,9 +82,18 @@ const summary=computed(()=>stage.value==='paused' || stage.value==='failed' ? pr
   : props.delegation.summary || props.task.lastProgress || props.task.reason);
 const delivery=computed(()=>client.replies.delivery==='auto'?'已确认范围内的常规追问可按全局设置自动发送。':'后续消息按全局设置逐条确认。');
 
+// A rejected confirmation can expose a changed source without updating the
+// list row. Re-read only the detail for that review. Never replay a send.
+watch(busy,active=>{
+  if (active || submittedVersion==null) return;
+  if (client.error && props.task.informationVersion===submittedVersion && review.value) detailCheck.value++;
+  submittedVersion=undefined;
+});
+// Leave edits visible on the disabled old review until its replacement arrives.
+watch(needsRefresh,value=>{if (value) stale.value=false;});
 // Never carry edited text across a changed recipient, question or plan, even
 // if a worker refresh arrives between typing and clicking the primary button.
-watch([stage,()=>props.task.informationVersion,()=>props.task.chatId,()=>props.task.threadId,()=>props.delegation.draft,needsRefresh,
+watch([stage,()=>props.task.informationVersion,()=>props.task.chatId,()=>props.task.threadId,()=>props.delegation.draft,
   ()=>props.task.question,()=>target.value?.permissionRevision],(_,[prior])=>{
   stale.value=!needsRefresh.value && (review.value || stage.value==='decision') && ['first','observe','follow','expand','decision'].includes(prior);
   info.value=changing.value=false;
@@ -98,6 +109,7 @@ function replan() {
 }
 function approve() {
   if (locked.value || changing.value || issue.value || !review.value) return;
+  submittedVersion=props.task.informationVersion;
   emit('apply',{...base.value,action:'confirm',...(stage.value==='observe'?{}:{text:draft.value})});
 }
 function decide() {
@@ -118,6 +130,10 @@ function decide() {
         <span class="grow"></span>
         <button v-if="canRefresh" type="button" class="textbtn" :disabled="busy || !canRun"
           title="重新核对最新进展和待审正文，不发送消息" @click="emit('apply',{...base,action:'refresh'})"><Icon name="refresh"/>重新核对</button>
+        <button v-else-if="canEdit && review && needsRefresh && !changing" type="button" class="textbtn" :disabled="locked || !canRun || planning"
+          title="按原委托和最新进展重新生成，仍需你确认" @click="emit('apply',{...base,action:'plan',instruction:task.instruction})">
+          <Icon name="refresh"/>{{planning?'正在拟定计划…':'重新生成计划'}}
+        </button>
         <button v-if="canEdit" type="button" class="textbtn" :disabled="locked" @click="emit('edit')">修改委托</button>
         <button v-else-if="!task.bodyDeleted" type="button" class="textbtn" @click="info=true">委托详情<Icon name="right"/></button>
       </div>
@@ -181,7 +197,7 @@ function decide() {
         <p class="copy">原会话 · {{room(task.chatId)}}{{task.threadId?' · '+threadName(task.threadId):''}}</p>
         <p class="delegate-hint">{{checkIssue || '发送结果待核对。只核对原操作，不会再次发送。'}}</p>
       </template>
-      <DelegationHistory :task="task" :today="today" @needs-refresh="refreshVersion=$event"/>
+      <DelegationHistory :key="detailCheck" :task="task" :today="today" @needs-refresh="refreshVersion=$event"/>
     </div>
     <div v-if="stale" class="foot">
       <p role="alert" class="delegate-hint">委托已变化，旧稿已失效。请重新核对。</p>
