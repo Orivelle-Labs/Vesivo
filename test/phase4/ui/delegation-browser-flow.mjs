@@ -449,8 +449,30 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   await page.getByLabel('搜索联系人或群聊').fill('产品项目组');
   await el('.vc .msg').filter({hasText:'周五提测暂时有风险'}).hover();
   await click('从此消息加入任务');
+  const delegate=button('交给青雀',dialog), titleField=dialog.getByLabel('任务名称');
+  const checkCapture=async name=>{
+    await shot(name);
+    const [field,left,icon,cancel,add]=await Promise.all([titleField,delegate,delegate.locator('svg'),
+      button('取消',dialog),button('加入',dialog)].map(item=>item.boundingBox()));
+    assert.ok(Math.abs(left.x-field.x)<1 && Math.abs(add.x+add.width-field.x-field.width)<1,
+      'delegation and local submission sit at opposite ends of the form');
+    assert.ok(left.x+left.width<cancel.x && cancel.x+cancel.width<add.x);
+    assert.ok([left,cancel,add].every(b=>b.y===add.y && b.height===add.height && b.height>=35));
+    assert.ok(icon.width>=15 && Math.abs(icon.y+icon.height/2-left.y-left.height/2)<1);
+  };
+  await delegate.waitFor();
+  await checkCapture('capture-delegate');
+  await page.setViewportSize({width:390,height:844});
+  state.preferences.appearance='dark';await push();
+  await checkCapture('capture-delegate-narrow-dark');
+  await page.setViewportSize({width:1248,height:868});
+  state.preferences.appearance='light';await push();
+  const beforeDelegate=mutations.length;
+  await titleField.fill('');
+  assert.ok(await button('加入',dialog).isDisabled());
   await click('交给青雀',dialog);
   await panel.getByText('周五提测暂时有风险，请和我核对。').waitFor();
+  assert.equal(mutations.length,beforeDelegate,'opening delegation does not save a local task');
   assert.equal(await text.inputValue(),'','peer content is context, never an owner instruction');
   assert.equal(await button('查资料或安排日程').count(),0,'a message source is not a blank composer');
   assert.ok(page.url().endsWith('#/tasks'),'no context in history');

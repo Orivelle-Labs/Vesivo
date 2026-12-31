@@ -627,16 +627,16 @@ async function saveTask() {
   <FocusDialog v-if="configure!==undefined" :chat-id="configure" @close="configure=undefined" @saved="focusGroup=$event"/>
   <ConversationSummary v-if="summary && chat && chat.chatId===summary.chatId" :chat="chat" :anchor-id="summary.anchorId" :at="summary.at" @close="summary=undefined"/>
   <Modal :open="!!capture" title="加入任务" @update:open="capture=undefined">
-    <form @submit.prevent="saveTask">
+    <form class="vc-capture" @submit.prevent="saveTask">
       <p class="vs-field-help">{{ chat?.name }}</p>
       <input v-model="title" class="vs-input" aria-label="任务名称" maxlength="120" autocomplete="off">
       <p v-if="titleTooLong" class="vs-field-help">任务名称最多 240 字节。</p>
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
-        <button v-if="capture" type="button" class="vs-button vs-ghost" :disabled="client.busyFor('chat',capture)"
+        <button v-if="capture" type="button" class="vs-button capture-delegate" title="带上原消息，填写委托内容" :disabled="client.busyFor('chat',capture)"
           @click="delegate({source:{chatId:capture.chatId,messageId:capture.messageId},context:plainMessageText(capture.text || '')})"><Icon name="spark"/>交给青雀</button>
         <button type="button" class="vs-button" @click="capture=undefined">取消</button>
-        <button class="vs-button vs-primary" :disabled="client.busyFor('chat', capture) || !title.trim() || titleTooLong">加入</button>
+        <button type="submit" class="vs-button vs-primary" :disabled="client.busyFor('chat', capture) || !title.trim() || titleTooLong">加入</button>
       </div>
     </form>
   </Modal>
