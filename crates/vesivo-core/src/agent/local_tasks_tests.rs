@@ -131,6 +131,7 @@ fn only_pending_participation_can_be_accepted_and_unconfirmed_work_cannot_be_com
     change(&mut v, command(&completed, "reopen"));
     let reopened = row(&mut v, id);
     assert!(reopened.get("participation").is_none());
+    assert_eq!(reopened["participationStopped"], true);
     assert_eq!(reopened["source"], progress["source"]);
     assert_eq!((h.count(), h.writes()), (0, 0));
 }
@@ -146,6 +147,7 @@ fn editing_or_erasing_participation_stops_tracking_and_erasure_invalidates_undo(
         let current = row(v, id);
         assert_eq!(current["reason"], "待跟进");
         assert_eq!(current["source"], t["source"]);
+        assert_eq!(current["participationStopped"], true);
         for key in ["participation", "extractionGeneration", "extractionObject"] {
             assert!(current.get(key).is_none());
         }
@@ -164,6 +166,12 @@ fn editing_or_erasing_participation_stops_tracking_and_erasure_invalidates_undo(
     v.agent_delete_bodies().unwrap();
     let deleted = row(&mut v, &progress["taskId"]);
     assert!(deleted.get("participation").is_none());
+    assert!(
+        v.agent_task(s(id))
+            .unwrap()
+            .get("participationStopped")
+            .is_none()
+    );
     assert_eq!(deleted["bodyDeleted"], true);
     assert_eq!(
         request(&mut v, "tasks.local", undo(&accepted))["error"]["kind"],

@@ -195,6 +195,7 @@ impl Service {
         let mut matching = all.into_iter().filter(|t| {
             yes(&t["localOnly"])
                 && t.get("participation").is_none()
+                && !yes(&t["participationStopped"])
                 && !yes(&t["bodyDeleted"])
                 && !final_state(t)
                 && has(&t["source"]["messageIds"], &m["parentId"])

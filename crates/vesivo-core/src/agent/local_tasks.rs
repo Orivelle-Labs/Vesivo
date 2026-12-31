@@ -80,21 +80,23 @@ pub(super) fn set_participation(t: &mut V, kind: &str) {
     });
 }
 
+// Removing the active state alone would make future direct replies look
+// eligible for the older capture flow, including after a restart.
+fn stop_participation(t: &mut V) {
+    if t["participation"].is_string() {
+        t["participationStopped"] = json!(true);
+    }
+    remove(t, &["participation", "beforeProgress"]);
+}
+
 // A manual rewrite makes the item a regular personal task. Keep the original
 // conversation and its sources for review, but stop automatic updates.
 pub(super) fn mark_edited(t: &mut V) {
     if !t["participation"].is_null() && t["status"] == "waiting_information" {
         t["reason"] = json!("待跟进");
     }
-    remove(
-        t,
-        &[
-            "participation",
-            "beforeProgress",
-            "extractionGeneration",
-            "extractionObject",
-        ],
-    );
+    stop_participation(t);
+    remove(t, &["extractionGeneration", "extractionObject"]);
 }
 
 struct Row {
@@ -323,7 +325,7 @@ impl Service {
             "resume" | "reopen" => {
                 if action == "reopen" {
                     t["result"] = V::Null;
-                    remove(t, &["participation", "beforeProgress"]);
+                    stop_participation(t);
                 }
                 extend(t, json!({"status":"waiting_information","reason":"待跟进"}));
                 remove(t, &["pauseSource"]);

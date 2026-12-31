@@ -327,17 +327,26 @@ pub(crate) fn knowledge_prose(raw: &str) -> &str {
 // A title-free suggestion can repeat an older generated note. Compare the
 // same visible prose as the editor, while keeping the original digest for
 // review. A manual heading or a distinct condition remains part of the claim.
-pub(crate) fn same_knowledge_text(a: &V, b: &V) -> bool {
-    fn visible(note: &V) -> &str {
-        let text = s(&note["text"]).trim();
-        if note["source"]["type"] != "owner_gui"
-            && (note["knowledgeType"].is_string() || note["source"]["type"] == "merged")
-        {
-            knowledge_prose(text)
-        } else {
-            text
-        }
+fn visible(note: &V) -> &str {
+    let text = s(&note["text"]).trim();
+    if note["category"] == "knowledge"
+        && note["source"]["type"] != "owner_gui"
+        && (note["knowledgeType"].is_string() || note["source"]["type"] == "merged")
+    {
+        knowledge_prose(text)
+    } else {
+        text
     }
+}
+
+// Once a generated heading is gone, future suggestions use the displayed
+// wording. Keep its chat-bound digest alongside the original, without text.
+pub(crate) fn prose_digest(note: &V) -> Option<String> {
+    let text = visible(note);
+    (text != s(&note["text"]).trim()).then(|| digest(&json!({"chatId":note["chatId"],"text":text})))
+}
+
+pub(crate) fn same_knowledge_text(a: &V, b: &V) -> bool {
     a["category"] == "knowledge"
         && b["category"] == "knowledge"
         && (s(&a["text"]).trim() == s(&b["text"]).trim() || visible(a) == visible(b))

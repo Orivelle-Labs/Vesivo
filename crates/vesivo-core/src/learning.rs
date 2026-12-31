@@ -19,7 +19,7 @@ pub(crate) use dedup::learning_hint_origins;
 pub use dedup::learning_hints;
 pub(crate) use handling::project_handling;
 pub(crate) use images::attach_image;
-pub(crate) use knowledge::{edit_metadata, knowledge_prose, same_knowledge_text};
+pub(crate) use knowledge::{edit_metadata, knowledge_prose, prose_digest, same_knowledge_text};
 mod review;
 pub(crate) use review::review_link;
 
@@ -502,6 +502,16 @@ impl Service {
     pub(crate) fn learning_propose(&self, arg: &V) -> Result<bool> {
         Ok(self.learning_proposal(arg)?.is_some())
     }
+    pub(crate) fn forget_memory_content(&self, account: &str, note: &V) -> Result<()> {
+        let original = digest(&json!({"chatId":note["chatId"],"text":note["text"]}));
+        for hash in std::iter::once(original).chain(prose_digest(note)) {
+            self.db.execute(
+                "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
+                params![account, hash, self.now()],
+            )?;
+        }
+        Ok(())
+    }
     fn learning_proposal(&self, arg: &V) -> Result<Option<String>> {
         let a = s(&arg["accountKey"]);
         let c = s(&arg["chatId"]);
@@ -522,7 +532,7 @@ impl Service {
             m["source"]["type"] == "merged"
                 && items(&m["source"]["origins"])
                     .iter()
-                    .any(|o| o["contentDigest"] == content)
+                    .any(|o| o["contentDigest"] == content || o["proseDigest"] == content)
         }) || dedup::saved_duplicate(saved, arg, self.now())
         {
             return Ok(None);
@@ -597,14 +607,7 @@ impl Service {
                 .find(|x| x["memoryId"] == id && !yes(&x["disabled"]))
                 .ok_or_else(|| Error::new("conflict", "这条建议已处理。"))?;
             if action == "dismiss" || edit && m["text"] != s(&p["text"]).trim() {
-                self.db.execute(
-                    "INSERT OR IGNORE INTO agent_memory_tombstones VALUES(?,?,?)",
-                    params![
-                        a,
-                        digest(&json!({"chatId":m["chatId"],"text":m["text"]})),
-                        self.now()
-                    ],
-                )?;
+                self.forget_memory_content(a, &m)?;
             }
             if action == "confirm" {
                 if !m["expiresAtMs"].is_null() && n(&m["expiresAtMs"]) <= self.now() {
