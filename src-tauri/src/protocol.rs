@@ -352,15 +352,6 @@ fn wiki_source(source: &str) -> bool {
                 })
         })
 }
-fn knowledge_metadata(p: &Value) -> bool {
-    let kind = p.get("knowledgeType");
-    let status = p.get("verification");
-    (kind.is_none() && status.is_none()
-        || p.get("category")
-            .is_none_or(|category| category == "knowledge"))
-        && kind.is_none_or(|v| v.as_str().is_some_and(vesivo_core::valid_knowledge_type))
-        && status.is_none_or(|v| v.as_str().is_some_and(vesivo_core::valid_verification))
-}
 fn memory_category(value: &Value) -> bool {
     value
         .as_str()
@@ -371,10 +362,7 @@ fn memory_scope(p: &Value) -> bool {
     ids(&p["allowedChatIds"], 50, chat_id)
         && match p["scope"].as_str() {
             Some("chat") => true,
-            Some("global") => {
-                p["allowedChatIds"].as_array().is_some_and(Vec::is_empty)
-                    && p.get("category").is_none_or(|c| c == "preference")
-            }
+            Some("global") => p["allowedChatIds"].as_array().is_some_and(Vec::is_empty),
             _ => false,
         }
 }
@@ -522,12 +510,6 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
         "memory.resolve" => ensure(vesivo_core::valid_memory_resolution(p))?,
         "memory.manage" => {
             let mut names = vec!["memoryId", "action"];
-            for name in ["verification", "knowledgeType"] {
-                if p.get(name).is_some() {
-                    names.push(name);
-                    ensure(p["action"] == "confirm" && knowledge_metadata(p))?;
-                }
-            }
             if let Some(version) = p.get("memoryVersion") {
                 names.push("memoryVersion");
                 ensure(
@@ -794,12 +776,9 @@ fn validate_agent(method: &str, p: &Value) -> NativeResult<()> {
             )?;
         }
         "memory.save" => {
-            ensure(knowledge_metadata(p))?;
             let mut q = p.clone();
             if let Some(o) = q.as_object_mut() {
                 o.remove("memoryId");
-                o.remove("verification");
-                o.remove("knowledgeType");
                 if o.remove("scope").is_some() {
                     ensure(memory_scope(p))?;
                 }
@@ -2027,21 +2006,23 @@ mod tests {
         assert!(!valid("agent.learning", images.clone()));
         images["includeImages"] = json!("false");
         assert!(!valid("agent.learning", images));
-        let mut note = json!({"memoryId":"note1","action":"confirm","knowledgeType":"procedure","verification":"executed"});
+        let note = json!({"memoryId":"note1","action":"confirm"});
         assert!(valid("memory.manage", note.clone()));
-        note["action"] = json!("dismiss");
-        assert!(!valid("memory.manage", note));
-        let mut saved = json!({"category":"knowledge","text":"按设备名核查","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null,"verification":"pending","knowledgeType":"investigation"});
+        let saved = json!({"category":"knowledge","text":"按设备名核查","chatId":"oc_test","allowedChatIds":[],"expiresAtMs":null});
         assert!(valid("memory.save", saved.clone()));
-        for (field, bad) in [
-            ("category", "preference"),
-            ("verification", "automatic"),
-            ("knowledgeType", "untyped"),
-        ] {
-            let value = saved[field].clone();
-            saved[field] = json!(bad);
-            assert!(!valid("memory.save", saved.clone()));
-            saved[field] = value;
+        // The renderer can change the text, but cannot assert a result.
+        for (method, params) in [("memory.manage", note), ("memory.save", saved)] {
+            for (field, value) in [
+                ("verification", "verified"),
+                ("verification", "invalidated"),
+                ("verification", "automatic"),
+                ("knowledgeType", "rule"),
+                ("knowledgeType", "untyped"),
+            ] {
+                let mut choice = params.clone();
+                choice[field] = json!(value);
+                assert!(!valid(method, choice));
+            }
         }
         let mut weekly = options.clone();
         weekly["scheduled"] = json!(false);
@@ -2105,9 +2086,14 @@ mod tests {
             "memory.manage",
             json!({"memoryId":"note1","action":"confirm","scope":"global","allowedChatIds":[]})
         ));
+        assert!(valid(
+            "memory.manage",
+            json!({"memoryId":"note1","action":"confirm","scope":"global","category":"knowledge","text":"知识","allowedChatIds":[]})
+        ));
         for params in [
             json!({"action":"dismiss","scope":"chat","allowedChatIds":[]}),
-            json!({"action":"confirm","scope":"global","category":"knowledge","text":"知识","allowedChatIds":[]}),
+            json!({"action":"confirm","scope":"global","globalKnowledgeApproved":true,"allowedChatIds":[]}),
+            json!({"action":"confirm","scope":"global","category":"knowledge","text":"知识","allowedChatIds":["oc_test"]}),
             json!({"action":"confirm","scope":"global","allowedChatIds":["oc_test"]}),
             json!({"action":"confirm","scope":"chat","allowedChatIds":["oc_a","oc_a"]}),
             json!({"action":"confirm","allowedChatIds":["oc_a"]}),
@@ -2123,8 +2109,19 @@ mod tests {
                     "memory.save",
                     json!({"chatId":"oc_test","category":category,"text":"内容","expiresAtMs":null,"scope":"global","allowedChatIds":[]})
                 ),
-                category == "preference"
+                matches!(category, "knowledge" | "preference")
             );
+        }
+        for extra in [
+            json!({"globalKnowledgeApproved":true}),
+            json!({"allowedChatIds":["oc_test"]}),
+        ] {
+            let mut p = json!({"chatId":"oc_test","category":"knowledge","text":"内容",
+                "expiresAtMs":null,"scope":"global","allowedChatIds":[]});
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(!valid("memory.save", p));
         }
         for section in ["samples", "proposals"] {
             assert!(valid("memory.list", json!({"section":section,"limit":20})));

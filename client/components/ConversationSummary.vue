@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Chat, SummaryFilter, SummaryPreview, SummaryRow, SummarySelection } from '../../shared/ipc';
-import type { AgentMemory, RelatedMemory, SummaryProposal } from '../../shared/agent';
+import type { AgentMemory, SummaryProposal } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { withinTextLimit } from '../agent';
 import { chatKind, threadName, threadOptions } from '../conversations';
-import { canUseGlobal, memoryOptions, memoryTypes, proposalScope, scopeParams, relationHint,
-  knowledgeChanges, knowledgeDraft, knowledgeTypes, type KnowledgeDraft, type MemoryScope } from '../memory';
-import KnowledgeFields from './KnowledgeFields.vue';
+import { memoryOptions, memoryTypes, proposalScope, scopeParams, relationHint,
+  memoryText, memoryWriteText, type MemoryScope } from '../memory';
 import { savedModelName } from '../model-state';
 import { sourceDate } from '../composables/useMemorySource';
 import MemoryScopePicker from './MemoryScopePicker.vue';
@@ -55,12 +54,8 @@ const loading = ref(false), error = ref(''), emptyReason = ref('');
 const pending = shallowRef<{id:string; messages:SummaryRow[]}>();
 type Review = {
   memoryId:string; category:AgentMemory['category']; draft:string; scope:MemoryScope;
-  sources:SummaryRow[]; original:string; version?:string; knowledge:KnowledgeDraft; relatedMemory?:RelatedMemory;
+  sources:SummaryRow[]; original:string; version?:string; note:AgentMemory;
 };
-function tabLabel(item:Review) {
-  const type=item.knowledge.knowledgeType??item.knowledge.original.knowledgeType;
-  return item.category==='knowledge'&&type?knowledgeTypes[type]:memoryTypes[item.category].label;
-}
 const reviews = ref<Review[]>([]), index = ref(0);
 const current = computed(() => reviews.value[index.value]);
 const editor = ref<HTMLTextAreaElement>();
@@ -192,8 +187,7 @@ watch([pending,()=>learning.value?.running],async ([run,running])=>{
       error.value='建议已变化，请到「记忆」核对最新内容。';
       continue;
     }
-    drafts.push({memoryId:proposal.memoryId,category:proposal.category,draft:row.note.text,
-      knowledge:knowledgeDraft(row.note),relatedMemory:row.note.relatedMemory,
+    drafts.push({memoryId:proposal.memoryId,category:proposal.category,draft:memoryText(row.note),note:row.note,
       sources,scope:proposalScope(row.note),original:row.original,version:row.version});
   }
   reviews.value=drafts;
@@ -208,9 +202,8 @@ function choose(i:number){
 async function decide(action:'confirm'|'dismiss'){
   const item=current.value;
   if(!item || closed || busy.value || !available.value || phase.value!=='review')return;
-  if(action==='confirm' && (!editable.value || item.scope.scope==='global' && !canUseGlobal(item.category)))return;
-  const changes=()=>({text:item.draft.trim(),category:item.category,...scopeParams(item.scope),
-    ...knowledgeChanges(item.category,item.knowledge,item.draft)});
+  if(action==='confirm' && !editable.value)return;
+  const changes=()=>({text:memoryWriteText(item.note,item.category,item.draft),category:item.category,...scopeParams(item.scope)});
   const seen=JSON.stringify(changes());
   const same=()=>!closed && !!available.value && current.value===item && seen===JSON.stringify(changes());
   submitting.value=true;
@@ -303,7 +296,7 @@ async function decide(action:'confirm'|'dismiss'){
           <div class="summary-tabs" role="group" aria-label="待核对建议">
             <button v-for="(item,i) in reviews" :key="item.memoryId" :aria-pressed="index===i"
               :disabled="busy" @click="choose(i)">
-              <Icon :name="memoryTypes[item.category].icon"/>{{i+1}} · {{tabLabel(item)}}
+              <Icon :name="memoryTypes[item.category].icon"/>{{i+1}} · {{memoryTypes[item.category].label}}
             </button>
           </div>
           <small>请分别确认或忽略</small>
@@ -311,9 +304,7 @@ async function decide(action:'confirm'|'dismiss'){
         <span class="sr-only" aria-live="polite">待核对 {{reviews.length}} 条，当前为{{memoryTypes[current.category].label}}</span>
         <textarea :key="'text-'+current.memoryId" ref="editor" class="vs-input" v-model="current.draft" rows="7" aria-label="记忆内容" :disabled="busy"></textarea>
         <p v-if="!editable" class="warning">请输入有效内容，最多 2,000 字节。</p>
-        <KnowledgeFields v-if="current.category==='knowledge'" :key="'knowledge-'+current.memoryId"
-          v-model="current.knowledge" :text="current.draft" :disabled="busy"/>
-        <p v-if="current.relatedMemory && current.category==='knowledge'" class="warning">{{relationHint(current.relatedMemory)}}</p>
+        <p v-if="current.note.relatedMemory && current.category==='knowledge'" class="warning">{{relationHint(current.note.relatedMemory)}}</p>
         <details :key="'quotes-'+current.memoryId"><summary>查看本条引用的 {{current.sources.length}} 条原文</summary>
           <div class="summary-rows"><div v-for="m of current.sources" :key="m.messageId"><span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}<b v-if="m.imageCount">含 {{m.imageCount}} 张图片</b></small><MessageText :text="m.text"/></span></div></div>
         </details>

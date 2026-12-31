@@ -75,6 +75,85 @@ fn plan_uses_only_confirmed_applicable_memories_and_rechecks_all_bindings() {
 }
 
 #[test]
+fn global_knowledge_provides_background_but_never_identifies_a_contact_or_proves_a_deadline() {
+    let (_dir, h, mut v) = setup();
+    let rule = "IR 漏洞由供应商负责修复，通常周四交付。";
+    let saved = call(
+        &mut v,
+        "memory.save",
+        json!({"category":"knowledge","text":rule,
+        "scope":"global","chatId":GROUP,"allowedChatIds":[],"expiresAtMs":null}),
+    );
+    let request = json!({"instruction":"帮我问一下 IR 漏洞修复进度。"});
+    let unpinned = v.delegation_plan_input(&request).unwrap();
+    assert!(
+        items(&unpinned.body["candidates"])
+            .iter()
+            .all(|c| c["matched"] == false)
+    );
+    assert_eq!(unpinned.decode(&proposed()).unwrap()["stage"], "clarify");
+    let pinned = v
+        .delegation_plan_input(&merged(request, &json!({"chatId":PERSON})))
+        .unwrap();
+    assert_eq!(
+        pinned.body["references"],
+        json!([{"category":"knowledge","text":rule}])
+    );
+    assert!(!pinned.body["candidates"].to_string().contains(rule));
+    let plan = pinned
+        .decode(&merged(proposed(), &json!({"originalDue":"周四"})))
+        .unwrap();
+    assert!(plan["originalDue"].is_null());
+    assert!(pinned.valid(&v).unwrap());
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":saved["agent"]["memories"][0]["memoryId"],"action":"chat"}),
+    );
+    assert!(!pinned.valid(&v).unwrap());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn owner_confirmed_global_rules_and_facts_can_inform_planning_without_evidence_of_execution() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    let request = json!({"instruction":"帮我核对 IR 漏洞修复安排。","chatId":PERSON});
+    for (kind, text) in [
+        ("rule", "IR 漏洞由供应商负责修复。"),
+        ("fact", "IR 漏洞涉及托管服务。"),
+        ("procedure", "IR 漏洞修复安排应先提工单。"),
+    ] {
+        v.learning_propose(&json!({
+            "accountKey":account,"chatId":GROUP,"category":"knowledge",
+            "knowledgeType":kind,"verification":"pending","text":text,
+            "source":{"type":"scheduled","messageIds":[format!("om_{kind}")]}
+        }))
+        .unwrap();
+        let id = v.proposals(&account, None).unwrap()[0]["memoryId"].clone();
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"action":"confirm","memoryId":id,
+            "scope":"global","allowedChatIds":[]}),
+        );
+    }
+    let plan = v.delegation_plan_input(&request).unwrap();
+    let references = items(&plan.body["references"]);
+    assert_eq!(references.len(), 2);
+    for kind in ["rule", "fact"] {
+        assert!(
+            references
+                .iter()
+                .any(|m| m["knowledgeType"] == kind && m["verification"] == "pending")
+        );
+    }
+    assert!(items(&plan.body["candidates"][0]["confirmed"]).is_empty());
+    assert!(plan.decode(&answered(1)).is_err());
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
 fn duplicate_names_require_owner_selection_even_when_model_guesses() {
     let (_dir, h, v) = setup_with_second_group(true);
     v.db.execute(

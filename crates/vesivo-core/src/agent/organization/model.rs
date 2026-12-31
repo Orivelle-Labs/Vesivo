@@ -172,7 +172,12 @@ pub(super) fn decode(content: &str, ids: &[V], rows: &Index<'_>) -> Result<Vec<G
         let draft = match (item.kind, item.suggested_text) {
             (Kind::Conflict, None) => None,
             (Kind::Duplicate | Kind::Complement, Some(body)) if text(&json!(body.trim()), 2000) => {
-                Some(body.trim().to_owned())
+                let text = if first["category"] == "knowledge" {
+                    learning::knowledge_prose(&body)
+                } else {
+                    body.trim()
+                };
+                Some(text.to_owned())
             }
             _ => return Err(invalid()),
         };
@@ -190,6 +195,24 @@ pub(super) fn decode(content: &str, ids: &[V], rows: &Index<'_>) -> Result<Vec<G
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_knowledge_drafts_drop_redundant_generated_headings() {
+        let draft = "规则　报销系统\n报销系统由供应商维护。";
+        let response = json!({"groups":[{"indices":[0,1],"kind":"duplicate",
+            "title":"报销系统","suggestedText":draft}]})
+        .to_string();
+        for (category, expected) in [
+            ("knowledge", "报销系统由供应商维护。"),
+            ("preference", draft),
+        ] {
+            let a = json!({"memoryId":"a","category":category});
+            let b = json!({"memoryId":"b","category":category});
+            let rows = Index::from([("a", &a), ("b", &b)]);
+            let decoded = decode(&response, &[json!("a"), json!("b")], &rows).unwrap();
+            assert_eq!(decoded[0].suggested_text.as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn batch_category_is_counted_in_the_exact_model_byte_limit() {

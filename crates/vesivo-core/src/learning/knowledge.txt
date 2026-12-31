@@ -1,3 +1,3 @@
-每批两类合计最多六条。格式 {"notes":[{"category":"knowledge","knowledgeType":"investigation","title":"具体场景或报错","text":"在什么条件下，依据什么作出判断，下一步怎么做或怎么验证","verification":"pending","indices":[0,1]},{"category":"preference","text":"本人的具体习惯","indices":[1]}]}。没有新增返回 {"notes":[]}。每条 indices 只列直接支持它的本批 index（从0开始、非空、不重复），不同建议可以共用依据。偏好用单行短句。
-knowledgeType 按内容选 troubleshooting 故障处理、investigation 排查、rule 规则、procedure 流程、decision 决策、fact 事实。标题用于下次查找，正文用自然短句，规则或事实可只写一句，复杂处理可分行，最多400字，省略无依据的项目和无关进度。不要复述模板。
+每批两类合计最多六条。格式 {"notes":[{"category":"knowledge","knowledgeType":"rule","text":"可独立复用的结论","verification":"pending","indices":[0,1]},{"category":"preference","text":"本人的具体习惯","indices":[1]}]}。没有新增返回 {"notes":[]}。每条 indices 只列直接支持它的本批 index（从0开始、非空、不重复），不同建议可以共用依据。偏好用单行短句。
+knowledgeType 按内容选 troubleshooting 故障处理、investigation 排查、rule 规则、procedure 流程、decision 决策、fact 事实。类型和证据只填对应字段。text 直接写结论，不写标题、分类前缀、固定栏目或 Markdown。每条只讲一件事，能用一句话说清就只写一句，点明对象、必要条件和例外。只在步骤顺序本身可复用且影响结果时分行写做法，最多400字。
 verification 默认 pending（判断或待验证的做法）。明确已做但效果未核实用 executed，确有针对本结论的实测结果才用 verified。后两种必须额外给 proof，逐字摘录所引文字中能直接证明执行或验证的短句，不足就用 pending 且不写成已成功。图片只能证明可见内容。imageCount 标出本段所附图片数，按消息顺序查看，若提供 imageIndices 则按从1开始的附图编号查看。

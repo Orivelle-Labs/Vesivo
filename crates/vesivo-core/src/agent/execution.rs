@@ -697,7 +697,12 @@ impl Service {
                         json!({"ok":true,"data":{"category":"knowledge","saved":false,"reason":"deleted_by_owner"}}),
                     );
                 }
-                let pending=self.learning_propose(&json!({"accountKey":account,"chatId":chat,"text":args["text"],"category":"knowledge","verification":"pending","source":{"type":"message","messageIds":sources,"taskId":t["taskId"]},"expiresAtMs":args["expiresAtMs"]}))?;
+                let text = learning::knowledge_prose(s(&args["text"]));
+                let pending = self.learning_propose(&json!({
+                    "accountKey":account,"chatId":chat,"text":text,"category":"knowledge",
+                    "verification":"pending","source":{"type":"message","messageIds":sources,"taskId":t["taskId"]},
+                    "expiresAtMs":args["expiresAtMs"]
+                }))?;
                 Ok(
                     json!({"ok":true,"data":{"category":"knowledge","saved":false,"pending":pending}}),
                 )

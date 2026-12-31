@@ -488,6 +488,25 @@ mod tests {
     }
 
     #[test]
+    fn only_explicit_global_knowledge_can_be_organized_across_chats() {
+        let (_, _, _, mut s, r) = fixture(true);
+        let mut gate = Gate::default();
+        for i in 0..2 {
+            s["agent"]["memories"][i]["scope"] = json!("global");
+        }
+        s["agent"]["memories"][1]["chatId"] = json!("oc_second");
+        s["agent"]["memories"][1]["allowedChatIds"] = json!([]);
+        assert!(!gate.claim(&s, &r));
+        s["agent"]["memories"][0]["globalKnowledgeApproved"] = json!(true);
+        assert!(!gate.claim(&s, &r));
+        s["agent"]["memories"][1]["globalKnowledgeApproved"] = json!(true);
+        assert!(gate.claim(&s, &r));
+        assert!(gate.allowed(&s, &r));
+        s["agent"]["memories"][1]["scope"] = json!("chat");
+        assert!(!gate.allowed(&s, &r));
+    }
+
+    #[test]
     fn native_gate_reconstructs_the_batch_category_and_denies_relabelled_or_mixed_rows() {
         let (_, _, _, mut s, r) = fixture(true);
         let mut gate = Gate::default();

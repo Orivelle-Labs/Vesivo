@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { MemoryCategory } from '../../shared/agent';
 import { memoryReferenceOptions } from '../agent';
-import { availableMemoryChats, canUseGlobal, copyScope, scopeLabel, type MemoryScope } from '../memory';
+import { availableMemoryChats, scopeLabel, type MemoryScope } from '../memory';
 import { useClientStore } from '../stores/client';
 import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
@@ -24,11 +24,10 @@ const limit = 50;
 const shown = ref(limit);
 const label = computed(() => scopeLabel(props.modelValue, props.chatId));
 const chats = computed(() => new Map(client.snapshot?.chats.map(chat => [chat.chatId, chat])));
-const canShare = computed(() => canUseGlobal(props.category));
 const options = computed(() => [
   {id:'one', text:'仅此会话', description:chats.value.get(props.chatId)?.name || '当前会话', icon:'messages'},
   {id:'some', text:'指定会话', description:'选择可以引用这条记忆的会话', icon:'waypoints'},
-  ...(canShare.value ? [{id:'global' as const, text:'全部会话', description:'在所有会话中使用这条个人偏好', icon:'globe'}] : []),
+  {id:'global', text:'全部会话', description:'在当前账号的所有会话中按需引用', icon:'globe'},
   {id:'none', text:'仅保存', description:'保留在记忆页，暂不用于回复', icon:'book'},
 ] as const);
 const choices = computed(() => {
@@ -40,8 +39,10 @@ const choices = computed(() => {
 });
 watch(query, () => { shown.value = limit; });
 watch(() => props.chatId, () => { open.value = false; });
-watch(canShare, allowed => {
-  if (!allowed && props.modelValue.scope === 'global') emit('update:modelValue', {...copyScope(props.modelValue), scope:'chat'});
+// Permission to share a preference should not make a business fact global, or vice versa.
+watch(() => props.category, () => {
+  open.value = false;
+  if (props.modelValue.scope === 'global') emit('update:modelValue', {scope:'chat', allowedChatIds:[...props.modelValue.allowedChatIds]});
 });
 
 function pick() {
@@ -54,7 +55,7 @@ function pick() {
   open.value = true;
 }
 function apply() {
-  if ((mode.value === 'some' && !ids.value.length) || (mode.value === 'global' && !canShare.value)) return;
+  if (!open.value || mode.value === 'some' && !ids.value.length) return;
   emit('update:modelValue', {
     scope:mode.value === 'global' ? 'global' : 'chat',
     allowedChatIds:mode.value === 'global' ? [...props.modelValue.allowedChatIds]

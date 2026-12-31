@@ -28,7 +28,7 @@ pub(crate) mod retention;
 mod rewrite;
 mod storage;
 use reply::*;
-pub(crate) use reply::{VERIFICATION_GUIDANCE, excerpt, structured_score, terms};
+pub(crate) use reply::{VERIFICATION_GUIDANCE, excerpt, knowledge_score, knowledge_terms};
 mod approvals;
 mod delegation;
 pub use delegation::{is_delegation_prompt, valid_delegation_request};

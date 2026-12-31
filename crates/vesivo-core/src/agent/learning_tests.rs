@@ -1751,14 +1751,19 @@ fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombst
         "memory.manage",
         json!({"memoryId":fact["memoryId"],"action":"confirm"}),
     );
-    assert_eq!(
-        request(
-            &mut v,
-            "memory.manage",
-            json!({"memoryId":fact["memoryId"],"action":"global"})
-        )["ok"],
-        false
+    assert!(applied(&v, GROUP).is_empty());
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":fact["memoryId"],"action":"global"}),
     );
+    assert_eq!(applied(&v, GROUP)[0]["memoryId"], fact["memoryId"]);
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":fact["memoryId"],"action":"chat"}),
+    );
+    assert!(applied(&v, GROUP).is_empty());
     call(&mut v, "memory.delete", json!({"memoryId":id}));
     drop(v);
     let v = restore(&dir, &h);
@@ -2898,7 +2903,7 @@ fn only_scoped_saved_memory_is_hinted_and_rephrased_notes_are_suppressed_or_merg
 }
 
 #[test]
-fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_category() {
+fn confirm_with_scope_is_atomic_and_allows_explicit_global_for_either_category() {
     let (_dir, _host, mut v) = setup();
     let a = v.active_key().unwrap();
     let active = |v: &Service, c: &str| learning::applicable(v.memories(&a).unwrap(), c, v.now());
@@ -2906,7 +2911,8 @@ fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_catego
         .unwrap();
     let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
     for invalid in [
-        json!({"action":"confirm","scope":"global","allowedChatIds":[]}),
+        json!({"action":"confirm","scope":"global","allowedChatIds":[PERSON]}),
+        json!({"action":"confirm","scope":"global","allowedChatIds":[],"globalKnowledgeApproved":true}),
         json!({"action":"confirm","scope":"chat","allowedChatIds":[PERSON,"oc_not_selected"]}),
         json!({"action":"confirm","scope":"chat","allowedChatIds":[PERSON,PERSON]}),
         json!({"action":"confirm","scope":"unknown","allowedChatIds":[]}),
@@ -2946,6 +2952,26 @@ fn confirm_with_scope_is_atomic_and_limits_global_to_the_final_preference_catego
     );
     assert_eq!(active(&v, PERSON)[0]["text"], "先给结论");
     assert_eq!(active(&v, GROUP).len(), 2);
+    let rule = "IR 漏洞由供应商负责修复。";
+    v.learning_propose(&note(&v, rule, "knowledge", &["om_rule"]))
+        .unwrap();
+    let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
+    call(
+        &mut v,
+        "memory.manage",
+        json!({"memoryId":id,"action":"confirm","scope":"global","allowedChatIds":[]}),
+    );
+    assert_eq!(active(&v, GROUP).len(), 3);
+    assert_eq!(active(&v, PERSON).len(), 2);
+    let rows = active(&v, OTHER_GROUP);
+    let row = rows.iter().find(|m| m["memoryId"] == id).unwrap();
+    assert_eq!(row["globalKnowledgeApproved"], true);
+    assert_eq!(row["text"], rule);
+    assert_eq!(row["source"]["messageIds"], json!(["om_rule"]));
+    assert_eq!(
+        learning::model_note(row, rule),
+        json!({"category":"knowledge","text":rule})
+    );
 }
 
 #[test]
@@ -2984,7 +3010,8 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
     let a = v.active_key().unwrap();
     let save = json!({"chatId":PERSON,"category":"preference","text":"预约时给两个时间","expiresAtMs":null,"allowedChatIds":[],"scope":"global"});
     for bad in [
-        json!({"category":"knowledge"}),
+        json!({"category":"unknown"}),
+        json!({"category":"knowledge","globalKnowledgeApproved":true}),
         json!({"scope":"typo"}),
         json!({"allowedChatIds":[PERSON]}),
     ] {
@@ -3013,6 +3040,98 @@ fn add_memory_saves_the_chosen_scope_without_an_edit_round_trip() {
         learning::applicable(v.memories(&a).unwrap(), PERSON, v.now()).len(),
         1
     );
+}
+
+#[test]
+fn global_knowledge_can_be_drafted_in_another_chat_but_cannot_bleed_into_unrelated_responses() {
+    for (text, related) in [
+        ("IR 漏洞由谁负责修复？", true),
+        ("下周例会安排在哪天？", false),
+    ] {
+        let (_dir, h, mut v) = setup();
+        let rule = "IR 漏洞由供应商负责修复。";
+        let args = json!({"chatId":GROUP,"category":"knowledge","text":rule,
+            "expiresAtMs":null,"scope":"global","allowedChatIds":[]});
+        let result = call(&mut v, "memory.save", args);
+        let row = &result["agent"]["memories"][0];
+        assert_eq!(row["globalKnowledgeApproved"], true);
+        assert_eq!(row["scope"], "global");
+        call(
+            &mut v,
+            "memory.save",
+            json!({"chatId":GROUP,"category":"knowledge",
+            "text":"Fire 系统权限由管理员分配。","expiresAtMs":null,"scope":"global","allowedChatIds":[]}),
+        );
+        let found = v
+            .task_memories(
+                &json!({"accountKey":row["accountKey"],"chatId":PERSON}),
+                "IR",
+            )
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["text"], rule);
+        h.push(answer("我核对一下。"));
+        h.feed(&mut v, incoming(PERSON, "om_question", text));
+        let data = parse(s(&h.requests.lock().unwrap()[0]["messages"][1]["content"])).unwrap();
+        assert_eq!(
+            items(&data["references"]).len(),
+            usize::from(related),
+            "{data}"
+        );
+        if related {
+            assert_eq!(
+                data["references"][0],
+                json!({"category":"knowledge","text":rule})
+            );
+        }
+        assert!(!data.to_string().contains("globalKnowledgeApproved"));
+        assert_eq!(h.writes(), 0);
+    }
+}
+
+#[test]
+fn a_scope_edit_keeps_citations_and_reclassification_drops_implicit_global_scope() {
+    let (_dir, h, mut v) = setup();
+    let a = v.active_key().unwrap();
+    let original = merged(
+        confirmed_row(&v, "rule", "规则　票据\n发票必须保存原件。"),
+        &json!({"category":"knowledge","kind":"fact","knowledgeType":"rule","verification":"verified"}),
+    );
+    v.save_memory(&original).unwrap();
+    let save = selected(
+        &original,
+        &["memoryId", "category", "text", "chatId", "expiresAtMs"],
+    );
+    call(
+        &mut v,
+        "memory.save",
+        merged(save.clone(), &json!({"scope":"global","allowedChatIds":[]})),
+    );
+    let shared = &v.memories(&a).unwrap()[0];
+    assert_eq!(shared["globalKnowledgeApproved"], true);
+    assert_eq!(shared["source"], original["source"]);
+    assert_eq!(shared["verification"], "verified");
+    assert_eq!(shared["allowedChatIds"], json!([PERSON]));
+    for category in ["preference", "knowledge"] {
+        call(
+            &mut v,
+            "memory.save",
+            merged(
+                save.clone(),
+                &json!({"category":category,"allowedChatIds":[PERSON]}),
+            ),
+        );
+        let scoped = &v.memories(&a).unwrap()[0];
+        assert_eq!(scoped["scope"], "chat");
+        assert!(scoped.get("globalKnowledgeApproved").is_none());
+        assert!(learning::applicable(v.memories(&a).unwrap(), GROUP, NOW).is_empty());
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":"rule","action":"global"}),
+        );
+    }
+    assert_eq!((h.count(), h.writes()), (0, 0));
 }
 
 #[test]

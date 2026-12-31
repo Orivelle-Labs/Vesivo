@@ -689,15 +689,20 @@ impl Service {
         // A general writing preference need not accompany every watch.
         // Include preferences only when relevant to this rule or message.
         let memories = learning::applicable(self.memories(a)?, c, self.now());
-        let key_terms = agent::terms(&input);
+        let key_terms = agent::knowledge_terms(&input);
         let mut ranked = memories
             .iter()
             .filter_map(|m| {
                 let t = s(&m["text"]).to_lowercase();
-                if m["category"] == "knowledge"
-                    && let Some(score) = agent::structured_score(&t, &key_terms)
-                {
-                    return (score > 0).then_some((score, m));
+                if m["category"] == "knowledge" {
+                    if let Some(score) = agent::knowledge_score(&t, &key_terms) {
+                        return (score > 0).then_some((score, m));
+                    }
+                    // Global availability is not a reason to attach a rule
+                    // to every watched group. Require a relevant subject.
+                    if m["scope"] == "global" {
+                        return None;
+                    }
                 }
                 let score = words.iter().filter(|w| t.contains(**w)).count();
                 (m["category"] == "knowledge" || score > 0).then_some((score, m))

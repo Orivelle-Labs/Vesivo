@@ -3,7 +3,7 @@ import { savedModelName } from '../model-state';
 import { memoryOrganizationBlock } from '../external-state';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryOrganizationRun } from '../../shared/agent';
-import { suggestionKinds, suggestionPairs } from '../memory';
+import { suggestionKind, suggestionKinds, suggestionPairs } from '../memory';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Icon from './Icon.vue';
 import Toggle from './Toggle.vue';
@@ -47,9 +47,9 @@ const MemoryOrganization=defineAsyncComponent({
  },
 });
 const pairs=computed(()=>suggestionPairs(client.snapshot?.agent.memorySuggestions??[],props.memories,client.now));
-const breakdown=computed(()=>suggestionKinds.map(({kind,label})=>{
- const count=pairs.value.filter(group=>group.kind===kind).length;
- return count?count+' 组'+label.slice(2):'';
+const breakdown=computed(()=>suggestionKinds.map(({kind,compact})=>{
+ const count=pairs.value.filter(group=>suggestionKind(group)===kind).length;
+ return count?count+' 组'+compact:'';
 }).filter(Boolean).join(' · '));
 function viewSuggestions(){
  if(!props.ready||!pairs.value.length||busy.value)return;

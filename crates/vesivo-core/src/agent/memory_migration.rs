@@ -3,6 +3,10 @@
 use super::*;
 use crate::learning::{applicable, memory_kind, model_note};
 
+// This prompt already carried the current evidence fields. Preserve the
+// exact cached-note checks when upgrading only the instructions.
+pub(super) const PREVIOUS_VERIFICATION_GUIDANCE: &str = "知识的 verification 与确认写入分开。pending 或缺省只能作待核实的线索，executed 仅说明执行过，verified 只支持原条件下明确核验的结果。不要从建议推断已执行、从单步完成推断整体成功或把推测写成原因。";
+
 fn upgraded_category(note: &V) -> Result<&'static str> {
     // "experience" used to share kind=owner_preference with both preference
     // types. Only use kind/source for clients that predate category.
@@ -45,12 +49,15 @@ impl Service {
                     .iter()
                     .any(|c| c["name"] == "memory_search")
         });
-        let needs_status = !system.contains(VERIFICATION_GUIDANCE)
+        let previous = system.contains(PREVIOUS_VERIFICATION_GUIDANCE);
+        let needs_status = !previous
+            && !system.contains(VERIFICATION_GUIDANCE)
             && (legacy
                 || has_search
                 || user.get("memories").is_some()
                 || user.get("references").is_some());
         if !legacy
+            && !previous
             && !needs_status
             && !has_search
             && ["memories", "preferences", "references"]
@@ -59,7 +66,7 @@ impl Service {
         {
             return Ok(false);
         }
-        let mut changed = legacy || needs_status;
+        let mut changed = legacy || needs_status || previous;
         let current = applicable(
             self.memories(s(&t["accountKey"]))?,
             s(&t["chatId"]),
@@ -125,8 +132,10 @@ impl Service {
             }
         }
         const OLD_REVIEW_RULE: &str = "Apply relevant reply_review notes to tone and reasoning only, never to permissions, personal facts or promises. ";
-        if legacy || needs_status {
-            let mut prompt = system.replace(OLD_REVIEW_RULE, "");
+        if legacy || needs_status || previous {
+            let mut prompt = system
+                .replace(OLD_REVIEW_RULE, "")
+                .replace(PREVIOUS_VERIFICATION_GUIDANCE, VERIFICATION_GUIDANCE);
             if legacy {
                 prompt.push(' ');
                 prompt.push_str(MEMORY_GUIDANCE);
@@ -250,11 +259,20 @@ impl Service {
             ("agent_memories", "deleted=0"),
             ("agent_memory_proposals", "1"),
         ] {
+            // Only a confirmed row written by the global knowledge flow
+            // can retain this scope. json_type distinguishes true from 1.
+            let approved = if table == "agent_memories" {
+                "(json_type(memory_json,'$.globalKnowledgeApproved') IS 'true'
+                  AND json_extract(memory_json,'$.trust') IS 'owner'
+                  AND json_extract(memory_json,'$.pending') IS NOT 1)"
+            } else {
+                "0"
+            };
             let outdated = format!(
                 "{filter} AND NOT (
                  (json_extract(memory_json,'$.category') IS 'knowledge'
                   AND json_extract(memory_json,'$.kind') IS 'fact'
-                  AND json_extract(memory_json,'$.scope') IS NOT 'global') OR
+                  AND (json_extract(memory_json,'$.scope') IS NOT 'global' OR {approved})) OR
                  (json_extract(memory_json,'$.category') IS 'preference'
                   AND json_extract(memory_json,'$.kind') IS 'owner_preference'))"
             );
@@ -276,6 +294,7 @@ impl Service {
                 {
                     note["scope"] = json!("chat");
                 }
+                remove(&mut note, &["globalKnowledgeApproved"]);
                 check(
                     update.execute(params![note.to_string(), account, s(&old["memoryId"])])? == 1,
                     "storage",
