@@ -384,7 +384,7 @@ impl Service {
                         t["status"] = json!("queued")
                     }
                     if yes(&t["localOnly"]) {
-                        remove(&mut t, &["extractionGeneration", "extractionObject"]);
+                        local_tasks::mark_edited(&mut t);
                         if !p["dueAtMs"].is_null() {
                             remove(&mut t, &["dueDay"]);
                         }
@@ -686,6 +686,10 @@ impl Service {
             "请在会话中管理关注。",
         )?;
         allow(t["extraction"].is_null(), "待办识别由自主代理自动处理。")?;
+        allow(
+            p["action"] != "complete" || t["participation"] != "confirm",
+            "请先确认是否加入待办。",
+        )?;
         allow(t["learning"].is_null(), "请在记忆中管理学习。")?;
         allow(
             t["review"].is_null() || t["status"] != "cancelled",

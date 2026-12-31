@@ -42,7 +42,7 @@ pub fn valid_local_task_change(p: &V) -> bool {
                         && s(&p["dueDay"]).len() == 10
                         && NaiveDate::parse_from_str(s(&p["dueDay"]), "%Y-%m-%d").is_ok())
         }
-        "complete" | "remove" | "reopen" | "pause" | "resume" => {
+        "accept" | "dismissProgress" | "complete" | "remove" | "reopen" | "pause" | "resume" => {
             exact(&["action", "taskId", "version"]) && reference(p)
         }
         "review" => {
@@ -67,6 +67,34 @@ pub fn valid_local_task_change(p: &V) -> bool {
         "undo" => exact(&["action", "changeId"]) && stable_id(&p["changeId"]),
         _ => false,
     }
+}
+
+pub(super) fn set_participation(t: &mut V, kind: &str) {
+    remove(t, &["beforeProgress"]);
+    t["participation"] = json!(kind);
+    t["reason"] = json!(match kind {
+        "confirm" => "请核对是否需要跟进",
+        "waiting" => "等待进展",
+        "watch" => "等待结论",
+        _ => "待跟进",
+    });
+}
+
+// A manual rewrite makes the item a regular personal task. Keep the original
+// conversation and its sources for review, but stop automatic updates.
+pub(super) fn mark_edited(t: &mut V) {
+    if !t["participation"].is_null() && t["status"] == "waiting_information" {
+        t["reason"] = json!("待跟进");
+    }
+    remove(
+        t,
+        &[
+            "participation",
+            "beforeProgress",
+            "extractionGeneration",
+            "extractionObject",
+        ],
+    );
 }
 
 struct Row {
@@ -124,22 +152,33 @@ impl Service {
                     .iter()
                     .rev()
                     .filter(|m| t["threadId"].is_null() || topic::same(t, m))
-                    .map(|m| selected(
-                        m,
-                        &[
-                            "messageId",
-                            "chatId",
-                            "threadId",
-                            "threadTitle",
-                            "source",
-                            "createTimeMs",
-                            "senderName",
-                            "text",
-                            "msgType",
-                            "deleted",
-                            "bodyDeleted"
-                        ]
-                    ))
+                    .map(|m| {
+                        let mut row = selected(
+                            m,
+                            &[
+                                "messageId",
+                                "chatId",
+                                "threadId",
+                                "threadTitle",
+                                "source",
+                                "createTimeMs",
+                                "senderName",
+                                "text",
+                                "msgType",
+                                "deleted",
+                                "bodyDeleted",
+                            ],
+                        );
+                        if t["localOnly"] == true
+                            && m["msgType"] == "post"
+                            && !yes(&m["deleted"])
+                            && !yes(&m["bodyDeleted"])
+                            && text(&m["richText"], 4000)
+                        {
+                            row["text"] = m["richText"].clone();
+                        }
+                        row
+                    })
                     .collect::<Vec<_>>()
             );
         }
@@ -197,7 +236,11 @@ impl Service {
                         "conflict", "这条待办已变化，请重新核对。")?;
                     let mut t = before.clone();
                     self.apply_local_change(&mut t, p, e)?;
-                    inc(&mut t, "informationVersion", 1);
+                    // Ignoring an observation leaves the owner's undertaking
+                    // untouched, including eligibility for later resolution.
+                    if p["action"]!="dismissProgress" {
+                        inc(&mut t, "informationVersion", 1);
+                    }
                     t["updatedAtMs"] = json!(self.now());
                     (Some(before), t)
                 };
@@ -232,6 +275,16 @@ impl Service {
     fn apply_local_change(&self, t: &mut V, p: &V, e: &V) -> Result<()> {
         let action = s(&p["action"]);
         let allowed = match action {
+            "dismissProgress" => {
+                t["status"] == "waiting_information"
+                    && t["participation"] == "progress"
+                    && one_of(&t["beforeProgress"], &["action", "waiting", "watch"])
+                    && !items(&t["contextMessageIds"]).is_empty()
+            }
+            "accept" => {
+                t["status"] == "waiting_information"
+                    && one_of(&t["participation"], &["confirm", "progress"])
+            }
             "reopen" => t["status"] == "completed",
             "resume" => t["status"] == "paused",
             "pause" => t["status"] == "waiting_information",
@@ -239,12 +292,23 @@ impl Service {
         };
         check(allowed, "conflict", "待办状态已变化。")?;
         match action {
+            "accept" => {
+                // The caller increments informationVersion, so this is now an
+                // owner-managed action. Preserve its date and source binding.
+                set_participation(t, "action");
+            }
+            "dismissProgress" => {
+                let kind = t["beforeProgress"].clone();
+                set_participation(t, s(&kind));
+                t["contextMessageIds"].as_array_mut().unwrap().pop();
+                remove(t, &["lastProgress"]);
+            }
             "edit" => {
                 extend(t, selected(p, &["title", "note", "dueAtMs", "dueDay"]));
-                // Owner edits must survive subsequent model observations.
-                remove(t, &["extractionGeneration", "extractionObject"]);
+                mark_edited(t);
             }
             "complete" => {
+                allow(t["participation"] != "confirm", "请先确认是否加入待办。")?;
                 let summary = "本人已确认业务完成。";
                 extend(
                     t,
@@ -259,6 +323,7 @@ impl Service {
             "resume" | "reopen" => {
                 if action == "reopen" {
                     t["result"] = V::Null;
+                    remove(t, &["participation", "beforeProgress"]);
                 }
                 extend(t, json!({"status":"waiting_information","reason":"待跟进"}));
                 remove(t, &["pauseSource"]);
