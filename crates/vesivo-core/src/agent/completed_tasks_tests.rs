@@ -9,6 +9,65 @@ fn finish(v: &mut Service, id: &V) -> V {
 }
 
 #[test]
+fn completed_deletion_crosses_only_empty_read_progress_and_keeps_the_confirmed_list_version() {
+    for case in ["empty", "message", "write", "reopen", "stale-list"] {
+        let (_root, h, mut v) = setup();
+        let id = change(&mut v, create())["taskId"].clone();
+        finish(&mut v, &id);
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        let version = v.agent.work_version.get();
+        let shown = v.revision().unwrap();
+        let click = json!({"method":DELETE,"requestId":v.id(),"expectedRevision":shown,
+            "params":{"workVersion":if case == "stale-list" {version-1} else {version},"taskIds":[id]}});
+        for i in 0..2 {
+            h.advance(31_000);
+            if case == "message" && i == 0 {
+                let mut message = incoming(PERSON, "om_arrived", "另一项工作");
+                message["createTimeMs"] = json!(h.now() - 100);
+                h.incoming.lock().unwrap().push(message);
+            }
+            v.read_window(s(&grant), PERSON).unwrap();
+            if i == 0 {
+                match case {
+                    "write" => {
+                        call(
+                            &mut v,
+                            "preferences.save",
+                            json!({"appearance":"dark","defaultMarker":true}),
+                        );
+                    }
+                    "reopen" => {
+                        let reopened = command(&row(&mut v, &id), "reopen");
+                        change(&mut v, reopened);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(v.revision().unwrap() > shown);
+        assert_eq!(v.agent.work_version.get() == version, case != "reopen");
+        let reply = v.handle(&click, false);
+        assert_eq!(reply["ok"], case == "empty", "{case}: {}", reply["error"]);
+        match case {
+            "empty" => {
+                assert_eq!(reply["data"]["taskChange"]["deletedTaskIds"], json!([id]));
+                assert_eq!(v.handle(&click, false)["duplicate"], true);
+            }
+            "stale-list" => {
+                assert!(reply["error"]["code"].is_null());
+                assert_eq!(
+                    reply["error"]["message"],
+                    "已完成任务已变化，请重新核对后再删除。"
+                );
+            }
+            _ => assert_eq!(reply["error"]["code"], "stale_revision"),
+        }
+        assert_eq!(v.agent_task(s(&id)).unwrap().is_null(), case == "empty");
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+}
+
+#[test]
 fn deletion_is_explicit_local_idempotent_and_permanent() {
     let (root, h, mut v) = setup();
     let mut source = incoming(PERSON, "om_remove", "原会话保留");

@@ -63,7 +63,9 @@ function snapshot() {
   state.agent.tasks=work.slice(0,100).map(listProjection);
   state.data.workCount=work.length;
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
-  return structuredClone(state);
+  const snapshot=structuredClone(state);
+  if (!work.length) delete snapshot.agent.workVersion;
+  return snapshot;
 }
 let undo, held, changed, completing, conflictingTask, rejectDelete=false, next=0;
 const mutations=[], reads=[], faults=[];
@@ -106,7 +108,16 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
     assert.equal(targets.length,ids.size);
     assert.ok(targets.every(t=>t.status==='completed' && !t.bodyDeleted));
     if (rejectDelete) {
+      const reason=rejectDelete;
       rejectDelete=false;
+      if (reason!=='domain') {
+        if (reason==='expired' || reason==='edited') state.data.bodyCount--;
+        if (reason==='inbox') state.data.bodyCount++;
+        if (reason==='relogin') state.connection.sessionId='session-c';
+        if (reason==='changed') state.agent.workVersion++;
+        if (reason==='changed' || reason==='edited') targets[0].title+='（已更新）';
+        return {ok:false,requestId,revision:++state.revision,error:{kind:'conflict',code:'stale_revision',message:'状态已变化，请刷新后再确认。'}};
+      }
       return {ok:false,requestId,revision,error:{kind:'conflict',message:'已完成任务已变化，请重新核对后再删除。'}};
     }
     work.splice(0,work.length,...work.filter(t=>!ids.has(t.taskId)));
@@ -506,7 +517,7 @@ try {
   await delegationFlow({page,state,work,mutations,push,at,el,button,click,tab,shot,dialog,
     rejectNextConfirmation:id=>{conflictingTask=id;}});
   await completedTaskFlow({page,state,work,mutations,push,el,button,click,tab,shot,dialog,search,
-    rejectNextDelete:()=>{rejectDelete=true;}});
+    rejectNextDelete:(reason='domain')=>{rejectDelete=reason;}});
   await tab('todo');
   await click('查看 整理并发送项目周报');
   await click('编辑',el('.foot'));
@@ -519,8 +530,35 @@ try {
   work=[];state.agent.workVersion++;state.data.bodyCount=0;
   await push();await dialog.waitFor({state:'hidden'});
   await page.getByText('暂无任务',{exact:true}).waitFor();
+  assert.equal(await el('[data-tab="todo"]').getAttribute('aria-pressed'),'true');
   assert.ok(!(await page.locator('body').innerText()).includes(original));
   assert.equal(await el('.snack').count(),0);
+  work.push(task('last','最后一项已完成',2,'',null,{status:'completed'}));
+  state.agent.workVersion++;await push();
+  await tab('done');
+  await click('查看 最后一项已完成');
+  await click('删除任务');
+  const beforeLogin=mutations.length;
+  rejectDelete='relogin';
+  await click('确认删除',dialog);
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await el('[data-tab="todo"]').getAttribute('aria-pressed'),'true','a new session resets the workspace');
+  assert.equal(await el('.vs-error-banner').count(),0,'stale confirmation feedback must not leak into the new session');
+  assert.equal(mutations.length,beforeLogin+1);
+  assert.equal(work.length,1);
+  await tab('done');
+  await click('查看 最后一项已完成');
+  await click('删除任务');
+  const lastDelete=mutations.length;
+  rejectDelete='inbox';
+  await click('确认删除',dialog);
+  await dialog.waitFor({state:'hidden'});
+  await page.getByText('暂无任务',{exact:true}).waitFor();
+  assert.equal(await el('[data-tab="done"]').getAttribute('aria-pressed'),'true');
+  assert.equal(work.length,0);
+  assert.equal(mutations.length,lastDelete+2);
+  assert.deepEqual(mutations.at(-1),mutations.at(-2));
+  assert.deepEqual(mutations.at(-1).taskIds,['last']);
   assert.deepEqual(faults,[]);
   console.log('Task workspace passed',JSON.stringify({mutations:mutations.length,reads:reads.length}));
 } catch(e) {
