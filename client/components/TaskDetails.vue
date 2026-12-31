@@ -156,7 +156,7 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
     <div v-if="reply" class="foot">
       <button type="button" class="textbtn sub" :disabled="locked || !card?.canDecide" @click="card?.decline()">不发送</button>
       <span class="grow"></span>
-      <button type="button" class="btn primary" :disabled="locked || !card?.canDecide || !card?.enabled" @click="card?.show()"><Icon name="send"/>确认发送</button>
+      <button type="button" class="btn primary" :disabled="locked || !card?.canDecide || !card?.canApprove" @click="card?.show()"><Icon name="send"/>确认发送</button>
     </div>
     <div v-else-if="done" class="foot">
       <button class="textbtn delete-task" type="button" :disabled="locked" @click="emit('delete')"><Icon name="trash"/>删除任务</button>

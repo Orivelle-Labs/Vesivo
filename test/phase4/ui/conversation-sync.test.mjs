@@ -11,6 +11,7 @@ import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
 import * as agent from '../../../client/agent.ts';
 import * as modelState from '../../../client/model-state.ts';
+import { replyGrantIssue } from '../../../client/external-state.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
 import { useGrowingTextarea } from '../../../client/composables/useGrowingTextarea.ts';
@@ -449,7 +450,7 @@ test('global model review dispatches only after a current explicit confirmation,
   const component=name=>componentScript(parse(readFileSync(new URL('../../../client/components/'+name+'.vue',import.meta.url),'utf8')).descriptor,{
     vue:Vue,'vue-router':{useRouter:()=>({push:path=>routes.push(path)})},
     '../stores/client':{useClientStore:()=>client},'../conversations':conversations,'../model-state':modelState,
-    '../components/ChoiceMenu.vue':stub,'./Modal.vue':stub,'./Toggle.vue':stub,
+    '../external-state':{replyGrantIssue},'../components/ChoiceMenu.vue':stub,'./Modal.vue':stub,'./Toggle.vue':stub,
   });
   const action=component('ModelReviewAction'), dialog=component('AgentDialog');
   const open=()=>action.setup({item:client.queue.decisions[0]},{expose(){}}).open();
@@ -492,6 +493,9 @@ test('global model review dispatches only after a current explicit confirmation,
 
 function timedReplyFixture(t) {
   const {client,initial,chatId,draft}=replyFixture(t);
+  initial.connection.grantedCapabilities=['reply'];
+  initial.connection.scopeGranted.push('im:message.send_as_user');
+  initial.connection.sendAvailable=false;
   const policy=initial.agent.policies[0];
   policy.takenOver=initial.chats[0].takenOver=false;
   const args={chatId,parentMessageId:'om_approve',text:'待核对'};
@@ -505,6 +509,34 @@ function timedReplyFixture(t) {
   client.snapshot=initial;
   return {client,initial,expiresAtMs,a};
 }
+
+test('text approval checks the latest grant before IPC even when another send is available',async t=>{
+  const {client,initial,a}=timedReplyFixture(t);
+  const calls=[];
+  mockIPC((_,{request})=>{
+    calls.push(request.params);
+    return {requestId:request.requestId,ok:true,revision:client.snapshot.revision,data:{}};
+  });
+  const decide=(decision,approvalId=a.approvalId)=>client.call('approvals.decide',{approvalId,decision});
+  const revoked=structuredClone(initial);
+  revoked.connection.grantedCapabilities=[];
+  revoked.connection.sendAvailable=true;
+  revoked.agent.approvals.push({...a,approvalId:'react',toolName:'messages_react'},
+    {...a,approvalId:'calendar',toolName:'calendar_create'});
+  client.snapshot=revoked;
+  await decide('approve');
+  assert.deepEqual(calls,[]);
+  assert.match(client.error,/发送权限/);
+  for (const decision of ['reject','rewrite','recheck']) await decide(decision);
+  await decide('approve','react');
+  await decide('approve','calendar');
+  client.snapshot=initial;
+  await decide('approve');
+  assert.deepEqual(calls.map(p=>[p.approvalId,p.decision]),[
+    ['approval','reject'],['approval','rewrite'],['approval','recheck'],
+    ['react','approve'],['calendar','approve'],['approval','approve'],
+  ]);
+});
 
 function holdRequests() {
   const requests=[];

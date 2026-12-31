@@ -126,7 +126,11 @@ function archivedMemoryParams(params) {
   return {...params,category:params.category==='preference'?'habit':'knowledge'};
 }
 const nativeView = snapshot => {
-  const view={...snapshot,model:fixtureModel,
+  // The archived service predates the native verified capability projection.
+  const connection={...snapshot.connection};
+  if (connection.identityState==='verified')
+    connection.grantedCapabilities=connection.scopeGranted.includes('im:message.send_as_user')?['reply']:[];
+  const view={...snapshot,connection,model:fixtureModel,
     data:{...snapshot.data,...reviewVersions,bodyCount:snapshot.data.bodyCount+Number(showRichMessages && restoredCard)+Number(showRichMessages && restoredQuote)},
     agent:{...snapshot.agent,handledRevision,memoryOrganization,tasks:snapshot.agent.tasks.map(withMarker),
       learning:{...snapshot.agent.learning,...weeklySettings}},chats:snapshot.chats.map(c=>

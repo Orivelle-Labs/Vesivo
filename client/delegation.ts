@@ -1,7 +1,7 @@
 import type { AgentTask, Delegation, DelegationStage } from '../shared/agent';
 import type { ClientSnapshot, DelegationRequest } from '../shared/ipc';
 import { ownerHandles } from './conversations.ts';
-import { canRunAgent, externalActionBlock } from './external-state.ts';
+import { canRunAgent, delegationActionBlock, externalActionBlock } from './external-state.ts';
 import { actionLabels, legacyReplyFooter, withinTextLimit } from './agent.ts';
 import { contactLabels } from './communication.ts';
 
@@ -77,7 +77,7 @@ export function resourceTaskOptions(snapshot:ClientSnapshot|null,now:number) {
 
 export function assistanceOptions(snapshot:ClientSnapshot|null,task:AgentTask,now:number) {
   const plan=task.delegation;
-  if (!snapshot?.connection.sendAvailable || plan?.stage!=='decision' || !plan.canSelectContact) return [];
+  if (!snapshot || plan?.stage!=='decision' || !plan.canSelectContact || delegationActionBlock(snapshot,true)) return [];
   const contacts=new Set([task.chatId,plan.originChatId,...(plan.contacts ?? []).map(c=>c.chatId)]);
   const policies=new Map(snapshot.agent.policies.map(p=>[p.chatId,p]));
   const chats=delegationChats(snapshot,now);

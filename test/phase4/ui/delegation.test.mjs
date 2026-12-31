@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmationIssue, delegationChats, delegationLabels, delegationReason, planIssue, recheckIssue, reminderSummary,
+import { assistanceOptions, confirmationIssue, delegationChats, delegationLabels, delegationReason, planIssue, recheckIssue, reminderSummary,
   resourceTaskOptions } from '../../../client/delegation.ts';
 import { taskLists, taskTab } from '../../../client/tasks.ts';
 import { externalActionBlock } from '../../../client/external-state.ts';
@@ -13,13 +13,14 @@ const task=(stage='first')=>({taskId,chatId,informationVersion:4,status:'waiting
 const mutation=params=>({method:'tasks.delegate',params});
 function state() {
   return {
-    connection:{profile,identityState:'verified',independentStorageAccepted:true,readReady:true,sendAvailable:true},
+    connection:{profile,identityState:'verified',independentStorageAccepted:true,readReady:true,
+      scopeGranted:['im:message.send_as_user'],grantedCapabilities:['reply'],sendAvailable:false},
     runtime:{externalProfile:{profile,state:'ready'},paused:false,sleeping:false},
     model:{protocol:'openai-responses',ready:true,keyConfigured:true,fingerprint:'model'},
     data:{bodyCount:1},
     chats:[{chatId,selected:true,selectable:true,decision:'allowed'}],
     readGrants:[{grantId:'read',decision:'allowed',chatIds:[chatId]}],
-    agent:{enabled:true,tasks:[task()],replySettings:{delivery:'auto'},policies:[
+    agent:{enabled:true,tasks:[task()],approvals:[],replySettings:{delivery:'review'},policies:[
       {chatId,readGrantId:'read',enabled:true,modelConsent:true,modelFingerprint:'model',actions:['reply']},
     ]},
   };
@@ -98,14 +99,53 @@ test('first, follow and expanded-audience confirmations require an editable body
       s.agent.policies[0].takenOver=true;
       assert.match(confirmationIssue(s,t,'核对排期',now),/接管/);
       s.agent.policies[0].takenOver=false;
-      s.connection.sendAvailable=false;
-      assert.ok(confirmationIssue(s,t,'核对排期',now));
-      assert.equal(confirmationIssue(s,task('observe'),'',now),'');
-      s.connection.sendAvailable=true;
+      s.agent.policies[0].actions=[];
+      assert.match(confirmationIssue(s,t,'核对排期',now),/会话回复权限/);
+      s.agent.policies[0].actions=['reply'];
     }
   }
   for (const invalid of [task('unknown'),task('paused'),task('manual'),{...task(),informationVersion:undefined},
     {...task(),status:'completed'},{...task(),bodyDeleted:true}]) assert.ok(confirmationIssue(state(),invalid,'消息',now));
+});
+
+test('only a verified reply grant allows a text confirmation, regardless of current dispatch availability',()=>{
+  const s=state();
+  for (const sendAvailable of [false,true]) {
+    s.connection.sendAvailable=sendAvailable;
+    for (const grantedCapabilities of [['reply'],['calendar_create'],undefined]) {
+      s.connection.grantedCapabilities=grantedCapabilities;
+      const expected=grantedCapabilities?.includes('reply')?'':'请先在飞书连接中补充发送权限。';
+      for (const stage of ['first','follow','expand']) {
+        assert.equal(confirmationIssue(s,task(stage),'请核对排期',now),expected);
+      }
+      assert.equal(planIssue(s,{chatId},now),'');
+      assert.equal(confirmationIssue(s,task('observe'),'',now),'');
+      assert.equal(externalActionBlock(s,'tasks.delegate',{action:'answer',taskId,version:4,note:'继续观察'}),null);
+    }
+  }
+});
+
+test('a helper needs a reply grant and an eligible conversation even before the first approved send',()=>{
+  const s=state(), t=task('decision');
+  t.chatId='oc_original';
+  t.delegation.canSelectContact=true;
+  s.chats[0].name='项目组';
+  const answer={action:'answer',taskId,version:4,note:'一起核对',chatId};
+  assert.deepEqual(assistanceOptions(s,t,now).map(c=>c.value),[chatId]);
+  assert.equal(externalActionBlock(s,'tasks.delegate',answer),null);
+  for (const change of [
+    s=>s.agent.policies[0].takenOver=true, s=>s.agent.policies[0].actions=[],
+    s=>s.readGrants[0].decision='revoked', s=>s.connection.identityState='unverified',
+    s=>s.runtime.paused=true, s=>s.runtime.sleeping=true, s=>s.agent.enabled=false, s=>s.model.ready=false,
+  ]) {
+    const changed=structuredClone(s);
+    change(changed);
+    assert.deepEqual(assistanceOptions(changed,t,now),[]);
+  }
+  s.connection.grantedCapabilities=[];
+  s.connection.sendAvailable=true;
+  assert.deepEqual(assistanceOptions(s,t,now),[]);
+  assert.match(externalActionBlock(s,'tasks.delegate',answer),/发送权限/);
 });
 
 test('offline or paused agents may still decline, cancel and record personal handoff without allowing new deliveries',()=>{
@@ -119,7 +159,7 @@ test('offline or paused agents may still decline, cancel and record personal han
 
 test('reconciliation requires a usable receipt, an active agent and the original conversation policy, without a new message send',()=>{
   const s=state(), t={...task('unknown'),status:'unknown'};
-  s.connection.sendAvailable=false;
+  s.connection.grantedCapabilities=[];
   s.readGrants[0].collectionPaused=true;
   assert.equal(recheckIssue(s,t,now),'');
   s.agent.policies[0].revoked=true;
