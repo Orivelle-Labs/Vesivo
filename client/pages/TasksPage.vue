@@ -306,13 +306,14 @@ function review(entries:ReviewDecision[]) {
   const removed = entries.filter(e=>e.choice==='remove').length;
   void saveLocal({action:'review',entries},'已移出 '+removed+' 条，保留 '+(entries.length-removed)+' 条');
 }
-type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive'|'accept';
+type Action = 'pause'|'resume'|'remove'|'reopen'|'complete'|'archive'|'accept'|'dismissProgress';
 async function action(task:AgentTask,name:Action,confirmed=false) {
   if (taskLocked(task) || changed(task)) return;
-  if (name==='accept' || name==='remove' && participationReview(task)) {
+  if (name==='accept' || name==='dismissProgress' || name==='remove' && participationReview(task)) {
     if (!task.localOnly || !task.localVersion || !participationReview(task)) return;
-    return saveLocal({taskId:task.taskId,version:task.localVersion,action:name},
-      name==='accept'?'已加入待办':'已忽略，群聊原文已保留');
+    if (name==='remove' && task.participation!=='confirm' || name==='dismissProgress' && task.participation!=='progress') return;
+    const message={accept:'已加入待办',dismissProgress:'已忽略进展，继续跟进原事项',remove:'已忽略建议，群聊原文已保留'};
+    return saveLocal({taskId:task.taskId,version:task.localVersion,action:name},message[name]);
   }
   if (!confirmed && (name==='remove' || name==='archive' || (name==='complete' && !task.localVersion))) {
     confirm.value={task,action:name};return;

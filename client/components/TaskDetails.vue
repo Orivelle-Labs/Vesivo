@@ -12,7 +12,7 @@ import ResultView from './ResultView.vue';
 import TaskMessages from './TaskMessages.vue';
 
 const props = defineProps<{selected:AgentTask; room:string; today:string; locked:boolean}>();
-const emit = defineEmits<{back:[];edit:[];delegate:[];delete:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'|'accept'] }>();
+const emit = defineEmits<{back:[];edit:[];delegate:[];delete:[];action:[name:'pause'|'resume'|'remove'|'reopen'|'complete'|'accept'|'dismissProgress'] }>();
 const client = useClientStore();
 const chat = computed(()=>client.snapshot?.chats.find(c=>c.chatId===props.selected.chatId));
 const question = computed(()=>props.selected.status==='waiting_owner' && !props.selected.bodyDeleted && !props.selected.localOnly
@@ -172,7 +172,9 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
       <button v-if="selected.localVersion" class="btn" type="button" :disabled="locked" @click="emit('action','reopen')"><Icon name="refresh"/>重新打开</button>
     </div>
     <div v-else-if="review && selected.localOnly" class="foot participation">
-      <button type="button" class="textbtn sub" :disabled="locked" title="移出这项提醒，保留群聊原文" @click="emit('action','remove')">忽略</button>
+      <button v-if="selected.participation==='progress'" type="button" class="textbtn sub" :disabled="locked"
+        title="仅忽略这条进展，继续跟进原事项" @click="emit('action','dismissProgress')">忽略进展</button>
+      <button v-else type="button" class="textbtn sub" :disabled="locked" title="忽略建议，保留群聊原文" @click="emit('action','remove')">忽略</button>
       <span class="grow"></span>
       <button v-if="canEdit" class="btn" type="button" :disabled="locked" title="编辑并加入待办" @click="emit('edit')">编辑</button>
       <button v-if="selected.participation==='progress'" class="btn" type="button" :disabled="locked" @click="emit('action','complete')">标记完成</button>

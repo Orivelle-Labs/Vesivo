@@ -98,7 +98,8 @@ export async function participationFlow({page,state,task,getWork,at,mutations,pu
   await read(wait.title);
   const current=find(wait.taskId);
   const text='已经修复导出功能，测试环境可以复测了。';
-  Object.assign(current,{participation:'progress',lastProgress:text,localVersion:'b'.repeat(64),updatedAtMs:at(13)});
+  const version='b'.repeat(64);
+  Object.assign(current,{beforeProgress:current.participation,participation:'progress',lastProgress:text,localVersion:version,updatedAtMs:at(13)});
   current.contextMessageIds.push('fix');
   current.sourceMessages.push({chatId:current.chatId,messageId:'fix',source:'peer',senderName:'陈清',text,createTimeMs:at(13)});
   await update();
@@ -122,10 +123,30 @@ export async function participationFlow({page,state,task,getWork,at,mutations,pu
   await capture('progress-narrow');
   await page.setViewportSize({width:320,height:720});
   await capture('progress-small');
+  assert.equal(await button('忽略',footer).count(),0);
+  await click('忽略进展',footer);
+  await pill('等待进展');
+  assert.deepEqual(mutations.at(-1),{method:'tasks.local',action:'dismissProgress',taskId:wait.taskId,version});
+  assert.equal(find(wait.taskId).status,'waiting_information');
+  assert.equal(find(wait.taskId).dueAtMs,wait.dueAtMs);
+  assert.equal(getWork().length,4);
+  await page.getByText(wait.instruction,{exact:true}).waitFor();
+  assert.equal(await page.getByText(text,{exact:true}).count(),0);
+  await aligned('dismissed-small');
+  await shot('participation-dismissed-small');
+  await page.setViewportSize({width:1248,height:868});
+  await expectCount(4,0);
+  await aligned('dismissed');
+  await shot('participation-dismissed');
+  await undoLast();
+  await expectCount(3,1);
+  await pill('有新进展');
+  await page.getByText(text,{exact:true}).waitFor();
+  await read(wait.title);
   await page.setViewportSize({width:390,height:844});
   await click('加入待办',footer);
   await pill('待我处理');
-  assert.deepEqual(mutations.at(-1),{method:'tasks.local',action:'accept',taskId:wait.taskId,version:current.localVersion});
+  assert.deepEqual(mutations.at(-1),{method:'tasks.local',action:'accept',taskId:wait.taskId,version});
   await page.setViewportSize({width:320,height:720});
   assert.equal(await button('交给青雀',footer).count(),1);
   await aligned('accepted-small');
@@ -137,7 +158,7 @@ export async function participationFlow({page,state,task,getWork,at,mutations,pu
   assert.equal(find(wait.taskId).status,'completed');
   assert.equal(getWork().length,4);
   assert.deepEqual(mutations.slice(start).map(m=>m.method==='tasks.local' && m.action),
-    ['pause','resume','remove','undo','accept','undo','edit','accept','undo','complete']);
+    ['pause','resume','remove','undo','accept','undo','edit','dismissProgress','undo','accept','undo','complete']);
 
   async function expectCountFiltered() {
     await el('[data-tab="todo"] b').getByText('0',{exact:true}).waitFor();

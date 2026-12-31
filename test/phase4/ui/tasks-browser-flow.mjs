@@ -158,6 +158,15 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
         } else if (p.action==='accept') {
           assert.ok(t.localOnly && t.status==='waiting_information' && ['confirm','progress'].includes(t.participation));
           t.participation='action';
+        } else if (p.action==='dismissProgress') {
+          assert.ok(t.localOnly && t.status==='waiting_information' && t.participation==='progress');
+          t.participation=t.beforeProgress;
+          delete t.beforeProgress;
+          delete t.lastProgress;
+          t.contextMessageIds.pop();
+          t.sourceMessages.pop();
+          t.localVersion='c'.repeat(64);
+          t.updatedAtMs=at(13,1);
         } else t.status=({complete:'completed',remove:'cancelled',reopen:'waiting_information',pause:'paused',resume:'waiting_information'})[p.action];
         if (p.action==='reopen') t.result=null;
       }
