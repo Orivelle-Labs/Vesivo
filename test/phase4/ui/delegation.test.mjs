@@ -108,6 +108,15 @@ test('first, follow and expanded-audience confirmations require an editable body
     {...task(),status:'completed'},{...task(),bodyDeleted:true}]) assert.ok(confirmationIssue(state(),invalid,'消息',now));
 });
 
+test('stale initial and observe plans require regeneration, confirmed reviews keep their own refresh action',()=>{
+  for (const stage of ['first','observe','follow','expand']) {
+    const t=task(stage);
+    t.delegation.needsRefresh=true;
+    t.delegation.confirmed=stage==='follow' || stage==='expand';
+    assert.match(confirmationIssue(state(),t,'核对排期',now),t.delegation.confirmed?/重新核对/:/重新生成计划/);
+  }
+});
+
 test('only a verified reply grant allows a text confirmation, regardless of current dispatch availability',()=>{
   const s=state();
   for (const sendAvailable of [false,true]) {

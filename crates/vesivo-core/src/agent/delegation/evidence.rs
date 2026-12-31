@@ -326,10 +326,12 @@ impl Service {
         if can_select_contact(t) {
             t["delegation"]["canSelectContact"] = json!(true);
         }
-        if yes(&t["delegation"]["confirmed"])
-            && t["status"] == "waiting_owner"
-            && one_of(&t["delegation"]["stage"], &["first", "follow", "expand"])
-            && (t["delegation"]["draft"].is_null()
+        // A first proposal can go stale without a task version change. Show
+        // the same check as confirm, including plans that only observe.
+        let stage = &t["delegation"]["stage"];
+        if t["status"] == "waiting_owner"
+            && one_of(stage, &["first", "observe", "follow", "expand"])
+            && (stage != "observe" && t["delegation"]["draft"].is_null()
                 || detail
                     && (!self.delegation_target_valid(t).unwrap_or(false)
                         || !self.delegation_history_valid(t).unwrap_or(false)))

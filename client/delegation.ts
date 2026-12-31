@@ -117,7 +117,9 @@ export function confirmationIssue(snapshot:ClientSnapshot|null, task:AgentTask, 
   const version=task.informationVersion, stage=task.delegation?.stage;
   if (version==null || task.status!=='waiting_owner' || task.bodyDeleted || !stage || !['first','follow','expand','observe'].includes(stage))
     return '委托已变化，请重新核对。';
-  if (needsRefresh) return '相关会话有变化，请重新核对后再发送。';
+  if (needsRefresh) return task.delegation?.confirmed
+    ? '相关会话有变化，请重新核对后再发送。'
+    : '相关会话或消息已变化，请重新生成计划。';
   const blocked=externalActionBlock(snapshot,'tasks.delegate',{action:'confirm',taskId:task.taskId,version,...(stage==='observe'?{}:{text})});
   if (blocked) return blocked;
   const chat=delegationChats(snapshot,now).find(c=>c.chatId===task.chatId);

@@ -96,6 +96,86 @@ fn follow() -> V {
 }
 
 #[test]
+fn confirm_across_empty_reads_keeps_the_review_and_dispatches_once() {
+    let (_d, h, mut v) = fixture();
+    let id = plan(&mut v, &h, PERSON, suggestion("notify"));
+    let version = todo(&v, &id)["informationVersion"].clone();
+    let seen = v.revision().unwrap();
+    let r = json!({"requestId":v.id(),"method":"tasks.delegate","expectedRevision":seen,
+        "params":{"action":"confirm","taskId":id,"version":version,"text":DRAFT}});
+    let grant = v.grants().unwrap()[0]["grantId"].clone();
+    for chat in [PERSON, GROUP] {
+        h.advance(31_000);
+        v.read_window(s(&grant), chat).unwrap();
+    }
+    assert!(v.only_read_progress(seen, v.revision().unwrap()));
+    let result = v.handle(&r, false);
+    assert_eq!(result["ok"], true, "{}", result["error"]);
+    assert_eq!(v.handle(&r, false)["duplicate"], true);
+    assert_eq!(
+        request(&mut v, "tasks.delegate", r["params"].clone())["ok"],
+        false
+    );
+    assert_eq!(h.writes(), 0);
+    v.agent_tick().unwrap();
+    assert_eq!(h.writes(), 1);
+}
+
+#[test]
+fn stale_initial_review_reopens_the_same_task_for_explicit_replanning() {
+    for observe in [false, true] {
+        let (_d, h, mut v) = fixture();
+        let mut proposed = suggestion("track");
+        let mut fields = json!({"text":DRAFT});
+        if observe {
+            remove(&mut proposed, &["draft"]);
+            proposed["stage"] = json!("observe");
+            fields = json!({});
+        }
+        let id = plan(&mut v, &h, GROUP, proposed.clone());
+        let initial = detail(&mut v, &id);
+        assert!(!yes(&initial["delegation"]["needsRefresh"]));
+        let p = merged(
+            json!({"taskId":id,"version":initial["informationVersion"],"action":"confirm"}),
+            &fields,
+        );
+        let r = json!({"requestId":v.id(),"method":"tasks.delegate","expectedRevision":v.revision().unwrap(),"params":p});
+        h.feed(
+            &mut v,
+            incoming(GROUP, "om_change", "支付改造提测日期有变。"),
+        );
+        let grant = v.grants().unwrap()[0]["grantId"].clone();
+        h.advance(31_000);
+        v.read_window(s(&grant), GROUP).unwrap();
+        assert_eq!(v.handle(&r, false)["error"]["code"], "stale_revision");
+        let refused = request(&mut v, "tasks.delegate", p.clone());
+        assert_eq!(
+            refused["error"]["message"],
+            "相关会话或消息已变化，请重新生成计划。"
+        );
+        let reopened = call(
+            &mut v,
+            "tasks.delegate",
+            json!({"action":"plan","instruction":INSTRUCTION,"chatId":GROUP}),
+        );
+        assert_eq!(reopened["taskChange"], json!({"taskId":id,"existing":true}));
+        assert_eq!(detail(&mut v, &id)["delegation"]["needsRefresh"], true);
+        assert_eq!((h.writes(), h.count()), (0, 1));
+
+        respond(&h, proposed);
+        change(&mut v, &id, "plan", json!({"instruction":INSTRUCTION}));
+        let fresh = detail(&mut v, &id);
+        assert_eq!(fresh["chatId"], GROUP);
+        assert!(!yes(&fresh["delegation"]["needsRefresh"]));
+        assert_eq!(request(&mut v, "tasks.delegate", p)["ok"], false);
+        assert_eq!((h.writes(), h.count()), (0, 2));
+        change(&mut v, &id, "confirm", fields);
+        v.agent_tick().unwrap();
+        assert_eq!(h.writes(), usize::from(!observe));
+    }
+}
+
+#[test]
 fn first_manual_confirmation_uses_the_current_grant_before_any_send_is_available() {
     let (_d, h, mut v) = fixture();
     let id = plan(&mut v, &h, PERSON, suggestion("notify"));

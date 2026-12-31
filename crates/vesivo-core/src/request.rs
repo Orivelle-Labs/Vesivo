@@ -62,7 +62,9 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         "chats.update" if matches!(s(&params["decision"]), "denied" | "revoked") => Collector,
         "tasks.control" if action == "complete" => Collector,
         "tasks.delegate" => match action {
-            "plan" | "dismiss" | "pause" | "cancel" | "decline" => Collector,
+            // Confirmation still checks the reviewed task version, recipient,
+            // permissions and message evidence before reserving a send.
+            "plan" | "confirm" | "dismiss" | "pause" | "cancel" | "decline" => Collector,
             _ => Exact,
         },
         "agent.focusManage" if action == "remove" => Collector,

@@ -30,7 +30,7 @@ export function delegationMutation({state,work,task,agent,request:r,receipt}) {
     t.chatId=r.chatId || person;
     t.instruction=r.instruction;
     advance(t,r.suggestionId?'clarify':r.messageId==='om-release'?'first':r.taskId && r.chatId===original && !r.messageId?'observe':'planning',
-      {kind:'ask',plan:'等待主管明确答复。今天 15:00 核对最新进展。',candidates,confirmed:false,...(r.messageId==='om-release'?{draft:'周五发布安排确定了吗？'}:{})});
+      {kind:'ask',plan:'等待主管明确答复。今天 15:00 核对最新进展。',candidates,confirmed:false,needsRefresh:false,...(r.messageId==='om-release'?{draft:'周五发布安排确定了吗？'}:{})});
   } else if (r.action==='confirm') {
     assert.ok(!t.delegation.needsRefresh);
     if (t.delegation.stage==='observe') assert.ok(!('text' in r));
@@ -414,6 +414,31 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   await click('生成计划');
   await label('正在拟定计划').waitFor();
   assert.deepEqual(last(),{method:'tasks.delegate',action:'plan',instruction:'帮我查看本周发布安排。',taskId:work.at(-1).taskId,version:2});
+  // A source can change between the last detail read and approval without
+  // a corresponding update to this row or its chat's latest activity.
+  const old=work.at(-1);
+  advance(old,'first',{draft:'周五安排确认了吗？'});
+  await next();
+  await label('首次确认').waitFor();
+  await text.fill('保留这条未发送的修改');
+  old.delegation.needsRefresh=true;
+  rejectNextConfirmation(old.taskId);
+  const beforeConflict=mutations.length;
+  await click('确认并发送');
+  await button('重新生成计划',panel).waitFor();
+  assert.ok(await button('确认并发送',panel).isDisabled());
+  assert.equal(await text.inputValue(),'保留这条未发送的修改');
+  assert.equal(mutations.length,beforeConflict+1,'the refused confirmation is never replayed');
+  const version=old.informationVersion;
+  await click('重新生成计划',panel);
+  await label('正在拟定计划').waitFor();
+  assert.deepEqual(last(),{method:'tasks.delegate',action:'plan',instruction:old.instruction,taskId:old.taskId,version});
+  advance(old,'first',{draft:'请核对调整后的发布安排。'});
+  await next();
+  await label('首次确认').waitFor();
+  assert.equal(await text.inputValue(),'请核对调整后的发布安排。');
+  assert.ok(await button('确认并发送',panel).isEnabled());
+  assert.equal(mutations.length,beforeConflict+2,'the new proposal awaits another owner click');
   state.agent.delegationSuggestions=[];
   state.agent.focus={version:'1',count:1,rules:[{chatId:original,active:true,count:1}]};
   Object.assign(state.agent.policies[2],{actions:['search_documents'],documentIds:['doc-synthetic']});
