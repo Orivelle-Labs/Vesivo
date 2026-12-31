@@ -27,7 +27,7 @@
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
   - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
   - 浏览器用例不连接真实模型。[分批测试](../../crates/vesivo-core/src/agent/organization/model.rs)核对跨批覆盖和请求大小。[整理回归](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)与[学习回归](../../crates/vesivo-core/src/agent/learning_tests.rs)核对输入、失败保留旧建议、逐组确认和每周计划。[原生授权测试](../../src-tauri/src/worker/model_tests.rs)验证手动和每周整理共用学习模型。[本机回环测试](../../src-tauri/src/agent_model.rs)核对实际请求中的指定模型和默认模型。
-- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。[删除流程](../../test/phase4/ui/completed-task-flow.mjs)核对单项、搜索跨页多选、清空、冲突与减少动态效果，确认同一回执只触发一次退场和补位。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
+- `node test/phase4/ui/tasks-browser-flow.mjs` 使用模拟 IPC 检查任务列表、本机待办和[委托交互](../../test/phase4/ui/delegation-browser-flow.mjs)。[后续反馈](../../test/phase4/ui/delegation-feedback-browser-flow.mjs)核对新反馈排序、更正、标记已读、补查、撤权和继续跟进，覆盖明暗主题及窄屏。[删除流程](../../test/phase4/ui/completed-task-flow.mjs)核对单项、搜索跨页多选、清空、冲突与减少动态效果，确认同一回执只触发一次退场和补位。设置 `VESIVO_TASK_SHOTS=.local/task-shots` 可保留界面截图。默认构建目录见脚本，另建目录时用 `VESIVO_TASK_DIST` 指向该目录。
 - `node test/github/browser-updates.mjs` 使用模拟 IPC 核对启动、云文档开关、下载、取消、延后和忙碌拒绝，以及 Windows 工程版的提示与更新开关。实际安装、系统钥匙串和物理睡眠需另做实机检查。
 
 ### 委托的离线验收
@@ -37,7 +37,8 @@
 | 阶段 | 关键判断 |
 | --- | --- |
 | 单会话 | 重名要求补充，原消息和待办变化拒绝旧确认。只观察不能授权首次发送。区分已通知、同意、正式手续、已有答复与空泛回应。 |
-| 持续跟进 | 同群多任务只归属一次，未提及的有效回复可以更新。覆盖本人插话、暂停、撤回、到时未同步、周末、次数、未知回执及重启。 |
+| 持续跟进 | 同群多任务只分配一次回复权，未提及的有效回复可以更新。覆盖本人插话、暂停、撤回、到时未同步、周末、次数、未知回执及重启。 |
+| 完成后反馈 | [请求与调度](../../crates/vesivo-core/src/agent/delegation/tests/feedback_acceptance.rs)覆盖跨天、换话题、多项关联、版本歧义、按原话更正、回执核对期间的来信和历史补查。[边界检查](../../crates/vesivo-core/src/agent/delegation/tests/feedback_boundaries.rs)覆盖权限与身份、长消息、分批和删除。另跑 `cargo test --locked --offline -p vesivo --lib completed_feedback_uses` 核对原生任务模型和工具权限。 |
 | 跨会话 | 原群提出阻塞，确认新增对象，协助方答复后回原群核实，实际交付后完成。覆盖同名对象确选、会话变化后重审、拒绝扩联后跟进原会话。 |
 | 主动发现 | 复用关注与待办线索，检查来源、授权与调用间隔。忽略不建任务，采纳不发信，确认前没有调度权限。 |
 

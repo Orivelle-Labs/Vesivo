@@ -65,7 +65,8 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         "tasks.delegate" => match action {
             // Confirmation still checks the reviewed task version, recipient,
             // permissions and message evidence before reserving a send.
-            "plan" | "confirm" | "dismiss" | "pause" | "cancel" | "decline" => Collector,
+            "plan" | "confirm" | "dismiss" | "pause" | "cancel" | "decline" | "readFeedback"
+            | "reviewFeedback" | "continue" => Collector,
             _ => Exact,
         },
         "agent.focusManage" if action == "remove" => Collector,

@@ -85,7 +85,7 @@ impl Batch {
         let mut tasks = Vec::new();
         for (i, t) in self.jobs.iter().enumerate() {
             check(
-                current(t, &scope.policy, &route["recipient"]),
+                current(v, t, &scope.policy, &route["recipient"])?,
                 "permission",
                 REVIEW,
             )?;
@@ -124,12 +124,14 @@ impl Batch {
             let mut quoted = Vec::new();
             for (i, t) in self.jobs.iter().enumerate() {
                 if n(&m["createTimeMs"]) > since(t)
-                    && queued(t).iter().any(|r| evidence::same(r, m))
+                    && let Some(entry) = queued(t).iter().find(|r| evidence::same(r, m))
                 {
-                    candidates.push(i + 1);
-                    if matching::direct(t, m) {
+                    if matching::direct(t, m, all.iter()) {
                         quoted.push(i + 1);
+                    } else if entry["strength"] == "quote" {
+                        continue;
                     }
+                    candidates.push(i + 1);
                 }
             }
             if candidates.is_empty() {
@@ -140,8 +142,10 @@ impl Batch {
                 json!({"from":speaker(prior),"atMs":prior["createTimeMs"],"text":short(&cleaned,132)})
             }).collect::<Vec<_>>();
             let clean = inbox::model_mentions(s(&m["text"]), m, &HashMap::new());
-            messages.push(json!({"index":messages.len()+1,"atMs":m["createTimeMs"],"from":speaker(m),
-                "candidates":candidates,"quoted":quoted,"text":short(&clean,720),"context":context}));
+            messages.push(
+                json!({"index":messages.len()+1,"atMs":m["createTimeMs"],"from":speaker(m),
+                "candidates":candidates,"quoted":quoted,"text":clean,"context":context}),
+            );
             sources.push(m.clone());
         }
         let body = json!({"tasks":tasks,"messages":messages});
@@ -152,8 +156,17 @@ impl Batch {
         })
     }
 
-    fn analyze(&self, v: &mut Service) -> Result<Vec<(usize, V)>> {
-        let input = self.input(v)?;
+    fn analyze(&mut self, v: &mut Service) -> Result<Vec<(usize, V)>> {
+        let mut input = self.input(v)?;
+        // Never truncate an incoming message to make the analysis fit. A
+        // correction can be the very last sentence. Leave excess rows queued
+        // for the next scheduled batch instead of consuming them silently.
+        while !input.fits() && input.sources.len() > 1 {
+            let last = input.sources.pop().unwrap();
+            input.body["messages"].as_array_mut().unwrap().pop();
+            self.refs.retain(|e| e["messageId"] != last["messageId"]);
+            v.agent.next = Some(v.now() + 1);
+        }
         if input.sources.is_empty() {
             return Ok(vec![]);
         }
@@ -181,6 +194,9 @@ impl Batch {
             for (i, job) in self.jobs.iter().enumerate() {
                 let mut t = v.agent_task(s(&job["taskId"]))?;
                 if !eligible(&t) || t["accountKey"] != job["accountKey"] {
+                    continue;
+                }
+                if !queued(&t).iter().any(|e| self.contains(e)) {
                     continue;
                 }
                 let f = &mut t["delegationState"]["feedback"];
@@ -231,6 +247,16 @@ struct Input {
     sources: Vec<V>,
 }
 
+impl Input {
+    fn fits(&self) -> bool {
+        json!({"messages":[{"role":"system","content":FEEDBACK_PROMPT},
+            {"role":"user","content":self.body.to_string()}],"tools":[]})
+        .to_string()
+        .len()
+            <= MODEL_BYTES
+    }
+}
+
 impl Service {
     pub(in crate::agent) fn tick_feedback(&mut self, account: &str, jobs: Vec<V>) -> Result<()> {
         if jobs.is_empty() || !planning::ready(self, account)? {
@@ -245,7 +271,9 @@ impl Service {
                     .min(next.max(self.now() + 1)),
             );
         }
-        let Some(batch) = batch else { return Ok(()) };
+        let Some(mut batch) = batch else {
+            return Ok(());
+        };
         let results = batch.analyze(self);
         let alerts = batch.commit(self, results)?;
         if alerts.is_empty() {

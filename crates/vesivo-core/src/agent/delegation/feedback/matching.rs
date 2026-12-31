@@ -85,7 +85,7 @@ impl Candidate {
     }
 }
 
-fn quote(t: &V, m: &V) -> bool {
+pub(super) fn direct<'a>(t: &V, m: &V, mut history: impl Iterator<Item = &'a V>) -> bool {
     let state = &t["delegationState"];
     stable_id(&m["parentId"])
         && items(&state["history"])
@@ -96,19 +96,48 @@ fn quote(t: &V, m: &V) -> bool {
                     && topic::same(e, m)
                     && e["kind"] != "clue"
                     && e["messageId"] == m["parentId"]
+                    && (e["kind"] == "sent"
+                        || history.any(|prior| {
+                            prior["messageId"] == e["messageId"]
+                                && !yes(&prior["deleted"])
+                                && !yes(&prior["bodyDeleted"])
+                                && evidence::same(e, prior)
+                        }))
             })
 }
 
-pub(super) fn sent_text(v: &Service, t: &V, route: &V) -> Result<String> {
-    if let Some(e) = items(&t["delegationState"]["history"])
+pub(super) fn sent_reference<'a>(t: &'a V, route: &V) -> Option<&'a V> {
+    items(&t["delegationState"]["history"])
         .iter()
         .rev()
         .find(|e| e["kind"] == "sent" && e["chatId"] == route["chatId"] && topic::same(e, route))
+}
+
+pub(super) fn sent_text(v: &Service, t: &V, route: &V) -> Result<String> {
+    if let Some(e) = sent_reference(t, route)
         && let Some(op) = v.sent_operation(t, e)?
     {
         return Ok(no_marker(&op["arguments"]["text"]).to_owned());
     }
     Ok(String::new())
+}
+
+// In a private exchange, the other person can resume a software release
+// with a bare installation status. A named installation target (e.g. a
+// certificate for an unrelated incident) must not qualify on this alone.
+pub(super) fn installation(subject: &HashSet<String>, text: &str) -> bool {
+    static STATUS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:^|[，。！,!\n])\s*(?:我这边|这边|我|现在|刚刚|刚才|刚|已经|已|还没|重新|又|终于|还是|结果|都)*",
+            r"(?:(?:安装|升级|装)(?:好|上|完|成功|失败|报错|出错|不了|不上|不成|卡住|的时候|时)|",
+            r"(?:(?:i|just|already|have)\s+)*(?:installed|upgraded)(?:\s+it)?(?:\s+successfully)?[.!\s]*$|",
+            r"(?:installation|upgrade) (?:failed|succeeded|finished))"
+        )).unwrap()
+    });
+    ["新版", "版本", "升级", "release", "upgrade", "version"]
+        .iter()
+        .any(|term| subject.contains(*term))
+        && STATUS.is_match(text)
 }
 
 // Replies such as "上次那个我已经装好了" can have no literal subject in
@@ -144,7 +173,7 @@ pub(super) fn retrieve(
         {
             continue;
         }
-        let direct = quote(&c.task, m);
+        let direct = direct(&c.task, m, history.iter().copied());
         let version = !versions.is_disjoint(&c.versions);
         if !direct && !version && !versions.is_empty() && !c.versions.is_empty() {
             continue;
@@ -161,8 +190,14 @@ pub(super) fn retrieve(
                 .iter()
                 .any(|e| e["kind"] != "clue" && evidence::same(e, row))
         });
+        let installation = !direct
+            && !stable_id(&m["parentId"])
+            && overlap.is_empty()
+            && (!group || related || topic::valid(&m["threadId"]))
+            && installation(&c.words, text);
         if !direct
             && !version
+            && !installation
             && overlap.is_empty()
             && !(indirect
                 && (!group || related || topic::valid(&m["threadId"]))
@@ -170,9 +205,37 @@ pub(super) fn retrieve(
         {
             continue;
         }
-        let strength = if direct {
+        // A later release in the conversation can compete with the old
+        // one even when no second notification was delegated to the agent.
+        let other_release = !direct
+            && !version
+            && !c.versions.is_empty()
+            && history
+                .iter()
+                .rev()
+                .skip(1)
+                .take_while(|row| n(&row["createTimeMs"]) > since(&c.task))
+                .filter(|row| {
+                    topic::same(row, m)
+                        && !yes(&row["deleted"])
+                        && !yes(&row["bodyDeleted"])
+                        && !yes(&row["baseline"])
+                        && !yes(&row["mentionAwaitingHistory"])
+                        && row["msgType"] == "text"
+                        && !planning::untrusted_instruction(s(&row["text"]))
+                })
+                .any(|row| {
+                    let value = s(&row["text"]);
+                    let numbers = self::versions(value);
+                    !numbers.is_empty()
+                        && numbers.is_disjoint(&c.versions)
+                        && !words(value).is_disjoint(&c.words)
+                });
+        let strength = if other_release {
+            "ambiguous"
+        } else if direct {
             "quote"
-        } else if version || !overlap.is_empty() {
+        } else if version || installation || !overlap.is_empty() {
             "subject"
         } else if adjacent.is_none() || related {
             "adjacent"
@@ -181,22 +244,22 @@ pub(super) fn retrieve(
         };
         hits.push((i, strength, version, overlap));
     }
+    // Score across all eligible items. Only the top live matches are
+    // enqueued, while explicit backfill can address an older candidate.
+    let quoted = hits.iter().any(|h| h.1 == "quote");
+    let version_count = hits.iter().filter(|h| h.2).count();
+    let longest = hits.iter().map(|h| h.3.len()).max().unwrap_or_default();
+    let mut counts = HashMap::new();
+    for token in hits.iter().flat_map(|h| h.3.iter()) {
+        *counts.entry(*token).or_insert(0usize) += 1;
+    }
     let mut ranked = Vec::new();
     for (i, strength, version, overlap) in &hits {
-        let unique = |token: &&String| {
-            !hits
-                .iter()
-                .any(|(other, _, _, words)| i != other && words.contains(*token))
-        };
-        let distinct = overlap.iter().any(unique);
-        let same_version = *version && hits.iter().filter(|h| h.2).count() == 1;
+        let distinct = overlap.iter().any(|token| counts[token] == 1);
+        let same_version = *version && version_count == 1;
         let direct = *strength == "quote";
         let ambiguous = !direct && hits.len() > 1 && !distinct && !same_version;
-        if ambiguous
-            && hits
-                .iter()
-                .any(|h| h.1 == "quote" || h.3.len() > overlap.len() || h.2 && !version)
-        {
+        if ambiguous && (quoted || longest > overlap.len() || version_count > 0 && !version) {
             continue;
         }
         ranked.push((
@@ -206,13 +269,5 @@ pub(super) fn retrieve(
         ));
     }
     ranked.sort_unstable();
-    ranked
-        .into_iter()
-        .take(TASKS)
-        .map(|(_, i, k)| (i, k))
-        .collect()
-}
-
-pub(super) fn direct(t: &V, m: &V) -> bool {
-    quote(t, m)
+    ranked.into_iter().map(|(_, i, k)| (i, k)).collect()
 }

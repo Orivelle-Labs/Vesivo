@@ -287,7 +287,13 @@ impl Host for Mock {
                 let mut plan = json!({"stage":"first","kind":"ask","title":"确认进展","target":1,
                     "candidates":[{"index":1,"reason":"本人已指定该会话。"}],
                     "plan":"询问当前进展。","completionCriteria":"取得明确答复。","draft":"目前进展如何？"});
-                if body["instruction"] == "先观察支付改造提测进度" {
+                if body["tasks"].is_array() && body["messages"].is_array() {
+                    assert_eq!(body["tasks"][0]["title"], "支付改造提测");
+                    assert_eq!(body["messages"][0]["text"], "支付改造提测后发现阻塞。");
+                    assert_eq!(body["messages"][0]["candidates"], json!([1]));
+                    assert!(!body.to_string().contains("om_payment_after"));
+                    plan = json!({"matches":[{"task":1,"message":1,"state":"blocked","proof":"支付改造提测后发现阻塞"}]});
+                } else if body["instruction"] == "先观察支付改造提测进度" {
                     plan = json!({"stage":"observe","kind":"track","title":"支付改造提测","target":1,
                         "candidates":[{"index":1,"reason":"本人已指定该会话。"}],
                         "plan":"先观察进展。","completionCriteria":"确认已提测。"});
@@ -1233,6 +1239,53 @@ fn delegation_plan_routes_through_native_without_tools_or_dispatch() {
     assert_eq!(h.host.calls.load(Ordering::SeqCst), 1);
     assert_eq!(h.send("tasks.work", json!({}))["total"], 1);
 }
+#[test]
+fn completed_feedback_uses_the_task_model_without_any_reply_ticket() {
+    let mut h = Harness::new();
+    let grant = h.prepare_inbox(true);
+    h.send(
+        "agent.replies",
+        json!({"scope":"mentioned","delivery":"review"}),
+    );
+    let out = h.send(
+        "tasks.delegate",
+        json!({"action":"plan","chatId":CHAT,
+        "instruction":"先观察支付改造提测进度"}),
+    );
+    let id = &out["taskChange"]["taskId"];
+    for action in ["confirm", "complete"] {
+        let t = h.send("tasks.get", json!({"taskId":id}));
+        h.send(
+            "tasks.delegate",
+            json!({"action":action,"taskId":id,"version":t["informationVersion"]}),
+        );
+    }
+    let before = h.send("tasks.get", json!({"taskId":id}));
+    assert_eq!(before["status"], "completed");
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(
+        json!({"messageId":"om_payment_after","chatId":CHAT,"msgType":"text",
+            "text":"支付改造提测后发现阻塞。","sender":{"type":"user","id":"ou_peer"},
+            "createTimeMs":h.host.now()-100}),
+    );
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    h.host.now.fetch_add(3000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    let updated = h.send("tasks.get", json!({"taskId":id}));
+    assert_eq!(
+        updated["delegation"]["feedback"]["state"], "blocked",
+        "{updated}"
+    );
+    assert_eq!(updated["result"], before["result"]);
+    assert_eq!(updated["status"], "completed");
+    assert!(updated["delegationState"].is_null());
+    let s = h.core.snapshot().unwrap();
+    assert_eq!(s["agent"]["approvals"], json!([]));
+    assert_eq!(s["agent"]["workCount"], 1);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn confirmed_observation_crosses_native_progress_boundary_but_never_approves_first_contact() {
     let mut h = Harness::new();

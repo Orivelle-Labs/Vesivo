@@ -2,6 +2,9 @@
 //! Only the conversation, clock, and model responses are synthetic.
 use super::*;
 
+#[path = "feedback_boundaries.rs"]
+mod boundaries;
+
 fn notify(v: &mut Service, h: &Mock, chat: &str, product: &str) -> V {
     let text = format!("{product} 新版本发布啦，可以更新了。");
     respond(

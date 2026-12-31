@@ -563,6 +563,15 @@ impl Service {
             .map(|c| n(&c["checkpointSec"]).saturating_mul(1000))
             .unwrap_or_default())
     }
+    // A verified send may precede its local echo. Once the echo exists,
+    // a withdrawal or changed topic invalidates it as conversation context.
+    pub(crate) fn sent_source_current(&self, e: &V) -> Result<bool> {
+        Ok(self
+            .current_store()?
+            .stored_message(s(&e["chatId"]), s(&e["messageId"]))?
+            .is_none_or(|m| !yes(&m["deleted"]) && !yes(&m["bodyDeleted"]) && topic::same(&m, e)))
+    }
+
     pub(crate) fn list_messages(&self, chat: &str, ids: Option<&V>) -> Result<Vec<V>> {
         if self.active_key()?.is_empty() {
             return Ok(Vec::new());

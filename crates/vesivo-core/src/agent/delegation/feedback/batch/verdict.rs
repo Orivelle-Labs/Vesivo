@@ -11,7 +11,11 @@ fn scope(text: &str, start: usize, end: usize) -> &str {
     let from = text[..start]
         .rfind(boundary)
         .map_or(0, |i| text.ceil_char_boundary(i + 1));
-    let to = text[end..].find(boundary).map_or(text.len(), |i| end + i);
+    let to = if text[..end].ends_with(boundary) {
+        end
+    } else {
+        text[end..].find(boundary).map_or(text.len(), |i| end + i)
+    };
     &text[from..to]
 }
 
@@ -79,11 +83,18 @@ fn belongs(tasks: &[V], visible: &V, task: usize, clause: &str) -> bool {
     {
         return false;
     }
-    if items(&visible["candidates"]).len() < 2 {
-        return true;
-    }
     let query = matching::words(clause);
     let own = matching::words(&title);
+    // A message can also discuss something with no delegated task. A
+    // product mentioned elsewhere in it cannot lend its name to a claim
+    // about another subject, even with only one candidate.
+    if own.is_disjoint(&query)
+        && intended_versions.is_disjoint(&cited_versions)
+        && !matching::installation(&own, clause)
+        && !own.is_disjoint(&matching::words(s(&visible["text"])))
+    {
+        return false;
+    }
     for other in tasks
         .iter()
         .filter(|t| t["index"] != task + 1 && has(&visible["candidates"], &t["index"]))

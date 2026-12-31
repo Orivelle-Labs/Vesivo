@@ -219,13 +219,7 @@ impl Service {
             let mut kept = vec![];
             for e in items(&t["delegationState"][key]) {
                 let valid = if e["kind"] == "sent" {
-                    self.sent_operation(t, e)?.is_some()
-                        && !self
-                            .list_messages(s(&e["chatId"]), Some(&json!([e["messageId"]])))?
-                            .iter()
-                            .any(|m| {
-                                yes(&m["deleted"]) || yes(&m["bodyDeleted"]) || !topic::same(m, e)
-                            })
+                    self.sent_operation(t, e)?.is_some() && self.sent_source_current(e)?
                 } else {
                     self.delegation_source(e)?
                         .is_some_and(|m| !planning::untrusted_instruction(vision::content(&m)))
@@ -390,7 +384,9 @@ impl Service {
                         .iter()
                         .find(|m| m["messageId"] == e["messageId"]);
                     if e["kind"] == "sent" {
-                        if row.is_some_and(|m| yes(&m["deleted"]) || yes(&m["bodyDeleted"])) {
+                        if row.is_some_and(|m| {
+                            yes(&m["deleted"]) || yes(&m["bodyDeleted"]) || !topic::same(m, e)
+                        }) {
                             continue;
                         }
                         let Some(op) = self.sent_operation(t, e)? else {

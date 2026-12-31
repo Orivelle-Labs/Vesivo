@@ -46,14 +46,18 @@ fn origin_route(t: &V) -> V {
     route
 }
 
-fn current(t: &V, p: &V, recipient: &V) -> bool {
+fn current(v: &Service, t: &V, p: &V, recipient: &V) -> Result<bool> {
     let route = origin_route(t);
-    eligible(t)
+    Ok(eligible(t)
         && t["accountKey"] == p["accountKey"]
         && t["delegation"]["originChatId"] == p["chatId"]
         && route["chatId"] == p["chatId"]
         && route["binding"] == binding(p)
         && route.get("recipient") == Some(recipient)
+        && match matching::sent_reference(t, &route) {
+            Some(e) => v.sent_source_current(e)?,
+            None => !stable_id(&route["sentId"]),
+        })
 }
 
 fn since(t: &V) -> i64 {
@@ -125,7 +129,7 @@ impl Service {
         }
         let recipient = self.delegation_recipient(s(&p["accountKey"]), s(&p["chatId"]))?;
         for t in tasks {
-            if current(&t, p, &recipient) {
+            if current(self, &t, p, &recipient)? {
                 result.push(matching::Candidate::new(self, t)?);
             }
         }
@@ -147,7 +151,7 @@ impl Service {
         }
         let hits = matching::retrieve(candidates, m, history, group);
         let mut changed = false;
-        for (i, strength) in hits {
+        for (i, strength) in hits.into_iter().take(TASKS) {
             let t = &mut candidates[i].task;
             if known(t, m) {
                 continue;
@@ -197,10 +201,15 @@ impl Service {
     fn feedback_scope(&self, t: &V) -> Result<Scope> {
         let id = s(&t["delegation"]["originChatId"]);
         let recipient = self.delegation_recipient(s(&t["accountKey"]), id)?;
-        planning::scopes(self, s(&t["accountKey"]))?
+        let scope = planning::scopes(self, s(&t["accountKey"]))?
             .remove(id)
-            .filter(|scope| current(t, &scope.policy, &recipient))
-            .ok_or_else(|| Error::new("permission", REVIEW))
+            .ok_or_else(|| Error::new("permission", REVIEW))?;
+        check(
+            current(self, t, &scope.policy, &recipient)?,
+            "permission",
+            REVIEW,
+        )?;
+        Ok(scope)
     }
 
     // Backfill only this task. Reuse the same candidate competition and proof

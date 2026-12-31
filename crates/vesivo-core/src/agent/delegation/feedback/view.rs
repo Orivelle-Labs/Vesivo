@@ -78,10 +78,11 @@ impl Service {
         }
         let id = s(&t["delegation"]["originChatId"]);
         let recipient = self.delegation_recipient(s(&t["accountKey"]), id)?;
-        let Some(scope) = scopes
-            .get(id)
-            .filter(|scope| current(t, &scope.policy, &recipient))
-        else {
+        let scope = if let Some(scope) = scopes.get(id)
+            && current(self, t, &scope.policy, &recipient)?
+        {
+            scope
+        } else {
             t["delegation"]["feedback"] = json!({"canReview":false,"unread":false});
             remove(&mut t["delegationState"], &["feedback"]);
             return Ok(());

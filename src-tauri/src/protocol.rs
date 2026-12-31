@@ -2502,7 +2502,19 @@ mod tests {
         assert!(apply(
             json!({"action":"decline","taskId":"work","version":1})
         ));
+        for action in ["readFeedback", "reviewFeedback"] {
+            assert!(apply(json!({"action":action,"taskId":"work","version":1})));
+            assert!(!apply(
+                json!({"action":action,"taskId":"work","version":1,"text":"发送"})
+            ));
+        }
+        assert!(apply(
+            json!({"action":"continue","taskId":"work","version":1,"note":"核实更新情况"})
+        ));
         for p in [
+            json!({"action":"continue","taskId":"work","version":1,"note":"  "}),
+            json!({"action":"continue","taskId":"work","version":1,"note":"再问一次","chatId":"oc_other"}),
+            json!({"action":"plan","instruction":"跟进发布","previousTaskId":"work"}),
             json!({"action":"plan","instruction":"跟进发布","mode":"auto"}),
             json!({"action":"plan","instruction":"跟进发布","taskId":"work"}),
             json!({"action":"plan","instruction":"跟进发布","focusItemId":"f1","sourceTaskId":"t1"}),
