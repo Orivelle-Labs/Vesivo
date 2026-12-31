@@ -193,6 +193,7 @@ mod accounts;
 mod mention_schedule;
 mod mentions;
 mod pagination;
+mod pins;
 mod quotes;
 mod read_status;
 mod retention;

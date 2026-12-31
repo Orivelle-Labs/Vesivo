@@ -34,6 +34,7 @@
       "chatId",
       "activityId"
     ],
+    "chats.pin": ["chatId", "hours"],
     "chats.update": [
       "processing",
       "readMode",

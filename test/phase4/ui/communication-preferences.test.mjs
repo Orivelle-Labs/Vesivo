@@ -74,6 +74,9 @@ test('directory and task matching use confirmed labels locally, without replacin
   assert.equal(titles.get('oc_g'),'张三');
   for (const keyword of ['张三','领导','上级']) assert.equal(contactMatches(leader,keyword),true);
   assert.equal(contactMatches({...leader,chatType:'group'},'领导'),false);
+  const group={...leader,chatType:'group',name:'项目 ＡＩ　临时   协调群'};
+  for (const query of ['ai临时','ＡＩ 协调','项目    协调群','临时协调']) assert.equal(contactMatches(group,query),true);
+  assert.equal(contactMatches(group,'项目 领导'),false);
   assert.equal(contactMatches({...leader,communication:{alias:'领导',never:true}},'领导'),false);
   assert.equal(contactSummary(leader),'称呼「领导」 · 委婉沟通');
   assert.doesNotMatch(contactSummary({...leader,chatType:'group'}),/领导|上级|委婉/);
