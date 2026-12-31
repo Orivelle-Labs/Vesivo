@@ -966,9 +966,21 @@ impl Input {
         // Validate the complete batch (including conflicting completions)
         // before omitting ambiguous items, just as for an empty suggestion.
         let mut changes = self.changes(plans, result.get("completed"))?;
-        changes
-            .plans
-            .retain(|p| p.object.is_empty() || subjects::specific(&p.object, &p.title));
+        changes.plans.retain_mut(|p| {
+            if p.object.is_empty() || subjects::specific(&p.object, &p.title) {
+                return true;
+            }
+            // A valid group intent can still have an unresolved pronoun.
+            // Keep the owner's words for review, never a guessed action or
+            // an amendment to an existing task.
+            if p.participation.is_none() || p.existing.is_some() {
+                return false;
+            }
+            p.participation = Some("confirm".into());
+            p.title = excerpt(s(&self.messages[p.owner]["text"]).trim(), 80);
+            p.object.clear();
+            true
+        });
         Ok(changes)
     }
 }
