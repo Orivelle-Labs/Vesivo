@@ -96,11 +96,27 @@ export function focusRecoveryFixture(page,work,initial) {
     const second=cards.nth(1),details=second.locator('.focus-details');
     const title=second.getByRole('heading',{name:items[1].title}),body=second.getByText(items[1].summary,{exact:true});
     const toggle=second.locator('.detail-toggle');
+    async function checkToggleHover() {
+      const styleOver=async target=>{
+        await target.hover();
+        return toggle.evaluate(async el=>{
+          await Promise.allSettled(el.getAnimations().map(a=>a.finished));
+          const {color,backgroundColor,boxShadow}=getComputedStyle(el);
+          return {color,backgroundColor,boxShadow};
+        });
+      };
+      const idle=await styleOver(second.locator('time'));
+      assert.notDeepEqual(await styleOver(toggle),idle);
+      assert.deepEqual(await styleOver(title),idle);
+      assert.deepEqual(await styleOver(body),idle);
+    }
     assert.equal(await toggle.getAttribute('aria-controls'),await details.getAttribute('id'));
     assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    await checkToggleHover();
     await title.click();
     await details.waitFor();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    await checkToggleHover();
     await body.click();
     await details.waitFor({state:'hidden'});
     await body.dragTo(body,{sourcePosition:{x:3,y:10},targetPosition:{x:68,y:10}});
