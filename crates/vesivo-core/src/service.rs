@@ -194,23 +194,42 @@ impl Service {
     pub fn tick(&mut self) -> Result<()> {
         self.expire_local_change();
         self.expire_communication_change();
-        if self.sleeping || self.maintenance || self.cancelled() || !self.startup_handled {
+        if self.sleeping
+            || self.maintenance
+            || self.cancelled()
+            || self.host.update_pending()
+            || !self.startup_handled
+        {
+            return Ok(());
+        }
+        if self.prepared_update.is_some() {
+            // Finish only work that already has an owner. In particular do
+            // not start the next inbox poll between two model batches.
+            if self.restoring_connection() {
+                self.connection_tick()?;
+            } else if self.update_batches_pending() && !self.paused && self.verified_connection() {
+                self.agent_tick()?;
+            }
             return Ok(());
         }
         self.cleanup_diagnostics();
         self.retention_tick()?;
-        if self.cancelled() {
+        if self.cancelled() || self.host.update_pending() {
             return Ok(());
         }
         self.connection_tick()?;
-        if self.paused || !self.verified_connection() || self.cancelled() {
+        if self.paused
+            || !self.verified_connection()
+            || self.cancelled()
+            || self.host.update_pending()
+        {
             return Ok(());
         }
         self.inbox_tick()?;
-        if !self.cancelled() && self.verified_connection() {
+        if !self.cancelled() && !self.host.update_pending() && self.verified_connection() {
             self.mention_tick()?;
         }
-        if !self.cancelled() {
+        if !self.cancelled() && !self.host.update_pending() {
             self.agent_tick()?;
         }
         Ok(())

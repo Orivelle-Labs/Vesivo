@@ -395,7 +395,13 @@ impl Service {
         self.agent.requested = true;
         self.agent.next = None;
     }
-    fn continuing(&self, epoch: u64) -> Result<bool> {
+    fn continuing(&mut self, epoch: u64) -> Result<bool> {
+        if self.host.update_pending() {
+            // agent_cycle consumed its wake-up. Preserve the remaining work
+            // if the installer gives the coordinator back to this process.
+            self.agent.requested = true;
+            return Ok(false);
+        }
         Ok(!self.agent.stopped
             && !self.cancelled()
             && self.epoch == epoch
@@ -405,6 +411,11 @@ impl Service {
             && self.verified_connection()
             && model_ready(&self.model)
             && yes(&self.aget("enabled", json!(false))?))
+    }
+    // These accepted requests can span several ticks. Their remaining
+    // batches are held in memory, unlike ordinary scheduled tasks.
+    pub(crate) fn update_batches_pending(&self) -> bool {
+        self.agent.organization.running() || !self.agent.manual_batches.is_empty()
     }
     pub(crate) fn agent_tick(&mut self) -> Result<()> {
         if self.agent.active || self.cancelled() {

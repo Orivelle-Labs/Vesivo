@@ -9,6 +9,7 @@ const updates = useUpdates();
 const downloading = computed(() => updates.operation === 'download');
 const status = computed(() => {
   if (updates.operation === 'check') return { icon: 'spin', text: '正在检查更新…' };
+  if (updates.waitingForIdle) return { icon: 'spin', text: '正在等待当前活动结束，随后自动安装…' };
   if (updates.operation === 'install') return { icon: 'spin', text: '正在安装 v' + updates.target + '…' };
   if (downloading.value) {
     if (updates.cancelling) return { icon: 'spin', text: '正在取消下载…' };
@@ -82,11 +83,11 @@ async function saveAutomatic(automaticUpdates: boolean) {
           @click="updates.cancel()">取消下载</button>
       </template>
       <button v-else-if="updates.operation" type="button" class="btn" disabled>
-        {{ updates.operation === 'check' ? '检查中' : '安装中' }}
+        {{ updates.operation === 'check' ? '检查中' : updates.waitingForIdle ? '等待中' : '安装中' }}
       </button>
       <div v-else-if="updates.offered" class="btns">
         <button v-if="updates.error" type="button" class="text" @click="updates.perform('check')">重新检查</button>
-        <button v-if="updates.ready" type="button" class="btn primary" :disabled="client.busy"
+        <button v-if="updates.ready" type="button" class="btn primary"
           @click="updates.perform('install')">安装并重启</button>
         <button v-else type="button" class="btn primary" @click="updates.perform('download')">下载更新</button>
       </div>

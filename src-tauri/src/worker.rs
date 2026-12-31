@@ -1804,7 +1804,19 @@ impl Worker {
             worker.model_reply(&id, result);
         });
     }
+    pub(crate) fn idle_for_update(&self) -> bool {
+        // A native model can remove its active call before its owning thread
+        // finishes credential and metadata work.
+        self.model_jobs.load(Ordering::SeqCst) == 0 && self.model.idle_for_update()
+    }
     pub fn call(&self, request: ProductRequest) -> NativeResult<Value> {
+        self.call_with_timeout(request, Duration::from_secs(125))
+    }
+    pub(crate) fn call_with_timeout(
+        &self,
+        request: ProductRequest,
+        timeout: Duration,
+    ) -> NativeResult<Value> {
         if self.stopped.load(Ordering::SeqCst) {
             return Err(NativeError::new(
                 "process",
@@ -1872,7 +1884,7 @@ impl Worker {
                 self.model.cancel_all();
             }
         }
-        let result = rx.recv_timeout(Duration::from_secs(125)).map_err(|_| {
+        let result = rx.recv_timeout(timeout).map_err(|_| {
             NativeError::new(
                 "unknown",
                 "本机操作结果尚未确认。请刷新状态，不要重复提交。",

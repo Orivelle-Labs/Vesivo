@@ -111,6 +111,7 @@
     ],
     "runtime.startup": [],
     "runtime.prepareUpdate": [],
+    "runtime.cancelUpdate": ["prepareId"],
     "runtime.sleep": [],
     "runtime.wake": [],
     "runtime.shutdown": [],
@@ -332,7 +333,8 @@
     "runtime.wake",
     "runtime.shutdown",
     "native.bump",
-    "native.modelChanged"
+    "native.modelChanged",
+    "runtime.cancelUpdate"
   ],
   "readOnly": [
     "snapshot",

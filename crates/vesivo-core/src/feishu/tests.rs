@@ -1414,6 +1414,25 @@ fn busy_shared_calendar_and_mismatched_event_prevent_invites() {
 }
 
 #[test]
+fn update_waits_for_automatic_identity_restore_without_starting_new_work() {
+    let (dir, host, mut me) = fixture();
+    login(&mut me);
+    drop(me);
+    host.ops.lock().unwrap().clear();
+    let mut me = Service::open(&dir.0, host.clone()).unwrap();
+    call(&mut me, "runtime.startup", json!({}));
+    assert!(me.restoring_connection());
+    let prepare =
+        json!({"requestId":"native-restore","method":"runtime.prepareUpdate","params":{}});
+    assert_eq!(me.handle(&prepare, true)["data"]["ready"], false);
+    me.tick().unwrap();
+    assert!(me.verified_connection());
+    assert_eq!(me.handle(&prepare, true)["data"]["ready"], true);
+    me.tick().unwrap();
+    assert_eq!(*host.ops.lock().unwrap(), ["authStatus", "userInfo"]);
+}
+
+#[test]
 fn waiting_browser_allows_reads_blocks_updates_and_cancellation_discards_late_login() {
     let (_dir, _host, mut me) = fixture();
     login(&mut me);

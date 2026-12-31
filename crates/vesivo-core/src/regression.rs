@@ -108,9 +108,10 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 17
+        results.len() + 18
     );
     for (m, parameters) in [
+        ("runtime.cancelUpdate", json!(["prepareId"])),
         (
             "tasks.deleteCompleted",
             json!(["workVersion", "taskIds", "selection", "selectionDigest"]),
@@ -251,6 +252,76 @@ fn lifecycle_events_duplicates_and_update_barrier_match_js() {
     assert_eq!(value["runtime"]["paused"], true);
     assert!(!sv.maintenance && !sv.startup_handled && !sv.sleeping);
 }
+#[test]
+fn update_handoff_retains_run_state_on_abort_restart_and_retry() {
+    for paused in [false, true] {
+        let dir = Dir::new();
+        let host = Arc::new(Local::default());
+        let mut sv = dir.open(&host);
+        let set = json!({"method":"runtime.pause","requestId":"set","params":{"paused":paused},
+            "expectedRevision":sv.revision().unwrap()});
+        assert_eq!(sv.handle(&set, false)["ok"], true);
+        let rev = sv.revision().unwrap();
+        let prepare =
+            |id: &str| json!({"method":"runtime.prepareUpdate","requestId":id,"params":{}});
+        let release = |id: &str| json!({"method":"runtime.cancelUpdate","requestId":"native-release","params":{"prepareId":id}});
+        let mut change = json!({"method":"preferences.save","requestId":"edit","expectedRevision":rev,
+            "params":{"appearance":"dark","defaultMarker":true}});
+        let first = "native-first";
+        assert_eq!(sv.handle(&prepare(first), true)["data"]["ready"], true);
+        assert_eq!(sv.handle(&release(first), false)["ok"], false);
+        assert_ne!(
+            sv.handle(&release("native-other"), true)["data"]["released"],
+            true
+        );
+        assert_eq!(sv.handle(&change, false)["ok"], false);
+        assert_eq!(sv.prepared_update.as_deref(), Some(first));
+        assert_eq!(sv.handle(&release(first), true)["data"]["released"], true);
+        assert!(sv.prepared_update.is_none());
+        assert_eq!(sv.snapshot().unwrap()["runtime"]["paused"], paused);
+        assert_eq!(sv.revision().unwrap(), rev);
+        assert_eq!(sv.handle(&change, false)["ok"], true);
+        assert_eq!(
+            sv.handle(&prepare("native-retry"), true)["data"]["ready"],
+            true
+        );
+        assert_ne!(sv.handle(&release(first), true)["data"]["released"], true);
+        assert_eq!(sv.prepared_update.as_deref(), Some("native-retry"));
+        drop(sv);
+        let mut next = dir.open(&host);
+        assert!(!next.maintenance && next.prepared_update.is_none());
+        assert_eq!(next.snapshot().unwrap()["runtime"]["paused"], paused);
+        change["requestId"] = json!("after");
+        change["expectedRevision"] = json!(next.revision().unwrap());
+        assert_eq!(next.handle(&change, false)["ok"], true);
+    }
+}
+
+#[test]
+fn update_cancellation_cannot_release_data_maintenance_or_change_sleep() {
+    let dir = Dir::new();
+    let host = Arc::new(Local::default());
+    let mut sv = dir.open(&host);
+    let prepare = json!({"method":"runtime.prepareUpdate","requestId":"native-first","params":{}});
+    let release = json!({"method":"runtime.cancelUpdate","requestId":"native-release","params":{"prepareId":"native-first"}});
+    sv.maintenance = true;
+    assert_eq!(sv.handle(&prepare, true)["ok"], false);
+    assert_ne!(sv.handle(&release, true)["data"]["released"], true);
+    assert!(sv.maintenance);
+    sv.maintenance = false;
+    assert_eq!(sv.handle(&prepare, true)["ok"], true);
+    sv.maintenance = true;
+    assert_eq!(sv.handle(&release, true)["data"]["released"], true);
+    assert!(sv.maintenance);
+    sv.maintenance = false;
+    assert_eq!(sv.handle(&prepare, true)["ok"], true);
+    let sleep = json!({"method":"runtime.sleep","requestId":"native-sleep","params":{}});
+    assert_eq!(sv.handle(&sleep, true)["ok"], true);
+    assert_eq!(sv.handle(&release, true)["data"]["released"], true);
+    assert!(!sv.maintenance && sv.sleeping);
+    assert_eq!(sv.handle(&prepare, true)["ok"], false);
+}
+
 #[test]
 fn removed_methods_internal_commands_and_extra_fields_cannot_claim_receipts() {
     let dir = Dir::new();

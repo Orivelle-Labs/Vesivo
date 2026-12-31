@@ -43,6 +43,7 @@ assert.deepEqual([b.modules.length,b.publicCount,b.contract.internal.length,b.ta
 assert.deepEqual(groups.flatMap(x=>x.old).sort(),[...b.modules].sort());
 // Keep the sealed JS contract exact and enumerate Rust-only changes separately.
 const rustFields={...b.contract.fields,
+  'runtime.cancelUpdate':['prepareId'],
   'diagnostics.list':[], 'diagnostics.configure':['version','enabled','days'],
   'diagnostics.clear':['version','confirm'],'diagnostics.export':['id','confirm'],
   'connection.start':[...b.contract.fields['connection.start'],'requireDpop'],
@@ -71,7 +72,7 @@ const rustFields={...b.contract.fields,
 const rustReads=[...b.contract.readOnly,'communication.get','communication.suggestions'];
 rustReads.splice(1,0,'diagnostics.list','diagnostics.export');
 rustReads.splice(rustReads.indexOf('data.messages')+1,0,'data.topics');
-assert.deepEqual({...b.contract,readOnly:rustReads,fields:rustFields},JSON.parse(read(core+'contract.json')));
+assert.deepEqual({...b.contract,internal:[...b.contract.internal,'runtime.cancelUpdate'],readOnly:rustReads,fields:rustFields},JSON.parse(read(core+'contract.json')));
 for(const path of [...b.modules,'config/phase3-assets.json']) {
   const bytes=execFileSync('git',['show',baseline+':'+path],{cwd:ROOT});
   assert.equal(hash(readFileSync(join(ROOT,path))),hash(bytes),path);
@@ -134,6 +135,7 @@ line('| 方法 | 范围 | 业务入口 | 允许参数 |');
 line('| --- | --- | --- | --- |');
 for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'仅宿主':b.contract.readOnly.includes(m)?'只读':'写入需版本',groups[area(m)].name,b.contract.fields[m].map(label).join('、')||'无'].join(' | ')+' |');
 line('');
+line('更新准备只在内存中暂停调度。宿主用 '+label('runtime.cancelUpdate')+' 和原准备请求的 '+label('prepareId')+' 解除本次暂停，不改动用户的运行设置。');
 line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专项收信，'+label('data.topics')+' 只读查询本群话题。'+label('data.messages')+' 允许按话题、搜索命中或草稿来源定位消息。');
 line(label('communication.get')+' 和 '+label('communication.suggestions')+' 只读查看沟通偏好与称呼建议。'+label('communication.save')+' 和 '+label('communication.resolve')+' 按目标版本或建议依据写入，不授予发送权限。');
 line('委托使用 '+label('tasks.delegate')+' 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。');
@@ -147,7 +149,7 @@ line('');
 const nativeGroups=[
   ['API 与路由','model.save model.saveChatGPT model.delete model.test model.list','model::tests、agent_model::tests、worker::model_tests'],
   ['登录','model.login.start model.login.status model.login.open model.login.cancel','model_login::tests、lifecycle::tests'],
-  ['更新','update.check update.download update.cancel update.install','updates::tests、updates::install::、takeover::tests'],
+  ['更新','update.check update.download update.cancel update.install','updates::tests、updates::handoff::、updates::install::、takeover::tests'],
 ];
 const native=read('src-tauri/src/protocol.rs').split('pub fn validate_request(')[1].split('#[cfg(test)]')[0];
 const methods=[...new Set([...native.matchAll(/"((?:model|update)\.[\w.]+)"/g)].map(x=>x[1]))].sort();

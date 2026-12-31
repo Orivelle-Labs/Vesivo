@@ -46,7 +46,7 @@ pub use learning::{
     LEARNING_BATCH_LIMIT, LEARNING_PROMPT, learning_hints, plan_binding as learning_plan_binding,
     valid_category as valid_memory_category, valid_knowledge_type, valid_verification,
 };
-pub use request::{internal_method, protective_control};
+pub use request::{UPDATE_CONNECTION, UPDATE_SLEEP, internal_method, protective_control};
 pub use storage::Owner;
 
 /// A login may wait for a browser for minutes. Dropping this single-use
@@ -72,6 +72,11 @@ pub trait Host: Send + Sync {
     fn set_analyzing(&self, _active: bool) {}
     fn interruption_pending(&self) -> bool {
         self.cancelled()
+    }
+    /// Yield between jobs while an installer is waiting. Do not cancel
+    /// dispatched requests or discard their receipts.
+    fn update_pending(&self) -> bool {
+        false
     }
     // A single revision published solely to record interrupted work. Never
     // called for a permission, identity or configuration change.
@@ -110,6 +115,7 @@ pub struct Service {
     sleeping: bool,
     stopping: bool,
     maintenance: bool,
+    prepared_update: Option<String>,
     epoch: u64,
     startup_handled: bool,
     migrating_profile: bool,

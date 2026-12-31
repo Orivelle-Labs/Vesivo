@@ -23,7 +23,11 @@ const watchCompletions = (done: () => void) => observeCompletions(client, done);
 const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
-const updateLabel = computed(() => updates.operation === 'download' ? '下载中' : updates.ready ? '可安装' : '有新版本');
+const updateLabel = computed(() => {
+  if (updates.operation === 'install') return updates.waitingForIdle ? '等待中' : '安装中';
+  if (updates.operation === 'download') return '下载中';
+  return updates.ready ? '可安装' : '有新版本';
+});
 const updateHint = computed(() => updates.offered ? `${updateLabel.value} · v${updates.target}` : undefined);
 const conversations = computed(() => route.name === 'conversations');
 const routes = [

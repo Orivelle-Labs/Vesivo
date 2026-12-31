@@ -265,6 +265,11 @@ pub(super) struct Staged {
     activation: Activation,
     armed: bool,
 }
+pub(super) enum Outcome {
+    Installed,
+    Recoverable(crate::protocol::NativeError),
+    Unverified,
+}
 impl Drop for Staged {
     fn drop(&mut self) {
         if !self.armed {
@@ -352,7 +357,27 @@ impl Staged {
         cleanup::sync(&staged.activation.root)?;
         Ok(staged)
     }
-    pub(super) fn activate(self, data: &Path) -> NativeResult<()> {
+    pub(super) fn activate(mut self, data: &Path) -> Outcome {
+        match self.backup_and_exchange(data) {
+            Ok(()) => Outcome::Installed,
+            Err(e) if self.can_relaunch().is_ok() => Outcome::Recoverable(e),
+            Err(_) => Outcome::Unverified,
+        }
+    }
+    // A failed sync can be reported *after* the swap. Match the live
+    // directory against the transaction and recheck its signature before
+    // asking the OS to relaunch anything at the installed path.
+    fn can_relaunch(&self) -> NativeResult<()> {
+        let a = &self.activation;
+        let applied = self.armed && a.check_pair(true).is_ok();
+        if !applied {
+            a.check_pair(false)?;
+        }
+        let version = if applied { &a.tx.to } else { &a.tx.from };
+        verify_bundle(&a.app, version, &a.tx.sibling(&a.app))?;
+        a.check_pair(applied)
+    }
+    fn backup_and_exchange(&mut self, data: &Path) -> NativeResult<()> {
         let a = &self.activation;
         valid(a.root == data.join("updates"))?;
         a.check_pair(false)?;
@@ -361,7 +386,7 @@ impl Staged {
         verify_bundle(&sibling.join(NAME), &a.tx.to, &sibling)?;
         self.exchange()
     }
-    fn exchange(mut self) -> NativeResult<()> {
+    fn exchange(&mut self) -> NativeResult<()> {
         let a = &self.activation;
         a.check_pair(false)?;
         self.armed = true;
@@ -633,15 +658,42 @@ mod tests {
             .unwrap()
             .execute_batch("CREATE TABLE messages (n INTEGER); INSERT INTO messages VALUES(1);")
             .unwrap();
+        let client = data.join("client.sqlite");
+        Connection::open(&client).unwrap().execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT); INSERT INTO settings VALUES('paused','false');"
+        ).unwrap();
+        let paused = |file: &Path| {
+            Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap()
+                .query_row("SELECT value FROM settings WHERE key='paused'", [], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap()
+        };
+        // The worker has stopped, then the backup cannot create its first
+        // file. The original signed bundle must still be safe to relaunch.
+        let failure = stage_at(root.clone(), app.clone(), bytes, &old.version, target).unwrap();
+        fs::write(
+            failure.activation.tx.backup(&root).join("native.sqlite"),
+            [],
+        )
+        .unwrap();
+        assert!(matches!(failure.activate(&data), Outcome::Recoverable(_)));
+        assert!(!root.join(PENDING).exists());
+        assert_eq!(paused(&client), "false");
         let activate = || {
             let next = stage_at(root.clone(), app.clone(), bytes, &old.version, target).unwrap();
-            next.activate(&data).unwrap();
+            assert!(matches!(next.activate(&data), Outcome::Installed));
             Activation::begin_at(root.clone(), app.clone(), target)
                 .unwrap()
                 .unwrap()
         };
         let pending = activate();
         pending.validate().unwrap();
+        assert_eq!(
+            paused(&pending.tx.backup(&root).join("client.sqlite")),
+            "false"
+        );
         let snapshot = pending.tx.backup(&root).join("native.sqlite");
         // Simulate an interruption after the first database write.
         Connection::open(&db)
@@ -668,7 +720,16 @@ mod tests {
         verify_bundle(&app, &old.version, &dir).unwrap();
         assert_eq!(value(&db), 2);
         assert!(!snapshot.exists());
+        assert_eq!(paused(&client), "false");
+        Connection::open(&client)
+            .unwrap()
+            .execute("UPDATE settings SET value='true' WHERE key='paused'", [])
+            .unwrap();
         let success = activate();
+        assert_eq!(
+            paused(&success.tx.backup(&root).join("client.sqlite")),
+            "true"
+        );
         success.validate().unwrap();
         success.confirm().unwrap();
         success.confirm().unwrap();
@@ -677,6 +738,7 @@ mod tests {
         assert!(!root.join(PENDING).exists());
         verify_bundle(&app, target, &dir).unwrap();
         assert!(!snapshot.exists());
+        assert_eq!(paused(&client), "true");
         fs::remove_dir_all(dir).unwrap();
         println!("Verified signed bundle swap, interrupted activation, rollback and retry");
     }

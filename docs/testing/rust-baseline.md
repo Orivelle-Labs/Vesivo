@@ -95,6 +95,7 @@
 | `memory.save` | 写入需版本 | 学习 | `memoryId`、`chatId`、`text`、`kind`、`category`、`expiresAtMs`、`allowedChatIds` |
 | `memory.delete` | 写入需版本 | 学习 | `memoryId` |
 
+更新准备只在内存中暂停调度。宿主用 `runtime.cancelUpdate` 和原准备请求的 `prepareId` 解除本次暂停，不改动用户的运行设置。
 当前 Rust 另提供 `reading.mentions` 单独开关群聊专项收信，`data.topics` 只读查询本群话题。`data.messages` 允许按话题、搜索命中或草稿来源定位消息。
 `communication.get` 和 `communication.suggestions` 只读查看沟通偏好与称呼建议。`communication.save` 和 `communication.resolve` 按目标版本或建议依据写入，不授予发送权限。
 委托使用 `tasks.delegate` 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。
@@ -111,7 +112,7 @@
 | --- | --- | --- |
 | API 与路由 | `model.save`、`model.saveChatGPT`、`model.delete`、`model.test`、`model.list` | `model::tests`、`agent_model::tests`、`worker::model_tests` |
 | 登录 | `model.login.start`、`model.login.status`、`model.login.open`、`model.login.cancel` | `model_login::tests`、`lifecycle::tests` |
-| 更新 | `update.check`、`update.download`、`update.cancel`、`update.install` | `updates::tests`、`updates::install::`、`takeover::tests` |
+| 更新 | `update.check`、`update.download`、`update.cancel`、`update.install` | `updates::tests`、`updates::handoff::`、`updates::install::`、`takeover::tests` |
 
 跳版拦截发生在业务启动前。单独的 `vesivo_transition` 只允许打开固定过渡版说明或退出。窗口、状态栏、电源和群关注通知分别由 `lifecycle::tests` 和 `focus_notification::tests` 检查。手动覆盖与界面检查见[工程演练](rust-transition.md)。
 
