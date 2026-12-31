@@ -26,6 +26,152 @@ fn undo(receipt: &V) -> V {
     json!({"action":"undo","changeId":receipt["changeId"]})
 }
 
+fn participation(v: &mut Service, kind: &str) -> V {
+    let mut task = v
+        .new_task(&json!({
+            "chatId":GROUP,"businessKey":format!("local:{kind}"),"title":"查看排期表",
+            "instruction":"那我下周一看看吧","completionCriteria":"本人确认完成",
+            "source":{"type":"owner_gui","messageIds":[format!("om_{kind}")]}
+        }))
+        .unwrap();
+    extend(
+        &mut task,
+        json!({
+            "localOnly":true,"owner":"我","status":"waiting_information","participation":kind,
+            "reason":"等你确认","dueDay":due_day("今天",v.now()),"contextMessageIds":["om_request"],
+            "extractionGeneration":"fixture","extractionObject":"排期表"
+        }),
+    );
+    v.save_task(&task).unwrap();
+    row(v, &task["taskId"])
+}
+
+#[test]
+fn accepting_participation_is_versioned_local_reversible_and_keeps_the_original_source() {
+    for kind in ["confirm", "progress"] {
+        let (_root, h, mut v) = setup();
+        let before = participation(&mut v, kind);
+        let id = &before["taskId"];
+        let summary = v.agent_snapshot().unwrap()["overview"].clone();
+        assert_eq!(summary["upcoming"][0]["participation"], kind);
+        assert_eq!(summary["dueToday"], if kind == "confirm" { 0 } else { 1 });
+        assert!(summary["upcoming"][0].get("instruction").is_none());
+        let cmd = command(&before, "accept");
+        let stale = merged(cmd.clone(), &json!({"version":"0".repeat(64)}));
+        assert_eq!(
+            request(&mut v, "tasks.local", stale)["error"]["kind"],
+            "conflict"
+        );
+        let receipt = change(&mut v, cmd.clone());
+        assert_eq!(receipt["taskId"], *id);
+        let accepted = row(&mut v, id);
+        assert_eq!(accepted["status"], "waiting_information");
+        assert_eq!(accepted["participation"], "action");
+        assert_eq!(accepted["informationVersion"], 1);
+        for key in [
+            "source",
+            "contextMessageIds",
+            "title",
+            "instruction",
+            "dueDay",
+            "extractionGeneration",
+            "extractionObject",
+        ] {
+            assert_eq!(accepted[key], before[key]);
+        }
+        assert_eq!(v.agent_snapshot().unwrap()["overview"]["dueToday"], 1);
+        for invalid in [cmd, command(&accepted, "accept")] {
+            assert_eq!(
+                request(&mut v, "tasks.local", invalid)["error"]["kind"],
+                "conflict"
+            );
+        }
+        change(&mut v, undo(&receipt));
+        assert_eq!(row(&mut v, id), before);
+        let ignored = change(&mut v, command(&before, "remove"));
+        assert_eq!(v.agent_snapshot().unwrap()["overview"]["openCount"], 0);
+        change(&mut v, undo(&ignored));
+        assert_eq!(row(&mut v, id), before);
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+}
+
+#[test]
+fn only_pending_participation_can_be_accepted_and_unconfirmed_work_cannot_be_completed() {
+    let (_root, h, mut v) = setup();
+    let personal = change(&mut v, create());
+    let ordinary = row(&mut v, &personal["taskId"]);
+    for t in [
+        ordinary,
+        participation(&mut v, "waiting"),
+        participation(&mut v, "watch"),
+    ] {
+        assert_eq!(
+            request(&mut v, "tasks.local", command(&t, "accept"))["error"]["kind"],
+            "conflict"
+        );
+    }
+    let pending = participation(&mut v, "confirm");
+    let id = &pending["taskId"];
+    for (method, params) in [
+        ("tasks.local", command(&pending, "complete")),
+        ("tasks.control", json!({"action":"complete","taskId":id})),
+    ] {
+        assert_eq!(
+            request(&mut v, method, params)["error"]["kind"],
+            "permission"
+        );
+    }
+    assert_eq!(row(&mut v, id), pending);
+    let progress = participation(&mut v, "progress");
+    let id = &progress["taskId"];
+    change(&mut v, command(&progress, "complete"));
+    let completed = row(&mut v, id);
+    assert_eq!(completed["status"], "completed");
+    change(&mut v, command(&completed, "reopen"));
+    let reopened = row(&mut v, id);
+    assert!(reopened.get("participation").is_none());
+    assert_eq!(reopened["source"], progress["source"]);
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn editing_or_erasing_participation_stops_tracking_and_erasure_invalidates_undo() {
+    let (_root, h, mut v) = setup();
+    let t = participation(&mut v, "confirm");
+    let id = &t["taskId"];
+    let fields = json!({"title":"阅读排期表","dueAtMs":null,"note":"","dueDay":null});
+    let edited = change(&mut v, merged(command(&t, "edit"), &fields));
+    let check_manual = |v: &mut Service| {
+        let current = row(v, id);
+        assert_eq!(current["reason"], "待跟进");
+        assert_eq!(current["source"], t["source"]);
+        for key in ["participation", "extractionGeneration", "extractionObject"] {
+            assert!(current.get(key).is_none());
+        }
+    };
+    check_manual(&mut v);
+    change(&mut v, undo(&edited));
+    assert_eq!(row(&mut v, id), t);
+    call(
+        &mut v,
+        "tasks.update",
+        json!({"taskId":id,"title":"阅读排期表","completionCriteria":"本人确认完成","dueAtMs":null}),
+    );
+    check_manual(&mut v);
+    let progress = participation(&mut v, "progress");
+    let accepted = change(&mut v, command(&progress, "accept"));
+    v.agent_delete_bodies().unwrap();
+    let deleted = row(&mut v, &progress["taskId"]);
+    assert!(deleted.get("participation").is_none());
+    assert_eq!(deleted["bodyDeleted"], true);
+    assert_eq!(
+        request(&mut v, "tasks.local", undo(&accepted))["error"]["kind"],
+        "conflict"
+    );
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
 #[test]
 fn personal_tasks_survive_restart_never_call_a_model_and_can_reopen() {
     let (root, h, mut v) = setup();
@@ -432,6 +578,8 @@ fn rejects_ambiguous_payloads_delegated_work_and_cross_account_updates() {
         merged(create(), &json!({"dueAtMs":NOW})),
         merged(create(), &json!({"dueDay":"2026-02-30"})),
         merged(create(), &json!({"title":"简".repeat(81)})),
+        json!({"action":"accept","taskId":"fixture"}),
+        json!({"action":"accept","taskId":"fixture","version":"a".repeat(64),"participation":"action"}),
         json!({"action":"review","entries":[]}),
         json!({"action":"undo","changeId":"id","before":{}}),
     ] {

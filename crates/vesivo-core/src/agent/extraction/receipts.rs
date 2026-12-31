@@ -56,8 +56,9 @@ impl Service {
         let mut ids: HashSet<_> = local
             .iter()
             .filter(|t| {
-                automatic(t, &batch["generation"])
-                    && candidates.iter().any(|m| resolution::matches_item(t, m))
+                t["taskId"] == batch["progressTask"] && stable_id(&batch["progressTask"])
+                    || automatic(t, &batch["generation"])
+                        && candidates.iter().any(|m| resolution::matches_item(t, m))
             })
             .flat_map(|t| items(&t["source"]["messageIds"]))
             .map(s)

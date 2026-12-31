@@ -327,8 +327,13 @@ impl Host for Mock {
                 let mut other = request.clone();
                 other.messages[1].content = Some("different".into());
                 assert!(!self.worker.model_allowed(&other));
-                let completing = self.calls.load(Ordering::SeqCst) == 2;
-                let text = if completing {
+                let group = self.chat["chatType"] == "group";
+                let second = self.calls.load(Ordering::SeqCst) == 2;
+                let text = if group && second {
+                    json!({"progress":1})
+                } else if group {
+                    json!({"tasks":[{"kind":"waiting","owner":2,"context":[1],"title":"等{object}修好后复测","object":"导出功能","date":null,"existing":null}]})
+                } else if second {
                     json!({"tasks":[],"completed":[{"owner":3,"existing":1}]})
                 } else {
                     json!({"tasks":[{
@@ -345,10 +350,25 @@ impl Host for Mock {
                     let input: Value =
                         serde_json::from_str(wire["input"][1]["content"].as_str().unwrap())
                             .unwrap();
-                    assert_eq!(input["messages"][0]["text"], "明天能带上收据吗？");
-                    assert_eq!(input["messages"][1]["text"], "好，我给你带过去");
                     assert!(!input.to_string().contains(OWNER));
-                    if completing {
+                    if group {
+                        assert!(!input.to_string().contains(CHAT));
+                        assert!(!input.to_string().contains("om_"));
+                        if second {
+                            assert_eq!(input["progressOnly"], true);
+                            assert_eq!(input["kind"], "waiting");
+                            assert_eq!(input["updates"][0]["text"], "已经修复，可以验证了。");
+                            assert!(input.get("messages").is_none());
+                        } else {
+                            assert_eq!(input["groupParticipation"], true);
+                            assert_eq!(input["messages"][1]["candidate"], true);
+                            assert_eq!(input["messages"][1]["text"], "等修好了我再复测。");
+                        }
+                    } else {
+                        assert_eq!(input["messages"][0]["text"], "明天能带上收据吗？");
+                        assert_eq!(input["messages"][1]["text"], "好，我给你带过去");
+                    }
+                    if !group && second {
                         assert_eq!(input["open"], json!([{"id":1,"title":"带上收据"}]));
                         assert_eq!(input["messages"][2]["replyTo"], 1);
                         assert_eq!(input["messages"][2]["canComplete"], 1);
@@ -1327,6 +1347,67 @@ fn confirmed_observation_crosses_native_progress_boundary_but_never_approves_fir
     assert_eq!(snap["agent"]["workCount"], 1);
     assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
 }
+#[test]
+fn group_participation_and_progress_share_the_bound_task_model_without_reply_authority() {
+    let mut h = Harness::with_chat(
+        false,
+        json!({"chatId":CHAT,"chatType":"group","chatMode":"group","name":"项目组"}),
+    );
+    let grant = h.prepare_inbox(true);
+    h.send("agent.takeover", json!({"chatId":CHAT,"takenOver":true}));
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    *h.host.messages.lock().unwrap() = vec![
+        json!({"messageId":"om_problem","chatId":CHAT,"msgType":"text","text":"导出功能有问题，正在修复。",
+            "sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-200}),
+        json!({"messageId":"om_watch","chatId":CHAT,"msgType":"text","text":"等修好了我再复测。",
+            "sender":{"type":"user","id":OWNER},"createTimeMs":h.host.now()-100}),
+    ];
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    h.host.now.fetch_add(6000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    let original = h.send("tasks.work", json!({}))["tasks"][0].clone();
+    assert_eq!(original["participation"], "waiting");
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.host.messages.lock().unwrap().push(json!({"messageId":"om_fixed","chatId":CHAT,"msgType":"text",
+        "parentId":"om_watch","text":"已经修复，可以验证了。","sender":{"type":"user","id":"ou_peer"},"createTimeMs":h.host.now()-100}));
+    h.send("reading.run", json!({"grantId":grant,"chatId":CHAT}));
+    h.core.tick().unwrap();
+    h.host.now.fetch_add(31_000, Ordering::SeqCst);
+    h.core.tick().unwrap();
+    let current = h.send("tasks.work", json!({}))["tasks"][0].clone();
+    assert_eq!(current["taskId"], original["taskId"]);
+    assert_eq!(current["participation"], "progress");
+    assert_eq!(current["lastProgress"], "已经修复，可以验证了。");
+    let summary = h.core.snapshot().unwrap()["agent"]["overview"].clone();
+    assert_eq!(summary["openCount"], 1);
+    assert_eq!(summary["participationPending"], 1);
+    let receipt=h.send("tasks.local",json!({"action":"dismissProgress","taskId":current["taskId"],"version":current["localVersion"]}));
+    let waiting = h.send("tasks.work", json!({}))["tasks"][0].clone();
+    assert_eq!(waiting["participation"], "waiting");
+    assert_eq!(waiting["contextMessageIds"], original["contextMessageIds"]);
+    assert!(h.core.snapshot().unwrap()["agent"]["overview"]["participationPending"].is_null());
+    h.send(
+        "tasks.local",
+        json!({"action":"undo","changeId":receipt["taskChange"]["changeId"]}),
+    );
+    let t = h.send("tasks.work", json!({}))["tasks"][0].clone();
+    assert_eq!(t, current);
+    h.send(
+        "tasks.local",
+        json!({"action":"accept","taskId":t["taskId"],"version":t["localVersion"]}),
+    );
+    let snap = h.core.snapshot().unwrap();
+    assert_eq!(
+        snap["agent"]["overview"]["upcoming"][0]["participation"],
+        "action"
+    );
+    assert_eq!(snap["agent"]["approvals"], json!([]));
+    assert_eq!(snap["agent"]["workCount"], 1);
+    assert_eq!(snap["agent"]["policies"][0]["usage"]["tokens"], 114);
+    assert_eq!(h.host.calls.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn real_core_task_extraction_uses_task_route_and_never_a_reply_or_learning_ticket() {
     check_extraction(Harness::new());

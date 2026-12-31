@@ -42,7 +42,10 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
     let day =
         |at| DateTime::from_timestamp_millis(at).map(|dt| dt.with_timezone(&Local).date_naive());
     let today = day(now);
-    let due_today = open.iter().filter(|t| day(due_time(t)) == today).count();
+    let due_today = open
+        .iter()
+        .filter(|t| t["participation"] != "confirm" && day(due_time(t)) == today)
+        .count();
     let upcoming = open
         .iter()
         .take(3)
@@ -56,6 +59,7 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
                     "dueAtMs",
                     "dueDay",
                     "status",
+                    "participation",
                     "updatedAtMs",
                 ],
             );
@@ -92,7 +96,21 @@ fn overview(work: &[&V], memories: &[V], now: i64) -> V {
             )
         })
         .collect::<Vec<_>>();
-    json!({"openCount":open.len(),"dueToday":due_today,"upcoming":upcoming,"notes":notes})
+    let mut summary =
+        json!({"openCount":open.len(),"dueToday":due_today,"upcoming":upcoming,"notes":notes});
+    // A change in an existing item doesn't change openCount. Count across
+    // the whole list, even when the item isn't among the three upcoming ones.
+    let pending = open
+        .iter()
+        .filter(|t| {
+            t["status"] == "waiting_information"
+                && one_of(&t["participation"], &["confirm", "progress"])
+        })
+        .count();
+    if pending > 0 {
+        summary["participationPending"] = json!(pending);
+    }
+    summary
 }
 
 impl Service {
@@ -1102,6 +1120,8 @@ impl Service {
                         "factAnswerVersion",
                         "lastProgress",
                         "note",
+                        "participation",
+                        "beforeProgress",
                         "extractionGeneration",
                         "extractionObject",
                         "extractionThread",

@@ -21,7 +21,7 @@ pub(super) fn linked(t: &V, m: &V) -> bool {
             || stable_id(&m["parentId"]) && has(&t["contextMessageIds"], &m["parentId"]))
 }
 
-fn names_object(t: &V, m: &V) -> bool {
+pub(super) fn names_object(t: &V, m: &V) -> bool {
     let object = s(&t["extractionObject"]);
     object
         .chars()
@@ -95,7 +95,7 @@ impl Links {
             let Some((idx, t)) = matches.next() else {
                 continue;
             };
-            if idx >= 8 || matches.next().is_some() {
+            if idx >= 8 || matches.next().is_some() || t["participation"] == "confirm" {
                 continue;
             }
             if review && t["taskId"] != batch["reviewTask"] {
