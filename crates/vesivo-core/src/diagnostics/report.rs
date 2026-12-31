@@ -193,7 +193,7 @@ impl Record {
             NoChange => ("本次没有需要更新的内容。", "无需进一步操作。"),
             Ok if self.token_type == Some(TokenType::Bearer) => (
                 "已核对本人身份，当前登录使用普通凭据（Bearer）。",
-                "可在飞书账号的授权详情中查看登录保护方式。",
+                "可在「飞书账号 → 授权详情」查看令牌类型和到期时间。",
             ),
             Ok => match self.operation {
                 Operation::Authorize

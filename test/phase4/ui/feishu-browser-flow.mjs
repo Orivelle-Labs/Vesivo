@@ -721,8 +721,9 @@ try {
     await accountRows.filter({hasText:label}).click();
     assert.equal(await dialog.locator('.dlg-title h2').innerText(),label);
     if (label==='授权详情') {
+      assert.equal(await dialog.locator('.pad .line').count(),3);
       assert.match(await dialog.innerText(),/当前授权到期.*续期凭据到期.*令牌类型/s);
-      assert.doesNotMatch(await dialog.innerText(),/设备密钥|available/);
+      assert.doesNotMatch(await dialog.innerText(),/登录保护|绑定设备|设备密钥|available/);
       await screenshot('authorization-details');
     }
     await dialog.locator('.dlg-title').getByRole('button',{name:'返回'}).click();
