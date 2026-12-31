@@ -5,7 +5,6 @@
  */
 export const iconNodes: Record<string, Array<[string, Record<string,string|number>]>> = {
   // Custom paths.
-  pin: [["path",{"d":"M14 3l7 7m-8-6L9 9l-4 1-1 1 9 9 1-1 1-4 5-4M9 15l-6 6"}]],
   listFeed: [["path",{"d":"M4 6h1m4 0h12M4 12h1m4 0h12M4 18h1m4 0h12"}]],
   sortRecent: [["path",{"d":"M5 3v18m-3-4 3 4 3-4M11 5h11M11 11h8M11 17h4"}]],
   target: [["circle",{"cx":"12","cy":"12","r":"8.5"}],["circle",{"cx":"12","cy":"12","r":"4.4"}],["circle",{"cx":"12","cy":"12","r":"1","fill":"currentColor"}]],

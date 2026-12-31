@@ -286,11 +286,6 @@ fn groups_users_and_mute_metadata_remain_distinct() {
         json!({"types":"p2p,group","page_size":50,"page_token":"more","sort_type":"ByActiveTimeDesc","user_id_type":"open_id"})
     );
     assert!(build::plan("listChats", &json!({"chatType":"all"})).is_none());
-    let groups = json!({"chatType":"group","recent":true,"pageSize":30,"pageToken":"older"});
-    assert_eq!(
-        query(&cli("listChats", &groups)),
-        json!({"types":"group","page_size":30,"page_token":"older","sort_type":"ByActiveTimeDesc","user_id_type":"open_id"})
-    );
     let page = |p: &V, rows: V| {
         envelope(
             "listChats",
@@ -299,10 +294,6 @@ fn groups_users_and_mute_metadata_remain_distinct() {
         )
     };
     let rows = json!([{"chat_id":"oc_group","chat_mode":"group"},{"chat_id":"oc_t","chat_mode":"topic"},{"chat_id":"oc_peer","chat_mode":"p2p","p2p_target_id":"ou_member","p2p_target_type":"user"}]);
-    assert_eq!(
-        page(&groups, json!([rows[0], rows[1]]))["data"]["items"],
-        json!([{"chatId":"oc_group","chatType":"group","chatMode":"group"},{"chatId":"oc_t","chatType":"group","chatMode":"topic"}])
-    );
     assert_eq!(
         page(&p, rows)["data"],
         json!({"items":[{"chatId":"oc_group","chatType":"group","chatMode":"group"},{"chatId":"oc_t","chatType":"group","chatMode":"topic"},{"chatId":"oc_peer","chatType":"p2p","chatMode":"p2p","p2pTargetId":"ou_member","p2pTargetType":"user"}],"hasMore":true,"nextPageToken":"next"})

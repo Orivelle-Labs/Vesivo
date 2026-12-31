@@ -68,7 +68,6 @@ const rustFields={...b.contract.fields,
   'tasks.local':['action','taskId','version','title','note','dueAtMs','dueDay','entries','changeId'],
   'tasks.deleteCompleted':['workVersion','taskIds','selection','selectionDigest'],
   'tasks.delegate':['action','instruction','chatId','messageId','focusItemId','sourceTaskId','suggestionId','taskId','version','text','note'],
-  'chats.pin':['chatId','hours'],
   'chats.markRead':['chatId','activityId'],'tasks.handled':['action','chatId','changeId']};
 const rustReads=[...b.contract.readOnly,'communication.get','communication.suggestions'];
 rustReads.splice(1,0,'diagnostics.list','diagnostics.export');
@@ -138,7 +137,6 @@ for(const m of b.methods)line('| '+[label(m),b.contract.internal.includes(m)?'�
 line('');
 line('更新准备只在内存中暂停调度。宿主用 '+label('runtime.cancelUpdate')+' 和原准备请求的 '+label('prepareId')+' 解除本次暂停，不改动用户的运行设置。');
 line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专项收信，'+label('data.topics')+' 只读查询本群话题。'+label('data.messages')+' 允许按话题、搜索命中或草稿来源定位消息。');
-line(label('chats.pin')+' 按当前账号和群 ID 在本机保存临时置顶期限，不修改关注、读取或回复设置。');
 line(label('communication.get')+' 和 '+label('communication.suggestions')+' 只读查看沟通偏好与称呼建议。'+label('communication.save')+' 和 '+label('communication.resolve')+' 按目标版本或建议依据写入，不授予发送权限。');
 line('委托使用 '+label('tasks.delegate')+' 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。');
 line(label('tasks.deleteCompleted')+' 只删除本人确认的已完成任务，按任务列表版本和所选编号整批核对。');

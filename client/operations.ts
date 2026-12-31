@@ -28,7 +28,6 @@ export function operationFor(request: Mutation, snapshot: ClientSnapshot | null,
     case 'agent.takeover':
       return {method, area:'chat', chatId:params.chatId, taskId:params.draft?.taskId};
     case 'reading.run':
-    case 'chats.pin':
     case 'tasks.capture':
       return {method, area:'chat', chatId:params.chatId};
     case 'tasks.deleteCompleted': return {method,area:'taskList'};
@@ -97,7 +96,7 @@ export function blocks(active: Operation, area: Area, target?: OperationTarget) 
   if (area === 'chat') return active.area === 'controls' || active.area === 'model';
   if (area === 'model' || area === 'modelTest') {
     return active.area === 'model' || active.area === 'modelTest'
-      || (active.area === 'chat' && active.method !== 'tasks.capture' && active.method !== 'reading.run' && active.method !== 'chats.pin')
+      || (active.area === 'chat' && active.method !== 'tasks.capture' && active.method !== 'reading.run')
       || active.method === 'agent.learnNow' || active.method === 'memory.organize';
   }
   if (active.area === 'model' && ['controls','policies','memory','focus'].includes(area)) return true;

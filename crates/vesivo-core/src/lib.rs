@@ -37,7 +37,7 @@ mod storage;
 mod topic;
 pub use topic::valid as valid_thread_id;
 pub mod vision;
-pub use inbox::{feishu_paragraph_text, reconcile_account_set, valid_chat_pin};
+pub use inbox::{feishu_paragraph_text, reconcile_account_set};
 pub use learning::conversation::{
     SUMMARY_PROMPT, matches_summary_prompt, retired_summary_policy, valid_summary_filter,
     valid_summary_selection,

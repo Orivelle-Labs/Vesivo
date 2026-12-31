@@ -2,7 +2,6 @@ import type { AgentApproval, AgentPolicy, ConversationTask } from '../shared/age
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 import { feishuReady, configuredModelReady } from './external-state.ts';
 import { messageParagraphs, plainMessageText } from './message-text.ts';
-import { editableContact } from './communication.ts';
 
 export type ConversationTab = '待处理' | '关注' | '已处理';
 export type ConversationPanel = { kind:'directory'; chatId?:string; section?:'communication' }
@@ -462,35 +461,14 @@ export function conversationQueue(tasks: ConversationTask[], approvals: AgentApp
     count: byChat.size, badgeCount: byChat.size + focusOnly };
 }
 
-export function pinnedGroup(chat:Chat, now:number) {
-  return chat.chatType==='group' && (chat.pinnedUntilMs ?? 0)>now && editableContact(chat,now);
-}
-
-const pinTime = new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
-export function pinExpiry(chat:Chat) {
-  return chat.pinnedUntilMs ? '置顶至 '+pinTime.format(chat.pinnedUntilMs) : '';
-}
-
-function pinnedRow(chat:Chat) {
-  const row=activityRow(chat);
-  if (!chat.activity?.preview) row.summary=(chat.muted?'免打扰 · ':'')+pinExpiry(chat);
-  return row;
-}
-
-export function inboxSections(queue:ReturnType<typeof conversationQueue>, chats:Chat[], recent:Chat[], search:boolean, openedKey='', now=Date.now()):ConversationGroup[] {
-  const pending = new Map(queue.conversations.map(r=>[r.chatId,r]));
+export function inboxSections(queue:ReturnType<typeof conversationQueue>, chats:Chat[], recent:Chat[], search:boolean, openedKey=''):ConversationGroup[] {
+  const pending = new Set(queue.conversations.map(r=>r.chatId));
   const activity = activityGroups(chats,recent,search,openedKey)[0];
-  // Keep a pending turn, including its review identity and all related issues,
-  // on the pinned row. Pinning is only a display choice, never a new task.
-  const pins = search ? [] : chats.filter(c=>pinnedGroup(c,now))
-    .map(c=>pending.get(c.chatId) ?? pinnedRow(c)).sort((a,b)=>b.time-a.time);
-  const pinned = new Set(pins.map(r=>r.chatId));
-  const others = activity.rows.filter(r=>!pending.has(r.chatId) && !pinned.has(r.chatId));
-  const sections:ConversationGroup[] = pins.length
-    ? [{title:'临时置顶',icon:'pin',rows:pins},{title:'待处理',rows:queue.conversations.filter(r=>!pinned.has(r.chatId))}]
-    : [{title:'',rows:queue.conversations}];
-  sections.push({title:search?'其他会话':activity.title || '其他未读与新会话',icon:'messages',rows:others,collapsible:!search});
-  return sections;
+  const others = activity.rows.filter(r=>!pending.has(r.chatId));
+  return [
+    {title:'',rows:queue.conversations},
+    {title:search?'其他会话':activity.title || '其他未读与新会话',icon:'messages',rows:others,collapsible:!search},
+  ];
 }
 
 export function activityRow(c: Chat): ConversationItem {

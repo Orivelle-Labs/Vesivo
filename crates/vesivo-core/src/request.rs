@@ -40,7 +40,6 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         | "preferences.save"
         | "chats.discover"
         | "chats.markRead"
-        | "chats.pin"
         | "memory.save"
         | "memory.organize"
         | "memory.resolve"
@@ -193,9 +192,6 @@ fn validate(r: &V, internal: bool) -> Result<()> {
     }
     if m == "memory.resolve" && !valid_memory_resolution(p) {
         return fail("validation", "请核对本组整理建议和操作。");
-    }
-    if m == "chats.pin" && !valid_chat_pin(p) {
-        return fail("validation", "请核对置顶群和时长。");
     }
     if m == "memory.manage"
         && let Some(version) = p.get("memoryVersion")
