@@ -15,7 +15,7 @@ const client = useClientStore();
 const d = props.directory;
 const panel = ref<HTMLElement>(), input = ref<HTMLInputElement>(), results=ref<HTMLElement>();
 const text = computed({get:()=>d.query,set:value=>d.find(value)});
-const query = computed(()=>d.query.trim());
+const query = computed(()=>d.searchText);
 const titles = computed(()=>new Map(threadOptions(d.page?.topics ?? []).map(o=>[o.value,o.label])));
 function snippet(row:TopicRow) {
   const body = plainMessageText(row.snippet || '',false,true);

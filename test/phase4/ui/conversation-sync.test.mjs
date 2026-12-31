@@ -39,16 +39,19 @@ function reviewFixture(t) {
   return client;
 }
 
+const readScopes=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
+const readableGroup={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit',actions:{read_context:true}};
+
 test('topic paging discards stale and misrouted rows and never acknowledges the whole chat',async t=>{
   // Unmount before the shared fixture restores window.
   let app;
   t.after(()=>app?.unmount());
   const client=reviewFixture(t), profile='vesivo-owned-v1';
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes}};
   const chatId='oc_topics', thread=Vue.ref('omt_a'), pages=[], writes=[];
   client.snapshot={...client.snapshot,readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}]};
-  const chat=Vue.ref({chatId,chatType:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit',activity:{kind:'message',id:'batch',unreadCount:3}});
+  const chat=Vue.ref({...readableGroup,chatId,activity:{kind:'message',id:'batch',unreadCount:3}});
   const page=(threadId,id)=>({messages:[{messageId:id,threadId,chatId}],total:2});
   client.call=async (method,params)=>{
     if(method==='data.messages')return new Promise(finish=>pages.push({params,finish}));
@@ -85,18 +88,32 @@ test('topic paging discards stale and misrouted rows and never acknowledges the 
   pages[3].finish(page('omt_b','om_old'));await retry;
   assert.deepEqual(history.history.value.map(m=>m.messageId),['om_old','om_new']);
   assert.deepEqual(writes,[]);
+  // A partial scope refresh leaves the same account, session and private-chat access.
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,scopeGranted:readScopes.slice(0,-1)}};
+  await Vue.nextTick();
+  assert.equal(client.feishuReady,true);
+  assert.deepEqual(history.history.value,[]);
+  assert.equal(pages.length,4);
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,scopeGranted:readScopes}};
+  await Vue.nextTick();
+  pages[4].finish(page('omt_b','om_restored'));await settle();
+  assert.deepEqual(history.history.value.map(m=>m.messageId),['om_restored']);
+  chat.value.expiresAtMs=client.now+1000;
+  client.now=chat.value.expiresAtMs;await Vue.nextTick();
+  assert.deepEqual(history.history.value,[]);
+  chat.value.expiresAtMs=null;
   thread.value='';await Vue.nextTick();
   assert.deepEqual(history.history.value,[]);
-  assert.deepEqual(pages[4].params,{chatId,offset:0,limit:30});
-  pages[4].finish(page('omt_a','om_all'));await settle();
+  assert.deepEqual(pages[5].params,{chatId,offset:0,limit:30});
+  pages[5].finish(page('omt_a','om_all'));await settle();
   assert.deepEqual(writes,[['chats.markRead',{chatId,activityId:'batch'}]]);
 });
 
 test('the topic directory searches beyond the current page and isolates filters, stale pages and logins',async t=>{
   const client=reviewFixture(t), profile='vesivo-owned-v1';
-  const group={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit'};
+  const group=readableGroup;
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes},
     readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:['oc_a','oc_b','oc_c'],expiresAtMs:null}],
     chats:[{...group,chatId:'oc_a',chatMode:'topic'},{...group,chatId:'oc_b',groupMessageType:'thread'},
       {...group,chatId:'oc_c',hasTopics:true},{...group,chatId:'oc_plain'},{...group,chatId:'oc_excluded',hasTopics:true,selected:false}]};
@@ -160,12 +177,82 @@ test('the topic directory searches beyond the current page and isolates filters,
   assert.ok(calls.every(c=>c.method==='data.topics'));
 });
 
+function topicRefreshFixture(t) {
+  const client=reviewFixture(t),profile='vesivo-owned-v1',chatId='oc_topics',calls=[];
+  client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes},
+    readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}],
+    chats:[{...readableGroup,chatId,expiresAtMs:client.now+1000}],data:{messageCount:8,bodyCount:8}};
+  client.call=async(method,params,{isCurrent})=>new Promise(finish=>calls.push({params,isCurrent,finish}));
+  const scope=Vue.effectScope(),chat=Vue.computed(()=>client.snapshot.chats[0]);
+  const dir=scope.run(()=>useTopicDirectory(chat,Vue.ref('omt_0')));
+  t.after(()=>scope.stop());
+  const finish=async(call,total=7)=>{
+    const offset=call.params.offset??0;
+    const topics=Array.from({length:Math.min(6,total-offset)},(_,i)=>({threadId:'omt_'+(i+offset)}));
+    call.finish({topics,offset,total,counts:{all:8,at:1,pending:total,mine:0}});
+    await new Promise(done=>setImmediate(done));
+  };
+  const refresh=async()=>{client.snapshot={...client.snapshot,data:{...client.snapshot.data,messageCount:9}};await Vue.nextTick();};
+  dir.open();
+  return {client,dir,calls,finish,refresh};
+}
+
+test('a filtered directory reopened during a badge refresh reissues its filter and discards the stale result',async t=>{
+  const {dir,calls,finish,refresh}=topicRefreshFixture(t);
+  await finish(calls[0],8);
+  dir.find('','at');await finish(calls[1],1);
+  dir.close();await refresh();
+  assert.equal(calls[2].params.filter,'all');
+  dir.open();
+  assert.equal(calls[2].isCurrent(),false);
+  assert.equal(calls[3].params.filter,'at');
+  await finish(calls[3],1);await finish(calls[2],8);
+  assert.equal(dir.page.total,1);
+  assert.equal(dir.current.threadId,'omt_0');
+});
+
+test('when the last pending topic leaves a page the directory returns to a valid page',async t=>{
+  const {dir,calls,finish,refresh}=topicRefreshFixture(t);
+  await finish(calls[0],8);
+  dir.find('','pending');await finish(calls[1]);
+  dir.move(1);await finish(calls[2]);
+  assert.equal(dir.page.offset,6);
+  await refresh();await finish(calls[3],6);
+  assert.equal(calls.length,5);
+  assert.equal(calls[4].params.filter,'pending');
+  assert.equal(calls[4].params.offset,0);
+  await finish(calls[4],6);
+  assert.equal(dir.page.topics.length,6);
+  assert.equal(dir.selected,'omt_0');
+});
+
+for (const reason of ['platform scope','chat action','chat expiry']) {
+  test('topic cache and in-flight reads stop on loss of '+reason+' in the same session',async t=>{
+    const {client,dir,calls,finish,refresh}=topicRefreshFixture(t);
+    await finish(calls[0],8);
+    assert.equal(dir.current.threadId,'omt_0');
+    await refresh();
+    const state=client.snapshot;
+    if (reason==='platform scope') client.snapshot={...state,connection:{...state.connection,scopeGranted:readScopes.slice(0,-1)}};
+    if (reason==='chat action') client.snapshot={...state,chats:[{...state.chats[0],actions:{read_context:false}}]};
+    if (reason==='chat expiry') client.now=state.chats[0].expiresAtMs;
+    await Vue.nextTick();
+    assert.equal(client.feishuReady,true);
+    assert.equal(calls[1].isCurrent(),false);
+    await finish(calls[1],8);
+    assert.equal(dir.available,false);assert.equal(dir.opened,false);
+    assert.equal(dir.page,undefined);assert.equal(dir.current,undefined);assert.equal(dir.total,undefined);
+    assert.equal(calls.length,2);
+  });
+}
+
 test('search matches use their own offset and wrap both ways without moving the approval anchor',async t=>{
   let app;
   t.after(()=>app?.unmount());
   const client=reviewFixture(t),profile='vesivo-owned-v1';
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes}};
   globalThis.window.addEventListener=globalThis.window.removeEventListener=()=>{};
   const chatId='oc_topics',threadId='omt_thread',calls=[],query=Vue.ref('登录'),target=Vue.ref('om_source');
   client.snapshot={...client.snapshot,readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}]};
@@ -174,7 +261,7 @@ test('search matches use their own offset and wrap both ways without moving the 
   const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
   let history;
   app=renderer.createApp({setup(){
-    history=useConversationHistory(Vue.ref({chatId,chatType:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit'}),target,Vue.ref(true),Vue.ref(threadId),query);
+    history=useConversationHistory(Vue.ref({...readableGroup,chatId}),target,Vue.ref(true),Vue.ref(threadId),query);
     return ()=>null;
   }});
   app.mount({});

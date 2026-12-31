@@ -16,6 +16,7 @@ export function useTopicDirectory(chat:ComputedRef<Chat|undefined>, selected:Com
   const page = shallowRef<TopicPage>(), current = shallowRef<TopicRow>();
   const total = ref<number>();
   const scope = computed(()=>client.feishuReady ? topicReadScope(chat.value,client.snapshot,client.now) : '');
+  const searchText = computed(()=>query.value.trim().replace(/\s+/gu,' '));
   const queryError = computed(()=>{
     const text=query.value.trim();
     if (Array.from(text).length>80) return '关键词最多 80 个字符';
@@ -40,8 +41,11 @@ export function useTopicDirectory(chat:ComputedRef<Chat|undefined>, selected:Com
     const valid = ()=>token===serial && key===scope.value;
     // A closed directory only refreshes the badge and selected title. Never
     // rerun a dismissed search just because new messages have arrived.
-    const text = opened.value ? query.value.trim() : '';
+    const text = opened.value ? searchText.value : '';
     const mode = opened.value ? filter.value : 'all';
+    // Reopening a filtered view while this badge read is in flight must
+    // request that filter again, even if the previous page was cached.
+    if (!opened.value && (searchText.value || filter.value!=='all')) page.value=undefined;
     const get = ()=>client.call('data.topics',{
       chatId, filter:mode, limit:pageSize,
       ...(text ? {query:text} : {}), ...(anchor ? {threadId:anchor} : {offset}),
@@ -57,7 +61,13 @@ export function useTopicDirectory(chat:ComputedRef<Chat|undefined>, selected:Com
         failed.value=true;
         return;
       }
-      page.value=text===query.value.trim() && mode===filter.value ? data : undefined;
+      // A background change can remove the last row of a filtered page.
+      // Only move backwards, without changing the selected conversation.
+      if (!anchor && data.total>0 && offset>=data.total) {
+        load('',Math.floor((data.total-1)/pageSize)*pageSize);
+        return;
+      }
+      page.value=text===searchText.value && mode===filter.value ? data : undefined;
       if (!text) total.value=data.counts.all;
       const match=data.topics.find(t=>t.threadId===selected.value);
       if (match || (!text && mode==='all' && anchor===selected.value)) current.value=match;
@@ -114,7 +124,7 @@ export function useTopicDirectory(chat:ComputedRef<Chat|undefined>, selected:Com
       if (opened.value && page.value) load('',page.value.offset);
       else load();
     },{immediate:true});
-  return reactive({available:computed(()=>!!scope.value),opened,page,selected,current,total,query,filter,
+  return reactive({available:computed(()=>!!scope.value),opened,page,selected,current,total,query,searchText,filter,
     loading,failed,queryError,open,close,find,move,retry:()=>load()});
 }
 export type TopicDirectory = ReturnType<typeof useTopicDirectory>;
