@@ -7,6 +7,7 @@ import { chromium } from '@playwright/test';
 import { delegationFlow, delegationMutation } from './delegation-browser-flow.mjs';
 import { delegationFeedbackFlow, feedbackMutation } from './delegation-feedback-browser-flow.mjs';
 import { completedTaskFlow } from './completed-task-flow.mjs';
+import { participationFlow } from './participation-browser-flow.mjs';
 
 const out=resolve(process.env.VESIVO_TASK_SHOTS || '.local/task-browser');
 mkdirSync(out,{recursive:true});
@@ -56,6 +57,10 @@ state.agent.approvals=[{approvalId:'draft-id',callId:'send-notice',taskId:'notic
   policyVersion:1,digest:'first',expiresAtMs:now+3600000,status:'pending',reason:'请核对并确认这条回复。'}];
 state.data.bodyCount=8;
 function listProjection(t) {
+  if (!t.delegation && t.sourceMessages) {
+    const {sourceMessages,contextMessageIds,...personal}=t;
+    return personal;
+  }
   if (!t.delegation) return t;
   const {sourceMessages,delegation:{events,needsRefresh,...delegation},...task}=t;
   if (delegation.feedback) {
@@ -89,7 +94,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   }
   const t=work.find(t=>t.taskId===p.taskId);
   if (method==='tasks.get') {
-    if (t.delegation) return result(t);
+    if (t.delegation || t.sourceMessages) return result(t);
     if (held && p.taskId==='meeting') { changed(); await held.promise; }
     const msg={messageId:'om_'+t.taskId,chatId:t.chatId,createTimeMs:at(10,25),source:'self_unattributed',text:t.instruction};
     const peer={messageId:'om_peer',chatId:t.chatId,createTimeMs:at(10,23),source:'peer',senderName:'林悦',text:'今天下班前能把本周的进展和下周计划发到群里吗？'};
@@ -147,8 +152,13 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
         work.push(task(receipt.taskId,p.title,0,'',p.dueAtMs,{note:p.note,dueDay:p.dueDay,chatId:'',source:{type:'owner_gui',messageIds:[]},businessKey:'personal:new'}));
       } else {
         assert.equal(p.version,t.localVersion);receipt.taskId=t.taskId;
-        if (p.action==='edit') Object.assign(t,{title:p.title,note:p.note,dueDay:p.dueDay,dueAtMs:p.dueAtMs});
-        else t.status=({complete:'completed',remove:'cancelled',reopen:'waiting_information',pause:'paused',resume:'waiting_information'})[p.action];
+        if (p.action==='edit') {
+          Object.assign(t,{title:p.title,note:p.note,dueDay:p.dueDay,dueAtMs:p.dueAtMs});
+          delete t.participation;
+        } else if (p.action==='accept') {
+          assert.ok(t.localOnly && t.status==='waiting_information' && ['confirm','progress'].includes(t.participation));
+          t.participation='action';
+        } else t.status=({complete:'completed',remove:'cancelled',reopen:'waiting_information',pause:'paused',resume:'waiting_information'})[p.action];
         if (p.action==='reopen') t.result=null;
       }
     }
@@ -566,6 +576,7 @@ try {
   assert.equal(mutations.length,lastDelete+2);
   assert.deepEqual(mutations.at(-1),mutations.at(-2));
   assert.deepEqual(mutations.at(-1).taskIds,['last']);
+  await participationFlow({page,state,task,getWork:()=>work,at,mutations,push,el,button,click,tab,shot,heading,dialog,undoLast,search});
   assert.deepEqual(faults,[]);
   console.log('Task workspace passed',JSON.stringify({mutations:mutations.length,reads:reads.length}));
 } catch(e) {

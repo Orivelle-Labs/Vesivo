@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { completedDeletion, localDay, dayName, taskDate, taskLists, taskGroups, taskSources, taskTab } from '../../../client/tasks.ts';
+import { completedDeletion, localDay, dayName, participationLabel, participationReview, taskDate, taskLists, taskGroups, taskSourcePreview, taskSources, taskTab } from '../../../client/tasks.ts';
 
 const today='2026-12-31';
 const at = (day,h=12) => new Date(2026,11,day,h,0,0,0).getTime();
@@ -83,6 +83,57 @@ test('review candidates are isolated, unfinished operations and unknown receipts
   assert.equal(taskTab(task('a',{status:'paused'}),pending),'todo');
   assert.equal(taskTab(task('u',{bodyDeleted:true,status:'unknown'}),pending),'confirm');
   for (const props of [{bodyDeleted:true},{legacyCandidate:true},{status:'cancelled'}]) assert.equal(taskTab(task('c',props),pending),null);
+});
+
+test('group participation keeps one personal item through waiting, review, pause and acceptance',()=>{
+  const action=task('看接口变更',{participation:'action',dueDay:today});
+  const wait=task('复测',{participation:'waiting',dueDay:'2027-01-01'});
+  const watch=task('排期',{participation:'watch'});
+  const check=task('核对提测范围',{participation:'confirm',instruction:'那我下周一看看吧'});
+  const update=task('验收',{participation:'progress',lastProgress:'更新已经上线'});
+  const paused=task('暂停',{participation:'waiting',status:'paused'});
+  const jobs=[watch,check,action,update,wait,paused];
+  const lists=q=>taskLists(jobs,names,new Set(),q);
+  const groups=()=>taskGroups(lists('').todo,'todo',today);
+  assert.deepEqual(groups().map(g=>g.label),['今天','未设日期','等待进展']);
+  assert.deepEqual(groups()[2].rows.map(r=>[r.task.taskId,r.time]),[['复测','明天'],['排期','']]);
+  assert.deepEqual(lists('').confirm.map(r=>participationLabel(r.task)),['可能需要我跟进','有新进展']);
+  assert.equal(lists('周一').confirm[0].task,check);
+  assert.equal(lists('上线').confirm[0].task,update);
+  assert.equal(taskDate(action,today),'今天跟进');
+  assert.equal(participationLabel(paused),'');
+  wait.participation='progress';
+  assert.equal(lists('').confirm.length,3);
+  assert.equal(groups()[2].rows.length,1);
+  wait.participation='action';
+  assert.equal(groups()[1].rows[0].task,wait);
+  assert.equal(lists('').todo.length,4);
+  for (const status of ['paused','completed','cancelled']) {
+    assert.equal(participationReview({...check,status}),false);
+    assert.equal(participationLabel({...update,status}),'');
+  }
+});
+
+test('group previews distinguish identical quotes, the owner, and the actual progress by reference',()=>{
+  const latest='修复版本已成功部署。'.repeat(80);
+  const item=task('复测',{participation:'progress',threadId:'topic',
+    source:{type:'owner_gui',messageIds:['owner']},contextMessageIds:['first','fix'],lastProgress:latest.slice(0,320)});
+  const row=(messageId,text,source='peer')=>({messageId,chatId:'oc_room',threadId:'topic',text,source});
+  const source=[row('first','接口修复预计周五完成'),row('owner','那我下周一看看吧','self_unattributed'),
+    row('fix',latest),row('other','已告知产品组'),row('copy',latest,'agent_echo'),row('gone',latest)];
+  source.at(-1).deleted=true;
+  const rows=()=>taskSources(item,source,'项目组',true);
+  const preview=()=>taskSourcePreview(item,rows());
+  assert.deepEqual(preview().map(r=>[r.id,r.tag]),[['first',''],['owner','我的原话'],['fix','最新进展']]);
+  assert.equal(rows()[4].author,'青雀');
+  source.push(row('duplicate',latest));
+  assert.deepEqual(rows().filter(r=>r.tag==='最新进展').map(r=>r.id),['fix']);
+  assert.ok(preview().some(r=>r.id==='owner'));
+  source[2].threadId='another';
+  assert.ok(!rows().some(r=>r.tag==='最新进展'));
+  source[2].threadId='topic';
+  source[2].bodyDeleted=true;
+  assert.ok(!rows().some(r=>r.tag==='最新进展'));
 });
 
 test('only same-chat references are rendered. Captured messages and assistant echoes are not attributed to the owner',()=>{

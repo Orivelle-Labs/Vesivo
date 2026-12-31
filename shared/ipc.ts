@@ -66,7 +66,7 @@ export type ReviewDecision = TaskReference & ({choice:'remove'|'keep'} | {choice
 export type LocalTaskChange =
   | ({action:'create'} & PersonalTaskFields)
   | ({action:'edit'} & TaskReference & PersonalTaskFields)
-  | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'} & TaskReference)
+  | ({action:'complete'|'remove'|'reopen'|'pause'|'resume'|'accept'} & TaskReference)
   | {action:'review'; entries:ReviewDecision[]}
   | {action:'undo'; changeId:string};
 export type DiagnosticSettings = { enabled:boolean; days:1|3|7 };
