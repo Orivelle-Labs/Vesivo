@@ -272,7 +272,13 @@ impl Service {
         remove(t, &["trigger", "pauseSource"]);
         bump(t, now);
         if t["delegation"]["kind"] == "notify" {
+            // A reply can arrive while the original platform receipt is unknown.
+            // Move its references to observation before finish clears active work.
+            let pending = std::mem::take(&mut t["delegationState"]["pending"]);
             finish(t, "已通知对方，发送结果已核对。", now, "platform_readback");
+            if !items(&pending).is_empty() {
+                t["delegationState"]["feedback"] = json!({"queue":pending,"due":now});
+            }
         } else if yes(&t["delegationState"]["overflow"]) {
             remove(&mut t["delegationState"], &["overflow"]);
             let question = "回执核对期间有较多新消息，请查看原会话后决定如何继续。";

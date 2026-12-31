@@ -1,7 +1,7 @@
 import type { AgentTask, TaskMessage } from '../shared/agent';
 import type { MethodMap } from '../shared/ipc';
 import { needsAttention } from './agent.ts';
-import { delegationTab } from './delegation.ts';
+import { completedFeedback, delegationTab } from './delegation.ts';
 
 export const taskTabs = {todo:'待办', confirm:'待确认', done:'已完成'} as const;
 export type TaskTab = keyof typeof taskTabs;
@@ -60,8 +60,14 @@ function completionEvidence(t:AgentTask) {
   if (evidence?.source==='owner_message' && evidence.messageIds?.length===1
       && t.source.messageIds.includes(evidence.messageIds[0])) return evidence;
 }
+function completedAt(t:AgentTask) {
+  // Neither a new reply nor marking it read changes when the assignment ended.
+  const result=t.result as {evidence?:{confirmedAtMs?:number}}|null;
+  const confirmed=t.delegation && result?.evidence?.confirmedAtMs;
+  return confirmed ?? completionEvidence(t)?.atMs ?? t.updatedAtMs;
+}
 function timing(t:AgentTask) {
-  const at = t.status==='completed' ? completionEvidence(t)?.atMs ?? t.updatedAtMs : t.dueAtMs;
+  const at = t.status==='completed' ? completedAt(t) : t.dueAtMs;
   return {day: at==null ? t.dueDay || '' : localDay(at), time:at==null ? '' : timeName(at)};
 }
 export function taskDate(t:AgentTask, today:string) {
@@ -88,18 +94,31 @@ export function taskLists(tasks:AgentTask[], names:Map<string,string>, pending:S
   return results;
 }
 export function taskGroups(rows:TaskRow[], tab:TaskTab, today:string) {
-  const buckets = new Map<string,TaskRow[]>();
+  const buckets = new Map<string,TaskRow[]>(), unread:TaskRow[]=[];
   for (const row of rows) {
+    const feedback=tab==='done' && completedFeedback(row.task);
+    if (feedback && feedback.unread) {
+      const at=feedback.atMs;
+      const when=at==null?'':(localDay(at)===today?'':dayName(localDay(at),today)+' ')+timeName(at);
+      unread.push({...row,time:when});
+      continue;
+    }
     const group = buckets.get(row.day) ?? [];
     group.push(row);
     buckets.set(row.day,group);
   }
-  return [...buckets].sort(([a],[b])=> !a ? 1 : !b ? -1 : tab==='done' ? b.localeCompare(a) : a.localeCompare(b))
+  const groups=[...buckets].sort(([a],[b])=> !a ? 1 : !b ? -1 : tab==='done' ? b.localeCompare(a) : a.localeCompare(b))
     .map(([day,items])=>({
       day, label:dayName(day,today)+(tab==='done'?'完成':''),
       overdue:tab!=='done' && !!day && day<today,
-      rows:items.sort((a,b)=>(tab==='done' ? 0 : (a.time||'99').localeCompare(b.time||'99')) || b.task.updatedAtMs-a.task.updatedAtMs)
+      rows:items.sort((a,b)=>tab==='done' ? completedAt(b.task)-completedAt(a.task)
+        : (a.time||'99').localeCompare(b.time||'99') || b.task.updatedAtMs-a.task.updatedAtMs)
     }));
+  if (unread.length) {
+    const latest=(row:TaskRow)=>row.task.delegation?.feedback?.atMs ?? row.task.updatedAtMs;
+    groups.unshift({day:'feedback',label:'新反馈',overdue:false,rows:unread.sort((a,b)=>latest(b)-latest(a))});
+  }
+  return groups;
 }
 
 export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, group:boolean) {

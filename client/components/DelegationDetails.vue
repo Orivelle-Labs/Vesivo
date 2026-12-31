@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { AgentTask, Delegation, DelegationCandidate } from '../../shared/agent';
 import type { DelegationRequest } from '../../shared/ipc';
 import { useClientStore } from '../stores/client';
-import { assistanceOptions, confirmationIssue, delegationArchived, delegationChats, delegationLabels, delegationReason, delegationTab,
+import { assistanceOptions, completedFeedback, confirmationIssue, delegationArchived, delegationChats, delegationLabels, delegationReason, delegationTab, feedbackIssue,
   planIssue, recheckIssue, reminderSummary } from '../delegation';
 import { dayName, localDay, taskTitle, timeName } from '../tasks';
 import { replyDirections, threadName } from '../conversations';
@@ -80,7 +80,23 @@ const noteIssue=computed(()=>!canRun.value?'请先检查飞书和模型连接，
   : !withinTextLimit(answer.value.trim(),4000)?'补充内容最多 4000 字节。':'');
 const summary=computed(()=>stage.value==='paused' || stage.value==='failed' ? props.task.reason
   : props.delegation.summary || props.task.lastProgress || props.task.reason);
-const delivery=computed(()=>client.replies.delivery==='auto'?'已确认范围内的常规追问可按全局设置自动发送。':'后续消息按全局设置逐条确认。');
+const delivery=computed(()=>props.delegation.kind==='notify'
+  ? '核对发送结果后即完成通知。青雀会整理后续相关反馈，不主动催促。'
+  : client.replies.delivery==='auto'?'已确认范围内的常规追问可按全局设置自动发送。':'后续消息按全局设置逐条确认。');
+const feedback=computed(()=>completedFeedback(props.task));
+const feedbackBlock=computed(()=>feedback.value && feedbackIssue(client.snapshot,props.task,client.now));
+const feedbackLocked=computed(()=>locked.value || props.planning || !!feedbackBlock.value || feedback.value?.pending);
+const continuing=ref(false), followNote=ref('');
+const followIssue=computed(()=>withinTextLimit(followNote.value.trim(),4000)?'':'跟进要求最多 4000 字节，请精简。');
+watch([()=>props.task.informationVersion,feedbackBlock,()=>target.value?.permissionRevision,()=>props.task.threadId],()=>{
+  continuing.value=false;
+});
+watch(continuing,open=>{if (!open) followNote.value='';});
+function continuePlan() {
+  const note=followNote.value.trim();
+  if (!continuing.value || !feedback.value || feedbackLocked.value || !note || followIssue.value) return;
+  emit('apply',{...base.value,action:'continue',note});
+}
 
 // A rejected confirmation can expose a changed source without updating the
 // list row. Re-read only the detail for that review. Never replay a send.
@@ -184,7 +200,7 @@ function decide() {
           <div v-if="delegation.estimate || delegation.originalDue">最新预计<strong :class="{risk:blocker}">{{delegation.estimate || '待确认'}}</strong></div>
           <div v-if="next" class="upcoming"><Icon name="clock"/>下次跟进<strong>{{next}}</strong></div>
         </div>
-        <p v-if="summary" class="copy">{{summary}}</p>
+        <p v-if="summary && !feedback" class="copy">{{summary}}</p>
         <p v-if="blocker && !summary?.includes(blocker)" class="copy">当前阻塞 · {{blocker}}</p>
         <p v-if="stage==='waiting' && task.reason && task.reason!==summary" class="delegate-hint">{{task.reason}}</p>
         <p v-if="!summary && stage==='waiting'" class="copy">正在跟进 {{room(origin)}}，有新进展时会更新记录。</p>
@@ -197,7 +213,8 @@ function decide() {
         <p class="copy">原会话 · {{room(task.chatId)}}{{task.threadId?' · '+threadName(task.threadId):''}}</p>
         <p class="delegate-hint">{{checkIssue || '发送结果待核对。只核对原操作，不会再次发送。'}}</p>
       </template>
-      <DelegationHistory :key="detailCheck" :task="task" :today="today" @needs-refresh="refreshVersion=$event"/>
+      <DelegationHistory :key="detailCheck" :task="task" :today="today" :locked="locked" :feedback-block="feedbackBlock"
+        @read="emit('apply',{...base,action:'readFeedback'})" @needs-refresh="refreshVersion=$event"/>
     </div>
     <div v-if="stale" class="foot">
       <p role="alert" class="delegate-hint">委托已变化，旧稿已失效。请重新核对。</p>
@@ -263,6 +280,12 @@ function decide() {
     </div>
     <div v-else-if="stage==='completed' && task.status==='completed'" class="foot">
       <button type="button" class="textbtn delete-task" :disabled="props.locked" @click="emit('delete')"><Icon name="trash"/>删除任务</button>
+      <template v-if="feedback">
+        <span class="grow"></span>
+        <button type="button" class="textbtn" :disabled="feedbackLocked" title="核对原会话中已采集的相关消息，不会发信"
+          @click="emit('apply',{...base,action:'reviewFeedback'})">{{feedback.pending?'正在补查…':feedback.more?'继续补查':'补查历史反馈'}}</button>
+        <button type="button" class="btn primary" :disabled="feedbackLocked" @click="continuing=true">继续跟进</button>
+      </template>
     </div>
     <div v-else-if="stage!=='completed' && stage!=='sending'" class="foot">
       <button v-if="stage!=='unknown'" type="button" class="textbtn sub" :disabled="locked" @click="emit('action','remove')">取消委托</button>
@@ -274,6 +297,17 @@ function decide() {
       <button v-if="stage==='manual'" type="button" class="btn" :disabled="locked" @click="emit('apply',{...base,action:'personal'})">转为本机待办</button>
       <button v-if="delegation.confirmed && (stage==='waiting' || stage==='manual')" type="button" class="btn primary" :disabled="locked" @click="emit('action','complete')"><Icon name="check"/>标记完成</button>
     </div>
+    <Modal v-if="feedback" v-model:open="continuing" title="继续跟进" :description="taskTitle(task)">
+      <label class="vs-field continue-field">跟进要求<textarea v-model="followNote" class="vs-input" :disabled="feedbackLocked" maxlength="4000" rows="3"
+        placeholder="希望青雀接下来确认什么？"></textarea></label>
+      <p class="vs-field-help">青雀会结合原委托另拟计划，保留原记录。首条消息仍需你确认。</p>
+      <p v-if="followIssue || client.error" role="alert">{{followIssue || client.error}}</p>
+      <div class="vs-form-actions">
+        <button type="button" class="vs-button" :disabled="planning" @click="continuing=false">返回</button>
+        <button type="button" class="vs-button vs-primary" :disabled="feedbackLocked || !!followIssue || !followNote.trim()"
+          @click="continuePlan">{{planning?'正在拟定计划…':'生成计划'}}</button>
+      </div>
+    </Modal>
     <Modal :open="info" title="委托详情" :description="taskTitle(task)" @update:open="info=$event">
       <p class="vt-confirm">{{task.instruction}}</p>
       <p v-if="origin">原会话 · {{room(origin)}}</p>
@@ -281,6 +315,7 @@ function decide() {
       <p v-if="delegation.plan">跟进安排 · {{delegation.plan}}</p>
       <p v-if="reminders" class="vs-field-help">{{reminders}}</p>
       <p>完成条件 · {{task.completionCriteria}}</p>
+      <p v-if="feedback && summary">完成记录 · {{summary}}</p>
       <p class="vs-field-help">{{delivery}}</p>
     </Modal>
   </section>

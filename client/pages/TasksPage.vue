@@ -10,7 +10,7 @@ import { useTaskDeletion } from '../composables/useTaskDeletion';
 import { useTaskExit } from '../composables/useTaskExit';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import { localDay, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
-import { delegationArchived, delegationLabels, type DelegationSeed } from '../delegation';
+import { completedFeedback, delegationArchived, delegationLabels, feedbackAttention, type DelegationSeed } from '../delegation';
 import { contactLabels } from '../communication';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -48,6 +48,7 @@ const labels = computed(()=>new Map(client.snapshot?.chats.filter(c=>c.communica
 const pending = computed(()=>new Set(client.pendingApprovals.map(a=>a.taskId)));
 const legacy = computed(()=>tasks.value.filter(t=>t.legacyCandidate && t.localVersion));
 const lists = computed(()=>taskLists(tasks.value,names.value,pending.value,search.value,labels.value));
+const unreadFeedback = computed(()=>lists.value.done.filter(row=>completedFeedback(row.task)?.unread).length);
 const groups = computed(()=>taskGroups(lists.value[tab.value],tab.value,today.value));
 const selected = computed(()=>lists.value[tab.value].find(r=>r.task.taskId===activeId.value) ?? groups.value[0]?.rows[0]);
 const locked = computed(()=>!loaded.value || loading.value || client.busyFor('taskList'));
@@ -265,7 +266,7 @@ function editPlan(task:AgentTask) {
   composer.value={source:{taskId:task.taskId,version:task.informationVersion},instruction:task.instruction};
 }
 async function delegate(request:DelegationRequest) {
-  const plan=request.action==='plan';
+  const plan=request.action==='plan' || request.action==='continue';
   if (plan && (planning.value || staleSeed.value || client.busyFor('create'))) return;
   const id='taskId' in request ? request.taskId : undefined;
   const task=id ? tasks.value.find(t=>t.taskId===id) : undefined;
@@ -281,6 +282,11 @@ async function delegate(request:DelegationRequest) {
   // A conversion removes the old row before the receipt can select the new
   // local task. Only an explicit navigation should suppress that selection.
   if (generation!==epoch || composer.value!==draft || navigation!==page) return;
+  if (request.action==='readFeedback' || request.action==='reviewFeedback') {
+    if (request.action==='reviewFeedback') notify('已安排补查，不会发送消息。');
+    reveal();
+    return;
+  }
   const target=result.taskChange?.taskId || id;
   if (request.action==='plan') composer.value=undefined;
   if (rows && target && request.action!=='cancel') {
@@ -328,7 +334,12 @@ async function action(task:AgentTask,name:Action,confirmed=false) {
 }
 function caption(t:AgentTask) {
   if (delegationArchived(t)) return '已归档';
-  if (tab.value==='done') return '';
+  if (tab.value==='done') {
+    const feedback=completedFeedback(t);
+    if (feedbackAttention(feedback)) return '需处理';
+    if (feedback?.error) return '待补查';
+    return feedback?.unread ? feedback.state==='clue'?'待核实':'新反馈' : '';
+  }
   if (t.delegation?.stage==='clarify' && !t.delegation.candidates?.length) return '待补充信息';
   if (t.delegation) return delegationLabels[t.delegation.stage];
   if (t.status==='unknown') return '待核对结果';
@@ -358,8 +369,10 @@ function caption(t:AgentTask) {
           <button class="textbtn" type="button" @click="stopPicking">取消</button>
         </div>
         <div v-else ref="tabbar" class="tabbar" :class="{manageable:completed.length && !composer}" role="group" aria-label="任务类型">
-          <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key" @click="switchTab(key)">
+          <button v-for="(label,key) in taskTabs" :key="key" class="tab" :data-tab="key" type="button" :aria-pressed="tab===key"
+            :aria-description="key==='done' && unreadFeedback ? unreadFeedback+' 项新反馈' : undefined" @click="switchTab(key)">
             {{label}}<b v-if="key!=='done' || search.trim()">{{lists[key].length}}</b>
+            <span v-if="key==='done' && unreadFeedback" class="feedback-dot" aria-hidden="true" :title="unreadFeedback+' 项新反馈'"></span>
           </button>
           <DropdownMenuRoot v-if="completed.length && !composer" :modal="false">
             <DropdownMenuTrigger class="textbtn manage" :disabled="blocked">管理<Icon name="down"/></DropdownMenuTrigger>
@@ -401,7 +414,7 @@ function caption(t:AgentTask) {
                 <span class="meta">
                   <template v-if="time"><span class="time"><Icon name="clock"/>{{time}}</span><span class="vert"></span></template>
                   <span class="clip from" :title="room">{{room}}</span>
-                  <span v-if="caption(task)" class="line">{{caption(task)}}</span>
+                  <span v-if="caption(task)" class="line" :class="{attention:feedbackAttention(completedFeedback(task))}">{{caption(task)}}</span>
                 </span>
               </span>
             </div>

@@ -404,7 +404,7 @@ impl Service {
                     "请从任务列表选择待办。",
                 )?;
                 if delegation::managed(&task) {
-                    self.present_delegation(&mut task, true)?;
+                    self.present_delegations(std::slice::from_mut(&mut task), true)?;
                 } else if is_work(&task) && !yes(&task["bodyDeleted"]) {
                     self.present_task_sources(&mut task)?;
                 }
@@ -606,9 +606,9 @@ impl Service {
                 ),
                 params![account, limit, offset],
             )?;
+            self.present_delegations(&mut tasks, false)?;
             for t in &mut tasks {
                 rewrite::present_rewrite(t);
-                self.present_delegation(t, false)?;
                 self.count_missing(t, "task")?;
             }
             self.present_incoming(tasks.iter_mut())?;
@@ -654,8 +654,8 @@ impl Service {
         let total = rows.len();
         let end = total.min(offset + limit);
         let page = &mut rows[offset.min(end)..end];
+        self.present_delegations(page, false)?;
         for t in page.iter_mut() {
-            self.present_delegation(t, false)?;
             if yes(&t["localOnly"]) && !yes(&t["bodyDeleted"]) {
                 t["localVersion"] = json!(digest(t));
                 if legacy_candidate(t) {

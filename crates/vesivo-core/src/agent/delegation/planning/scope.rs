@@ -126,7 +126,12 @@ const STALE: &str = "原会话、消息或待办已变化，请从最新内容�
 
 impl Origin {
     pub fn from_request(v: &Service, account: &str, r: &V) -> Result<Self> {
-        let sources = ["focusItemId", "sourceTaskId", "suggestionId"];
+        let sources = [
+            "focusItemId",
+            "sourceTaskId",
+            "suggestionId",
+            "previousTaskId",
+        ];
         fields(
             r,
             &["instruction"],
@@ -136,6 +141,7 @@ impl Origin {
                 "focusItemId",
                 "sourceTaskId",
                 "suggestionId",
+                "previousTaskId",
             ],
         )?;
         valid(
@@ -150,7 +156,9 @@ impl Origin {
         let mut pin = selected(r, &["chatId", "messageId"]);
         let mut context = V::Null;
         let mut revision = V::Null;
-        if let Some(id) = r["focusItemId"].as_str() {
+        if let Some(id) = r["previousTaskId"].as_str() {
+            (pin, context, revision) = v.feedback_origin(account, id)?;
+        } else if let Some(id) = r["focusItemId"].as_str() {
             let item = v.focus_item(account, id)?;
             let rule = v.focus_rule(account, s(&item["chatId"]))?;
             v.focus_check(&rule)?;

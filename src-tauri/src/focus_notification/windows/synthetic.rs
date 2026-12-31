@@ -21,6 +21,8 @@ pub(crate) fn acceptance() -> bool {
     let enabled = Some(NotificationSetting::Enabled);
     can_show(Event::Urgent, true, enabled)
         && can_show(Event::Delegation, true, enabled)
+        && can_show(Event::Feedback, true, enabled)
+        && !can_show(Event::Feedback, false, enabled)
         && !can_show(Event::Delegation, false, enabled)
         && !can_show(Event::Request, true, enabled)
         && !can_show(Event::Urgent, false, enabled)

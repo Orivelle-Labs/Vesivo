@@ -52,6 +52,8 @@ impl Retained {
         for e in items(&state["history"])
             .iter()
             .chain(items(&state["pending"]))
+            .chain(items(&state["feedback"]["queue"]))
+            .chain(items(&state["feedback"]["items"]))
             .chain(items(&state["contacts"]))
         {
             add(&mut self.messages, &e["messageId"]);
@@ -179,7 +181,13 @@ impl Service {
         // Failed turns are actionable. A handoff shown in 已处理 is closed.
         for t in self.a_rows(
             "SELECT task_json FROM agent_tasks WHERE account_key=? AND
-             (status NOT IN ('completed','cancelled') OR task_id IN (SELECT value FROM json_each(?)))",
+             (status NOT IN ('completed','cancelled') OR task_id IN (SELECT value FROM json_each(?))
+              OR (business_key GLOB 'delegate:*' AND status='completed' AND
+                  (json_type(task_json,'$.delegationState.feedback.due')='integer'
+                   OR task_id IN (SELECT json_extract(task_json,'$.delegationState.source.previousTaskId')
+                      FROM agent_tasks WHERE account_key=?1 AND business_key GLOB 'delegate:*'
+                      AND status NOT IN ('completed','cancelled')
+                      AND json_array_length(task_json,'$.delegationState.contacts')=0))))",
             params![account, json!(keep.tasks).to_string()],
         )? {
             if keep.tasks.contains(s(&t["taskId"])) || !(is_reply_task(&t) && t["status"] == "paused" && t["pauseSource"] == "takeover") {

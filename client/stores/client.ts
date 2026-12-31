@@ -638,8 +638,8 @@ export const useClientStore = defineStore('client', () => {
         const alert=next.agent.delegationAlert;
         if (!alert || !previous || previous.revision>=next.revision || next.connection.identityState!=='verified'
           || !sameLogin(previous.connection,next.connection)) return;
-        if (alert.kind==='attention') notify('有委托需要你确认，请查看任务。');
-        if (alert.kind==='progress') notify('委托有新进展，请查看任务。');
+        if (alert.kind==='attention') notify(alert.feedback?'委托反馈需要你处理，请到任务中查看。':'有委托需要你确认，请查看任务。');
+        if (alert.kind==='progress') notify(alert.feedback?'已完成的委托有新反馈，请到任务中查看。':'委托有新进展，请查看任务。');
         if (alert.kind==='done') notify('有委托已完成，请在任务中查看结果。');
       });
     } catch {
