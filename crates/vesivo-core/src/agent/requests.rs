@@ -506,14 +506,7 @@ impl Service {
                     .find(|x| x["memoryId"] == p["memoryId"])
                     .ok_or_else(|| Error::new("permission", "记忆不属于当前账号。"))?;
                 self.agent_tx(|| {
-                    self.db.execute(
-                        "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
-                        params![
-                            account,
-                            digest(&selected(&m, &["chatId", "text"])),
-                            self.now()
-                        ],
-                    )?;
+                    self.forget_memory_content(&account, &m)?;
                     self.forget_memory_origins(&account, &m)?;
                     self.forget_organization_note(&account, s(&m["memoryId"]))?;
                     self.db.execute(

@@ -339,6 +339,96 @@ fn peer_progress_cannot_complete_add_a_task_or_use_unrelated_evidence() {
 }
 
 #[test]
+fn manual_group_items_ignore_later_direct_replies_after_restart() {
+    for action in ["edit", "update", "reopen"] {
+        let (root, h, mut v) = setup();
+        let t = start_wait(&mut v, &h);
+        let id = &t["taskId"];
+        match action {
+            "edit" => {
+                call(
+                    &mut v,
+                    "tasks.local",
+                    json!({"action":"edit","taskId":id,"version":t["localVersion"],
+                        "title":"自行安排复测","note":"","dueAtMs":null,"dueDay":null}),
+                );
+            }
+            "update" => {
+                call(
+                    &mut v,
+                    "tasks.update",
+                    json!({"taskId":id,"title":"自行安排复测","completionCriteria":"自行确认","dueAtMs":null}),
+                );
+            }
+            _ => {
+                call(
+                    &mut v,
+                    "tasks.local",
+                    json!({"action":"complete","taskId":id,"version":t["localVersion"]}),
+                );
+                let closed = work(&mut v)[0].clone();
+                call(
+                    &mut v,
+                    "tasks.local",
+                    json!({"action":"reopen","taskId":id,"version":closed["localVersion"]}),
+                );
+            }
+        }
+        drop(v);
+        let mut v = restore(&root, &h);
+        let before = work(&mut v)[0].clone();
+        assert!(before["participation"].is_null());
+        assert_eq!(before["source"], t["source"]);
+        h.feed(
+            &mut v,
+            merged(
+                incoming(GROUP, "om_after", "修好了，可以复测了。"),
+                &json!({"parentId":"om_commit"}),
+            ),
+        );
+        h.advance(31_000);
+        v.agent_tick().unwrap();
+        let after = work(&mut v)[0].clone();
+        assert_eq!(after["source"], before["source"], "{action}");
+        assert_eq!(after, before, "{action}");
+        assert_eq!((h.count(), h.writes()), (1, 0), "{action}");
+    }
+}
+
+#[test]
+fn a_manually_captured_message_still_receives_direct_replies_after_an_edit() {
+    let (_root, h, mut v) = setup();
+    h.feed(&mut v, incoming(GROUP, "om_issue", "登录有故障。"));
+    call(
+        &mut v,
+        "tasks.capture",
+        json!({"chatId":GROUP,"messageId":"om_issue","title":"关注登录故障"}),
+    );
+    let t = work(&mut v)[0].clone();
+    call(
+        &mut v,
+        "tasks.local",
+        json!({"action":"edit","taskId":t["taskId"],"version":t["localVersion"],
+            "title":"登录故障核对","note":"","dueAtMs":null,"dueDay":null}),
+    );
+    h.feed(
+        &mut v,
+        merged(
+            incoming(GROUP, "om_answer", "服务已恢复。"),
+            &json!({"parentId":"om_issue"}),
+        ),
+    );
+    let after = work(&mut v)[0].clone();
+    assert_eq!(after["taskId"], t["taskId"]);
+    assert_eq!(
+        after["source"]["messageIds"],
+        json!(["om_issue", "om_answer"])
+    );
+    assert_eq!(after["lastProgress"], "服务已恢复。");
+    assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
 fn ignored_paused_edited_revoked_and_erased_items_do_not_send_pending_progress() {
     for case in ["remove", "pause", "edit", "complete", "revoke", "erased"] {
         let (root, h, mut v) = setup();

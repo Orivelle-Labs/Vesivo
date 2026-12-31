@@ -1122,6 +1122,7 @@ impl Service {
                         "note",
                         "participation",
                         "beforeProgress",
+                        "participationStopped",
                         "extractionGeneration",
                         "extractionObject",
                         "extractionThread",
@@ -1166,10 +1167,7 @@ impl Service {
                 if note["source"]["type"] == "merged" {
                     self.forget_memory_origins(s(&note["accountKey"]), &note)?;
                 }
-                self.db.execute(
-                    "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
-                    params![s(&note["accountKey"]),digest(&selected(&note,&["chatId","text"])),self.now()],
-                )?;
+                self.forget_memory_content(s(&note["accountKey"]), &note)?;
             }
             self.db.execute_batch(
                 "DELETE FROM agent_samples;

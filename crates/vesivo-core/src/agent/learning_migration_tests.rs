@@ -536,7 +536,7 @@ fn global_knowledge_survives_restarts_only_with_recorded_owner_consent() {
         assert_eq!(rows.len(), 7);
         assert_eq!(
             learning::applicable(rows.clone(), GROUP, NOW),
-            [shared.clone()]
+            std::slice::from_ref(&shared)
         );
         let scoped = learning::applicable(rows, PERSON, NOW);
         assert_eq!(scoped.len(), 3);

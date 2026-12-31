@@ -1669,6 +1669,111 @@ fn confirmed_task_outcome_must_still_be_live_complete_and_within_scope() {
 }
 
 #[test]
+fn legacy_knowledge_prose_stays_removed_after_restart_and_new_citations() {
+    let body = "报销系统由供应商维护。";
+    let legacy = format!("规则　报销系统\n{body}");
+    let mut reappeared = Vec::new();
+    for action in ["dismiss", "edit", "delete", "clear"] {
+        let (root, h, mut v) = setup();
+        let a = v.active_key().unwrap();
+        let old = merged(
+            note(&v, &legacy, "knowledge", &["om_old"]),
+            &json!({"knowledgeType":"rule","verification":"pending"}),
+        );
+        assert!(v.learning_propose(&old).unwrap());
+        let id = v.proposals(&a, None).unwrap()[0]["memoryId"].clone();
+        let mut decision = json!({"memoryId":id,"action":"confirm"});
+        match action {
+            "dismiss" => decision["action"] = json!("dismiss"),
+            "edit" => extend(
+                &mut decision,
+                json!({"category":"knowledge","text":"新的负责人由财务部指定。"}),
+            ),
+            _ => {}
+        }
+        call(&mut v, "memory.manage", decision);
+        if action == "delete" {
+            call(&mut v, "memory.delete", json!({"memoryId":id}));
+        } else if action == "clear" {
+            call(&mut v, "data.deleteBodies", json!({}));
+        }
+        drop(v);
+        let v = restore(&root, &h);
+        let propose = |text: &str| {
+            v.learning_propose(&note(&v, text, "knowledge", &["om_new"]))
+                .unwrap()
+        };
+        assert!(!propose(&legacy));
+        if propose(body) {
+            reappeared.push(action);
+        }
+        assert!(propose("海外项目\n报销系统由供应商维护。"));
+        assert!(
+            v.learning_propose(&merged(
+                note(&v, body, "knowledge", &["om_group"]),
+                &json!({"chatId":GROUP}),
+            ))
+            .unwrap()
+        );
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+    assert!(reappeared.is_empty(), "{reappeared:?}");
+}
+
+#[test]
+fn legacy_knowledge_prose_does_not_discard_manual_or_conditional_titles() {
+    for (source, title) in [("owner_gui", "报销系统"), ("scheduled", "仅限海外项目")] {
+        let (_dir, _h, mut v) = setup();
+        let body = "报销系统由供应商维护。";
+        let row = merged(
+            confirmed_row(&v, "old", &format!("规则　{title}\n{body}")),
+            &json!({"category":"knowledge","kind":"fact","knowledgeType":"rule",
+                "source":{"type":source,"messageIds":[]}}),
+        );
+        v.save_memory(&row).unwrap();
+        call(&mut v, "memory.delete", json!({"memoryId":"old"}));
+        assert!(
+            v.learning_propose(&note(&v, body, "knowledge", &["om_new"]))
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn legacy_knowledge_prose_stays_suppressed_across_merge_and_deletion() {
+    let (_dir, h, mut v) = setup();
+    let body = "报销系统由供应商维护。";
+    let legacy = format!("规则　报销系统\n{body}");
+    for (id, text) in [("old", legacy.as_str()), ("other", "先核对保修范围。")] {
+        let row = merged(
+            confirmed_row(&v, id, text),
+            &json!({"category":"knowledge","kind":"fact","knowledgeType":"rule"}),
+        );
+        v.save_memory(&row).unwrap();
+    }
+    let scan = scan_with(&mut v, &h, &["complement"]);
+    let out = call(
+        &mut v,
+        "memory.resolve",
+        json!({"groupId":scan["agent"]["memorySuggestions"][0]["groupId"],"action":"merge",
+            "text":"维护报销系统前先与供应商核对保修范围。"}),
+    );
+    let id = &out["agent"]["memories"][0]["memoryId"];
+    for deleted in [false, true] {
+        if deleted {
+            call(&mut v, "memory.delete", json!({"memoryId":id}));
+        }
+        for text in [legacy.as_str(), body] {
+            assert!(
+                !v.learning_propose(&note(&v, text, "knowledge", &["om_new"]))
+                    .unwrap(),
+                "{deleted}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn proposal_merge_confirmation_scope_and_deletion_respect_source_and_text_tombstones() {
     let (dir, h, mut v) = setup();
     let a = v.active_key().unwrap();

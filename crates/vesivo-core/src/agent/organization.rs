@@ -191,6 +191,9 @@ fn origins(m: &V) -> Vec<V> {
     source["chatId"] = m["chatId"].clone();
     source["updatedAtMs"] = m["updatedAtMs"].clone();
     source["contentDigest"] = json!(digest(&selected(m, &["chatId", "text"])));
+    if let Some(hash) = learning::prose_digest(m) {
+        source["proseDigest"] = json!(hash);
+    }
     vec![source]
 }
 
@@ -349,13 +352,16 @@ impl Service {
                     params![account, s(&src["chatId"]), s(id)],
                 )?;
             }
-            if m["source"]["type"] == "merged"
-                && let Some(hash) = src["contentDigest"].as_str()
-            {
-                self.db.execute(
-                    "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
-                    params![account, hash, self.now()],
-                )?;
+            if m["source"]["type"] == "merged" {
+                for hash in ["contentDigest", "proseDigest"]
+                    .iter()
+                    .filter_map(|key| src[*key].as_str())
+                {
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO agent_memory_tombstones VALUES (?,?,?)",
+                        params![account, hash, self.now()],
+                    )?;
+                }
             }
         }
         Ok(())
