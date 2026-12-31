@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -103,6 +103,7 @@ struct Channel {
     generation: AtomicU64,
     active: AtomicU64,
     busy: AtomicBool,
+    pending_updates: AtomicUsize,
     analyzing: AtomicBool,
     revision: AtomicU64,
     interruption: Mutex<Option<Interruption>>,
@@ -275,6 +276,9 @@ impl Host for Channel {
     fn set_analyzing(&self, active: bool) {
         self.analyzing.store(active, Ordering::Release);
     }
+    fn update_pending(&self) -> bool {
+        self.pending_updates.load(Ordering::Acquire) != 0
+    }
     fn interruption_pending(&self) -> bool {
         STOP.load(Ordering::Acquire)
             || self.generation.load(Ordering::Acquire) != self.active.load(Ordering::Acquire)
@@ -412,12 +416,19 @@ impl Channel {
             generation: 0.into(),
             active: 0.into(),
             busy: false.into(),
+            pending_updates: 0.into(),
             analyzing: false.into(),
             revision: 0.into(),
             interruption: Default::default(),
         }
     }
     fn enqueue_generation(&self, request: &V) -> u64 {
+        // Keep reading callback frames while the coordinator finishes its
+        // current job. A queued install yields the next scheduling slot, but
+        // unlike a user stop it must not interrupt an in-flight operation.
+        if request["method"] == "runtime.prepareUpdate" && internal_request(request) {
+            self.pending_updates.fetch_add(1, Ordering::AcqRel);
+        }
         let current = self.generation.load(Ordering::Acquire);
         if !cancels(request) {
             return current;
@@ -443,6 +454,9 @@ impl Channel {
         self.generation.fetch_add(1, Ordering::AcqRel) + 1
     }
     fn activate(&self, request: &mut V, generation: u64) {
+        if request["method"] == "runtime.prepareUpdate" && internal_request(request) {
+            self.pending_updates.fetch_sub(1, Ordering::AcqRel);
+        }
         let mut slot = self.interruption.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ticket) = slot.take_if(|t| t.generation == generation)
             && ticket.request_id == s(&request["requestId"])
@@ -577,10 +591,6 @@ fn reader(host: Arc<Channel>, tx: SyncSender<Event>) {
         }
         if size > REQUEST + 1 {
             host.reject(&v["requestId"], "validation");
-            continue;
-        }
-        if v["method"] == "runtime.prepareUpdate" && host.busy.load(Ordering::Acquire) {
-            host.reject(&v["requestId"], "conflict");
             continue;
         }
         let generation = host.enqueue_generation(&v);
@@ -747,7 +757,13 @@ mod worker_tests {
         let id = uuid::Uuid::new_v4().to_string();
         let request = |method: &str, id: &str| json!({"method":method,"requestId":id,"params":{},"expectedRevision":1});
         assert!(internal_request(&request("native.bump", &id)));
-        for method in ["native.modelChanged", "runtime.startup", "runtime.shutdown"] {
+        for method in [
+            "native.modelChanged",
+            "runtime.startup",
+            "runtime.shutdown",
+            "runtime.prepareUpdate",
+            "runtime.cancelUpdate",
+        ] {
             assert!(!internal_request(&request(method, &id)));
             assert!(internal_request(&request(method, &format!("native-{id}"))));
         }
@@ -755,6 +771,30 @@ mod worker_tests {
             "agent.learnNow",
             &format!("native-{id}")
         )));
+    }
+
+    #[test]
+    fn queued_updates_yield_between_jobs_without_cancelling_current_work() {
+        let host = busy_channel();
+        let mut prepare =
+            json!({"method":"runtime.prepareUpdate","requestId":"native-first","params":{}});
+        let mut retry =
+            json!({"method":"runtime.prepareUpdate","requestId":"native-second","params":{}});
+        let mut invalid = json!({"method":"runtime.prepareUpdate","requestId":"web","params":{}});
+        let generation = host.enqueue_generation(&invalid);
+        assert!(!host.update_pending());
+        host.activate(&mut invalid, generation);
+        let first = host.enqueue_generation(&prepare);
+        assert!(host.update_pending());
+        assert!(!host.interruption_pending());
+        assert!(!host.cancelled());
+        let second = host.enqueue_generation(&retry);
+        host.activate(&mut prepare, first);
+        assert!(host.update_pending());
+        host.activate(&mut retry, second);
+        assert!(!host.update_pending());
+        assert_eq!(first, generation);
+        assert_eq!(second, generation);
     }
 
     #[test]

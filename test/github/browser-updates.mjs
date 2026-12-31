@@ -101,7 +101,10 @@ try {
           return reply({status:'cancelled'});
         }
         if(params.version!==version || params.confirm!==true)throw Error('Unexpected consent');
-        if(method==='update.install')return error('仍有活动或配置操作正在进行，请稍后再试。');
+        if(method==='update.install')return new Promise(done=>{
+          window.installProgress=(id=requestId)=>listeners['vesivo://update-progress']({payload:{requestId:id,phase:'installing'}});
+          window.stopInstall=message=>done(error(message));
+        });
         if(method!=='update.download')throw Error('Unexpected update');
         window.reportProgress=(downloaded,total)=>listeners['vesivo://update-progress']({payload:{requestId,downloaded,total}});
         return new Promise(done=>{
@@ -212,7 +215,25 @@ try {
   assert.doesNotMatch(await panel.innerText(),/GitHub|安装前|备份|验签|稍后再说/);
   assert.equal(await panel.getByRole('button').count(),1);
   await button('安装并重启').click();
-  await panel.getByText('仍有活动或配置操作正在进行，请稍后再试。').waitFor();
+  await panel.getByText('正在等待当前活动结束，随后自动安装…').waitFor();
+  assert.equal(await button('等待中').isDisabled(),true);
+  assert.equal(await panel.getByRole('switch').isDisabled(),true);
+  await page.evaluate(()=>window.installProgress('stale'));
+  await checkBadge('等待中');
+  await page.evaluate(()=>window.stopInstall('请先完成或取消飞书连接和授权，再安装更新。'));
+  await panel.getByText('v2.3.4 · 请先完成或取消飞书连接和授权，再安装更新。').waitFor();
+  assert.equal(await panel.getByRole('switch').isEnabled(),true);
+  await button('安装并重启').click();
+  await button('等待中').waitFor();
+  await page.evaluate(()=>window.installProgress());
+  await panel.getByText('正在安装 v2.3.4…').waitFor();
+  assert.equal(await button('安装中').isDisabled(),true);
+  await checkBadge('安装中');
+  await page.evaluate(()=>window.stopInstall('无法安全保存更新，请检查磁盘空间和应用目录权限。'));
+  await panel.getByText('v2.3.4 · 无法安全保存更新，请检查磁盘空间和应用目录权限。').waitFor();
+  await checkBadge('可安装');
+  assert.equal((await methods()).filter(m=>m==='update.install').length,2);
+  assert.equal((await methods()).filter(m=>m==='update.download').length,2);
   assert.equal((await methods()).at(-1),'update.install');
   assert.equal(await button('安装并重启').isEnabled(),true);
   await button('重新检查').click();
@@ -278,7 +299,7 @@ try {
   }
   console.log('Cloud document scope, permissions and reply confirmation passed on both desktop surfaces.');
   assert.deepEqual(errors,[]);
-  console.log('Settings navigation, two-hour check, download progress, cancel, manual install, busy refusal, opt-out manual check and offline transition prompt passed.');
+  console.log('Settings navigation, two-hour check, download progress, cancel, waiting for idle, install failure and retry, opt-out manual check and offline transition prompt passed.');
 } catch (error) {
   await page?.screenshot({path:join(output,'updates.png')}).catch(()=>{});
   throw error;

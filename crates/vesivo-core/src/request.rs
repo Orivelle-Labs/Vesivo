@@ -1,5 +1,7 @@
 use super::*;
 use std::sync::LazyLock;
+pub const UPDATE_CONNECTION: &str = "请先完成或取消飞书连接和授权，再安装更新。";
+pub const UPDATE_SLEEP: &str = "电脑正在休眠，请在唤醒后重新安装更新。";
 static CONTRACT: LazyLock<V> = LazyLock::new(|| {
     serde_json::from_str(include_str!("contract.json")).expect("compiled worker contract")
 });
@@ -277,10 +279,13 @@ impl Service {
                 if self.stopping && !matches!(m, "runtime.sleep" | "runtime.shutdown") {
                     return fail("process", "客户端正在退出，新的动作已停止。");
                 }
-                if self.maintenance
+                if (self.maintenance || self.prepared_update.is_some())
+                    && !(m == "runtime.prepareUpdate"
+                        && self.prepared_update.as_deref() == Some(id))
                     && !matches!(
                         m,
                         "runtime.shutdown"
+                            | "runtime.cancelUpdate"
                             | "runtime.sleep"
                             | "runtime.wake"
                             | "native.modelChanged"
@@ -357,7 +362,7 @@ impl Service {
                     self.agent.manual_preview.take();
                 }
             }
-            let mut data = self.dispatch(m, p)?;
+            let mut data = self.dispatch(id, m, p)?;
             // A queued request has no final outcome until the model returns.
             if m == "memory.organize" && yes(&data["memoryOrganization"]["running"]) {
                 memory_trace = None;
@@ -399,7 +404,7 @@ impl Service {
             }
         }
     }
-    fn dispatch(&mut self, m: &str, p: &V) -> Result<V> {
+    fn dispatch(&mut self, id: &str, m: &str, p: &V) -> Result<V> {
         match m {
             "snapshot" => return self.snapshot(),
             _ if m.starts_with("diagnostics.") => return self.diagnostics_handle(m, p),
@@ -453,20 +458,37 @@ impl Service {
                 }
             }
             "runtime.prepareUpdate" => {
-                if self.sleeping
-                    || self.maintenance
+                if self.sleeping {
+                    return fail("conflict", UPDATE_SLEEP);
+                }
+                if self.connection_busy() && !self.restoring_connection() {
+                    return fail("conflict", UPDATE_CONNECTION);
+                }
+                if self.maintenance
                     || self.stopping
-                    || self.connection_busy()
-                    || !self.ephemeral.is_null()
                     || self
                         .db
                         .exists("SELECT 1 FROM requests WHERE status='started' LIMIT 1", [])?
                 {
                     return fail("conflict", "仍有活动正在进行，请稍后再安装更新。");
                 }
-                self.maintenance = true;
-                self.inbox_cancel();
-                return Ok(json!({"ready":true}));
+                // Unlike data maintenance this reservation is owned by the
+                // installer alone. A late cancellation must never clear a
+                // database recovery barrier, including one raised by restore.
+                self.prepared_update = Some(id.to_owned());
+                let ready = !self.restoring_connection() && !self.update_batches_pending();
+                return Ok(json!({"ready":ready}));
+            }
+            "runtime.cancelUpdate" => {
+                // A timeout can leave an old release queued behind a retry.
+                // It may release only the update that acquired this barrier.
+                if !stable_id(&p["prepareId"])
+                    || self.prepared_update.as_deref() != p["prepareId"].as_str()
+                {
+                    return fail("conflict", "本次更新准备已结束。");
+                }
+                self.prepared_update = None;
+                return Ok(json!({"released":true}));
             }
             "runtime.shutdown" => {
                 self.stopping = true;

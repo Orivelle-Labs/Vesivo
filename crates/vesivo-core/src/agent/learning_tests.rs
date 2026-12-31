@@ -2628,6 +2628,43 @@ fn old_single_reply_prompts_do_not_restore_stale_drafts_or_grant_learning() {
 }
 
 #[test]
+fn update_finishes_accepted_summary_and_organization_batches_before_restart() {
+    for organize in [false, true] {
+        let (_dir, h, mut v) = setup();
+        v.startup_handled = true;
+        let response = if organize {
+            seed_pair(&v, "答复尽量简短。", "用短句。");
+            assert_eq!(start_scan(&mut v)["memoryOrganization"]["batchCount"], 1);
+            r#"{"groups":[]}"#
+        } else {
+            enable(&mut v);
+            h.feed(&mut v, mine("om_learn", "先给结论"));
+            call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
+            r#"{"notes":[]}"#
+        };
+        let count = h.count();
+        let prepare =
+            json!({"method":"runtime.prepareUpdate","requestId":"native-drain","params":{}});
+        assert_eq!(v.handle(&prepare, true)["data"]["ready"], false);
+        let other = merged(prepare.clone(), &json!({"requestId":"native-second"}));
+        assert_eq!(v.handle(&other, true)["ok"], false);
+        assert!(v.update_batches_pending());
+        h.push(answer(response));
+        v.tick().unwrap();
+        assert!(!v.update_batches_pending());
+        assert_eq!(h.count(), count + 1);
+        assert_eq!(v.handle(&prepare, true)["data"]["ready"], true);
+        v.agent.requested = true;
+        v.tick().unwrap();
+        assert!(v.agent.requested);
+        assert_eq!(h.writes(), 0);
+        let cancel = json!({"method":"runtime.cancelUpdate","requestId":"native-cancel","params":{"prepareId":"native-drain"}});
+        assert_eq!(v.handle(&cancel, true)["data"]["released"], true);
+        assert!(!v.paused && v.prepared_update.is_none());
+    }
+}
+
+#[test]
 fn manual_learning_keeps_chats_separate_and_does_not_absorb_late_replies() {
     let (_dir, h, mut v) = setup();
     enable(&mut v);

@@ -308,6 +308,7 @@ impl Service {
             sleeping: false,
             stopping: false,
             maintenance: false,
+            prepared_update: None,
             epoch: 0,
             startup_handled: false,
             migrating_profile: false,

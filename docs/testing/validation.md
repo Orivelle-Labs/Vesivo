@@ -82,12 +82,16 @@
 
 对已接手的事项，追加催促应保留原卡片。另起话题再连续追问两次，确认旧事项不会吞掉追问。引用原请求时应能回到原事项。对尚未核实发送结果的辅助回复，核对后仍须保留事项和原操作记录。
 
+## 更新等待与状态恢复
+
+运行 `cargo test --locked --offline -p vesivo --lib updates::`，再将 `cargo build --locked --offline -p vesivo-worker` 生成的工作进程路径传给 `node tools/transition/verify-update-handoff.mjs`。脚本在项目内创建隔离数据目录，构造忙碌窗口，分别从运行和暂停状态检查等待、取消、重试及重启后的写入。构建前端后运行 `node test/github/browser-updates.mjs` 检查等待、安装和失败后的重试界面。
+
 ## 正式版的离线升级演练
 
 macOS [正式工作流](../../.github/workflows/release.yml)先准备签名资产，再分三步核验。
 
 1. [原版安装器](../../tools/transition/verify-original.sh)从各起点版本的源码编译，分别验证 1.0.0 → 1.1.0、1.1.0 → 待发版、上一正式版 → 待发版。原始 1.0.0 文件未预置时脚本会从 GitHub 下载，离线演练须提前备齐。
-2. 待发版的[原生更新器](../../src-tauri/src/update_install.rs)再核对上一正式版 → 待发版。它使用真实签名归档和合成 SQLite 数据，验证交换、中断、回滚与重试，不运行应用。
+2. 待发版的[原生更新器](../../src-tauri/src/update_install.rs)再核对上一正式版 → 待发版。它使用真实签名归档和合成 SQLite 数据，验证备份失败时原应用可重启、交换、中断、回滚、重试及暂停设置保留，不运行应用。
 3. 在托管 macOS 运行机上[隔离启动](../../tools/transition/signed-startup.mjs)各版应用，并从空目录全新启动待发版。核对窗口、工作进程、数据库、重启、接管登记与退出。使用空账号，不登录飞书，不注销或重启操作系统。
 
 **单独复核第 2 步。** 将上一正式版与待发版的完整文件分别放在 `.local/previous-release/` 和 `.local/github-release/`。两个 v5 目录各有自己的 `release.json`，两份 `latest.json` 均须与 [1.1.0 过渡版](../../tools/github/transition-receipt.json)一致。设置更新公钥 `VESIVO_RELEASE_UPDATER_PUBLIC_KEY`、目标标签 `VESIVO_RELEASE_TAG` 和上一正式标签 `VESIVO_PREVIOUS_TAG`，标签含 `v` 前缀。
