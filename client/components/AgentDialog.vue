@@ -129,7 +129,7 @@ async function start() {
       </p>
       <p class="vs-field-help">允许将必要的消息、图片、表情回应和相关记忆交给上述模型，用于判断、起草和复核回复，并从你的发言中识别待办。</p>
       <p class="vs-field-help"><strong>之前因模型授权暂停的来信会重新处理，发送前仍需你确认。</strong>
-        {{settings.delivery==='auto' ? (needsReactionGrant ? reactionHint : '后续新来信按原范围自动发送文字回复。') + reactionConsent : '后续回复和表情回应仍需逐条确认。'}}
+        {{settings.delivery==='auto' ? (autoReplyIssue || (needsReactionGrant ? reactionHint : '后续新来信按原范围自动发送文字回复。')) + reactionConsent : '后续回复和表情回应仍需逐条确认。'}}
       </p>
     </template>
     <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>

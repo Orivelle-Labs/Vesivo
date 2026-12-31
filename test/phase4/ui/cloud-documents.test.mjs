@@ -105,6 +105,24 @@ test('automatic delivery explains missing reaction access without making it a se
   assert.match(start.ui.description.value, /表情回应始终等你确认/);
 });
 
+test('renewing model consent does not promise automatic text delivery without reply access', async t => {
+  const profile='vesivo-owned-v1',grant={scope:'global',automatic:true,grantId:'g',decision:'allowed'};
+  const client=Vue.reactive({
+    replies:{scope:'both',delivery:'auto'},conversationPanel:{kind:'review-model'},globalRead:grant,
+    feishuReady:true,canRunAgent:true,missingFeishuPermissions:{reactions:false},
+    snapshot:{runtime:{externalProfile:{profile,state:'ready'}},readGrants:[grant],
+      connection:{profile,independentStorageAccepted:true,identityState:'verified',readReady:true,grantedCapabilities:[]},
+      model:{protocol:'openai-responses',ready:true,fingerprint:'fixture'},agent:{enabled:true,replySettings:{},
+        defaultPolicy:{draftOnly:true,enabled:true,readGrantId:'g',version:1}}},
+  });
+  const form=mount(t,'AgentDialog',{},client);
+  const html=await form.html();
+  assert.match(html,/补充发送权限/);
+  assert.doesNotMatch(html,/按原范围自动发送/);
+  client.snapshot.connection.grantedCapabilities=['reply'];
+  assert.match(await form.html(),/后续新来信按原范围自动发送文字回复/);
+});
+
 test('cloud reading cannot be enabled without a model but can still be turned off unless busy', async t => {
   const client = Vue.reactive({
     replies:{scope:'both',delivery:'review'}, conversationPanel:{kind:'agent'}, busy:false,
