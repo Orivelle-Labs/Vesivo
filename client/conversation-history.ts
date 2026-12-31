@@ -122,11 +122,12 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     });
   }, {flush:'post'});
 
-  const restoreWindow = computed(() => {
+  const readWindow = computed(() => {
     const c = chat.value, state = client.snapshot;
     if (!identity.value || !c || !state || !c.actions.read_context || c.paused || c.decision !== 'allowed'
       || state.runtime.sleeping || state.runtime.paused) return;
     const grant = state.readGrants.find(g => g.decision === 'allowed' && !g.collectionPaused
+      && (!c.readMode || (g.scope==='global')===(c.readMode==='inherit'))
       && (g.expiresAtMs === null || g.expiresAtMs > client.now) && g.chatIds.includes(c.chatId));
     if (!grant) return;
     const usage = grant.usage.find(u => u.chatId === c.chatId);
@@ -135,11 +136,22 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     return {grant,wait:remaining>0 ? '（'+Math.ceil(remaining/1000)+' 秒后）' : ''};
   });
   function restoreOption(m: MessageView) {
-    const option = restoreWindow.value;
+    const option = readWindow.value;
     if (!option || !(m.canRestore || (m.quote?.unavailable && m.quote.canRestore))
       || m.deleted || m.bodyDeleted || m.chatId !== chat.value?.chatId) return;
     const {grant} = option;
     if (m.createTimeMs >= grant.earliestReadSec * 1000 && (!grant.automatic || m.createTimeMs > grant.approvedAtMs)) return option;
+  }
+  // A directory hit can precede the first collection window. Only the
+  // owner's separate click may fetch messages under the current grant.
+  const emptyGroupWindow = computed(()=>!thread.value && !history.value.length && !failed.value && !loading.value
+    && topicReadScope(chat.value,client.snapshot,client.now) ? readWindow.value : undefined);
+  async function readGroup() {
+    const option=emptyGroupWindow.value, chatId=chat.value?.chatId, key=identity.value;
+    if (!option || !chatId || option.wait || client.snapshot?.runtime.activeReads || client.busyFor('chat',{chatId})) return;
+    const result=await client.call('reading.run',{chatId,grantId:option.grant.grantId});
+    if (result && identity.value===key && !history.value.length && !loading.value)
+      client.notify('本次读取已结束。');
   }
   async function restore(m: MessageView) {
     const option = restoreOption(m), key = identity.value;
@@ -272,7 +284,7 @@ export function useConversationHistory(chat: ComputedRef<Chat | undefined>, targ
     }
     if (key) void load();
   }, {immediate:true});
-  return { scroller, history, loading, failed, more, load, markRead, restore, restoreOption, hit, moveHit, newer, loadNewer };
+  return { scroller, history, loading, failed, more, load, markRead, restore, restoreOption, emptyGroupWindow, readGroup, hit, moveHit, newer, loadNewer };
 }
 
 export const outgoing = (message: {source?:string}) => ['agent_echo','self_unattributed'].includes(message.source ?? '');

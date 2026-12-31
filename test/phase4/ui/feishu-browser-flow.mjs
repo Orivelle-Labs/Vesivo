@@ -16,6 +16,7 @@ import { humanHandlingFixture } from './human-handling-flow.mjs';
 import { optionalReplyFixture } from './optional-reply-flow.mjs';
 import { memorySuggestionsFixture } from './memory-suggestions-flow.mjs';
 import { topicFixture, checkTopicDirectory, checkMentionInbox } from './topic-directory-flow.mjs';
+import { groupAccessFixture } from './group-access-flow.mjs';
 
 const scratch = resolve('.local/phase4-test');
 mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -232,6 +233,7 @@ try {
   let reactionReview;
   let conversationReview;
   let topicHistory;
+  let groupAccess;
   let reauthorizations=0;
   const reactionScope='im:message.reactions:read';
   const dismissals = [];
@@ -268,6 +270,7 @@ try {
     // Synthetic display only. The native pipe tests bind the actual selected
     // texts, check the single-use model call, and persist the proposal.
     const local=data=>({requestId:request.requestId,ok:true,revision:service.revision,data});
+    if (groupAccess) return local(groupAccess.reply(request));
     if (topicHistory && ['data.messages','data.topics','reading.mentions'].includes(request.method)) return local(topicHistory(request));
     if (reactionReview && ['snapshot','approvals.decide','tasks.inbox'].includes(request.method)) return local(reactionReview(request));
     const reviewData=conversationReview?.reply(request);
@@ -3458,6 +3461,10 @@ try {
   assert.equal(topicReads.length,readsBeforeRevoke);
   await page.evaluate(s=>globalThis.pushState(s),grouped);
   await page.locator('.history .msg.current').filter({hasText:topicMessages[1].text}).waitFor();
+  groupAccess=groupAccessFixture(page,work,grouped);
+  await groupAccess.check();
+  groupAccess=undefined;
+  await page.evaluate(s=>globalThis.pushState(s),grouped);
   await checkMentionInbox(page,work,grouped);
   assert.deepEqual(quickCounts(),[writesBefore+4,priorSends,priorCalls]);
   assert.deepEqual(faults, []);

@@ -589,18 +589,15 @@ export const useClientStore = defineStore('client', () => {
   watch([chatSyncKey, busy, syncingChats, collectorSync], ([key, pending, running, collecting]) => {
     if (key && !collecting && key !== syncedKey && !pending && !running) void syncChats();
   });
-  async function syncChats(older = false) {
+  // The group finder has its own cursor. It must not replace the mixed
+  // recent list or advance the page the owner opened in conversation settings.
+  async function directoryPage(chatType:'all'|'group', cursor?:string, active=()=>true) {
     const key = chatSyncKey.value, generation = syncGeneration;
     if (!key || syncingChats.value || busy.value) return;
-    const current = () => key === chatSyncKey.value && generation === syncGeneration;
-    syncedKey = key;
-    paginating = older;
+    const current = () => key === chatSyncKey.value && generation === syncGeneration && active();
     syncingChats.value = true;
-    chatSyncError.value = '';
     try {
-      const cursor = older ? nextPageToken.value : undefined;
-      if (older && !cursor) return;
-      const params = { chatType: 'all', recent: true, ...(cursor ? { pageToken: cursor } : {}) } as const;
+      const params = { chatType, recent: true, ...(cursor ? { pageToken: cursor } : {}) } as const;
       const result = await call('chats.discover', params, {isCurrent:current,backgroundDiscovery:true});
       if (!current()) return;
       const page = result && typeof result === 'object' && 'page' in result
@@ -608,14 +605,27 @@ export const useClientStore = defineStore('client', () => {
       const next = page?.nextPageToken;
       if (Array.isArray(page?.items) && (page.hasMore === false ||
           (page.hasMore === true && typeof next === 'string' && next && next !== cursor && next.length <= 4096))) {
-        if (!older) recentIds.value = page.items.map(chat => chat.chatId);
-        nextPageToken.value = page.hasMore ? next : undefined;
-      } else {
-        chatSyncError.value = '会话未同步完整，请刷新重试。';
+        return {items:page.items, next:page.hasMore ? next : undefined};
       }
     } finally {
       syncingChats.value = false;
     }
+  }
+  async function syncChats(older = false) {
+    const key = chatSyncKey.value, generation = syncGeneration;
+    const cursor = older ? nextPageToken.value : undefined;
+    if (!key || syncingChats.value || busy.value || (older && !cursor)) return;
+    syncedKey = key;
+    paginating = older;
+    chatSyncError.value = '';
+    const page = await directoryPage('all',cursor);
+    if (generation !== syncGeneration) return;
+    if (!page) { chatSyncError.value = '会话未同步完整，请刷新重试。'; return; }
+    if (!older) recentIds.value = page.items.map(chat => chat.chatId);
+    nextPageToken.value = page.next;
+  }
+  function discoverGroups(cursor:string|undefined, current:()=>boolean) {
+    return directoryPage('group',cursor,current);
   }
 
   async function initialize() {
@@ -686,7 +696,7 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, delegationSeed, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
-    installingUpdate, canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
+    installingUpdate, canSyncChats, syncChats, discoverGroups, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending,
     contactNames, canEditCommunication, contactMatches };
 });

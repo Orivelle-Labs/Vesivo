@@ -2,6 +2,7 @@ import type { ClientSnapshot, MethodMap, ProductMethod, ProductReply } from '../
 import { canRunAgent } from './external-state.ts';
 import { sameReviewContext } from './memory.ts';
 import { ownerHandles } from './conversations.ts';
+import { editableContact } from './communication.ts';
 
 type Failed = Extract<ProductReply,{ok:false}>;
 export type Mutation = { [M in ProductMethod]: {method:M; params:MethodMap[M]} }[ProductMethod];
@@ -42,7 +43,7 @@ function replyContext(s: ClientSnapshot, chatId: string, takenOver: boolean, thr
   if (!chat?.selected || !chat.selectable || chat.paused || chat.decision !== 'allowed'
       || !policy || ownerHandles(policy,threadId) !== takenOver || !policy.enabled || policy.revoked || policy.readBlocked
       || grant?.decision !== 'allowed' || !grant.chatIds.includes(chatId) || !canRunAgent(s)) return null;
-  const { activity, ...target } = chat;
+  const { activity, pinnedUntilMs, ...target } = chat;
   const { usage: _usage, chatIds, ...scope } = grant;
   const { usage: _calls, ...settings } = policy;
   const tasks = [...s.agent.tasks, ...(s.agent.extraDecisions ?? [])].filter(t => t.chatId === chatId)
@@ -69,7 +70,7 @@ function access(s:ClientSnapshot) {
     c.scopeGranted,c.scopeMissing,c.dpopMode,c.dpopPinned,c.refresh?.tokenType,c.refresh?.dpopKeyStatus,
     s.runtime.paused,s.runtime.sleeping,s.runtime.externalProfile,s.model?.fingerprint,s.model?.ready,
     s.agent.enabled,s.agent.learning?.generation,s.agent.learning?.includeImages,s.agent.replySettings,
-    s.chats.map(({activity,lastMessageAtMs,...chat})=>chat),
+    s.chats.map(({activity,lastMessageAtMs,pinnedUntilMs,...chat})=>chat),
     s.readGrants?.map(({usage,chatIds,...grant})=>[grant,chatIds?.slice().sort()]),
     s.agent.policies.map(p=>[p.policyId,p.chatId,p.version,p.enabled,p.takenOver,p.readBlocked,p.revoked,p.expiresAtMs,p.readGrantId]),
   ];
@@ -157,6 +158,13 @@ export async function recoverMutation(request:Mutation,before:ClientSnapshot,lat
     case 'preferences.save': return retryIf(same(before.preferences,latest.preferences));
     case 'chats.markRead': return retryIf(checks.stillReading?.()
       && latest.chats.some(c=>c.chatId===params.chatId && c.activity?.id===params.activityId));
+    case 'chats.pin': {
+      const now=Date.now();
+      const group=(s:ClientSnapshot)=>s.chats.find(c=>c.chatId===params.chatId && c.chatType==='group'
+        && editableContact(c,now));
+      const old=group(before), fresh=group(latest);
+      return retryIf(old && fresh && old.pinnedUntilMs===fresh.pinnedUntilMs && old.permissionRevision===fresh.permissionRevision);
+    }
     case 'chats.discover': return retryIf(same(before.connection.scopeGranted,latest.connection.scopeGranted));
     case 'tasks.local':
       // Existing rows have atomic per-record versions, undo has a worker-owned

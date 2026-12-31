@@ -108,10 +108,11 @@ fn every_method_on_empty_storage_matches_js_admission_and_revision() {
     );
     assert_eq!(
         fields["fields"].as_object().unwrap().len(),
-        results.len() + 18
+        results.len() + 19
     );
     for (m, parameters) in [
         ("runtime.cancelUpdate", json!(["prepareId"])),
+        ("chats.pin", json!(["chatId", "hours"])),
         (
             "tasks.deleteCompleted",
             json!(["workVersion", "taskIds", "selection", "selectionDigest"]),

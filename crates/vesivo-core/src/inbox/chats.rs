@@ -98,10 +98,35 @@ impl Service {
         Ok(())
     }
 
+    pub(super) fn pin_chat(&self, p: &V) -> Result<()> {
+        self.require_identity()?;
+        let id = s(&p["chatId"]);
+        if !self.chats()?.iter().any(|chat| {
+            chat["chatId"] == id && chat["chatType"] == "group" && self.chat_allowed(chat)
+        }) {
+            return fail("permission", "请先核对该群的会话设置。");
+        }
+        // A pin changes only the owner's local list. Keep the read permission,
+        // activity (including its unread count), and agent settings untouched.
+        let hours = n(&p["hours"]);
+        let until = (hours > 0).then(|| self.now() + hours * 3_600_000);
+        let changed = self.db.execute(
+            "UPDATE discovered SET chat_json=CASE WHEN ?1 IS NULL
+                THEN json_remove(chat_json,'$.pinnedUntilMs')
+                ELSE json_set(chat_json,'$.pinnedUntilMs',?1) END
+             WHERE account_key=?2 AND chat_id=?3 AND json_extract(chat_json,'$.chatId')=?3",
+            params![until, self.active_key()?, id],
+        )?;
+        if changed != 1 {
+            return fail("conflict", "群聊已变化，请刷新后再试。");
+        }
+        self.changed()
+    }
+
     pub(crate) fn chats(&self) -> Result<Vec<V>> {
         self.chat_rows(false)
     }
-    pub(crate) fn chat_rows(&self, include_binding: bool) -> Result<Vec<V>> {
+    pub(crate) fn chat_rows(&self, owner_view: bool) -> Result<Vec<V>> {
         let key = self.active_key()?;
         if key.is_empty() {
             return Ok(vec![]);
@@ -127,7 +152,10 @@ impl Service {
             )?;
             // Only the verified owner UI needs a change signal. Do not pass
             // raw open IDs, or couple identity to a name or preference edit.
-            if include_binding && self.chat_allowed(&view) {
+            if owner_view && self.chat_allowed(&view) {
+                if item["chatType"] == "group" && n(&item["pinnedUntilMs"]) > now {
+                    view["pinnedUntilMs"] = item["pinnedUntilMs"].clone();
+                }
                 view["communicationBinding"] = json!(digest(&json!([
                     "communication-binding",
                     key,
@@ -334,6 +362,9 @@ impl Service {
         let recent = yes(&p["recent"]);
         let mixed = kind == "all" && recent;
         let first = s(&p["pageToken"]).is_empty();
+        // The group search starts at the top of its own directory. Even its
+        // first page can contain old groups outside the mixed recent page.
+        let announce = first && !(recent && kind == "group");
         if p.get("recent").is_some() && !recent
             || !mixed && !matches!(kind, "group" | "p2p")
             || p.get("pageToken")
@@ -413,9 +444,14 @@ impl Service {
                 let old=service.db.query_row("SELECT chat_json FROM discovered WHERE account_key=? AND chat_id=?",params![key,id],|r|r.get::<_,String>(0)).optional()?;
                 let mut record=chat.clone();
                 let map=record.as_object_mut().ok_or_else(||safe_error("protocol"))?;
-                for key in ["activity","lastMessageAtMs","muted"] {map.remove(key);}
+                for key in ["activity","lastMessageAtMs","muted","pinnedUntilMs"] {map.remove(key);}
                 if let Some(old)=old {
                     let prev=parse(&old)?;
+                    if chat["chatType"]=="group" && prev["chatType"]=="group"
+                        && chat["chatMode"]==prev["chatMode"] && supported(chat)
+                        && n(&prev["pinnedUntilMs"])>service.now() {
+                        record["pinnedUntilMs"]=prev["pinnedUntilMs"].clone();
+                    }
                     // The list endpoint may only supply chat_mode. Keep a
                     // previously checked message mode until details refresh.
                     if chat["chatMode"]=="group" && prev["chatMode"]=="group" && chat["groupMessageType"].is_null()
@@ -433,7 +469,7 @@ impl Service {
                         || prev["p2pTargetType"]!=record["p2pTargetType"] {
                         service.invalidate_communication(&key,id)?;
                     }
-                } else if first && baseline.contains(s(&chat["chatType"])) && supported(chat) {
+                } else if announce && baseline.contains(s(&chat["chatType"])) && supported(chat) {
                     record["activity"]=json!({"kind":"discovered","id":service.id(),"atMs":service.now()});
                 }
                 service.db.execute("INSERT INTO discovered VALUES (?,?,?) ON CONFLICT(account_key,chat_id) DO UPDATE SET chat_json=excluded.chat_json",params![key,id,record.to_string()])?;
@@ -571,7 +607,7 @@ impl Service {
             if !yes(&permission["actions"]["read_context"]){service.revoke_all(Some(id))?;}
             if excluded {
                 service.clear_unread(&key,id)?;
-                service.db.execute("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs') WHERE account_key=? AND chat_id=?",params![key,id])?;
+                service.db.execute("UPDATE discovered SET chat_json=json_remove(chat_json,'$.activity','$.lastMessageAtMs','$.pinnedUntilMs') WHERE account_key=? AND chat_id=?",params![key,id])?;
                 service.agent_exclude_chat(id)?;
             } else {
                 service.agent_apply_chat_rules(id,p["processing"].as_str())?;
