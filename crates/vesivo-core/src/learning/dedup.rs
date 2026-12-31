@@ -64,7 +64,7 @@ pub(super) fn normalize(text: &str) -> String {
 fn same(left: &V, right: &V) -> bool {
     let a = normalize(s(&left["text"]));
     let b = normalize(s(&right["text"]));
-    if a == b {
+    if a == b || same_knowledge_text(left, right) {
         return !a.is_empty();
     }
     if yes(&left["conflict"]) || yes(&right["conflict"]) {
@@ -108,7 +108,7 @@ fn advances_evidence(old: &V, candidate: &V) -> bool {
         && old
             .get("knowledgeType")
             .is_none_or(|kind| kind == &candidate["knowledgeType"])
-        && s(&old["text"]).trim() == s(&candidate["text"]).trim()
+        && same_knowledge_text(old, candidate)
         && link["relation"] == "complement"
         && candidate["source"]["type"] == "scheduled"
         && items(&candidate["source"]["messageIds"])
@@ -152,6 +152,24 @@ pub(super) fn pending_duplicate(note: &V, candidate: &V) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_generated_heading_cannot_reintroduce_a_disabled_claim_or_hide_a_condition() {
+        let body = "报销系统由供应商维护。";
+        let candidate =
+            json!({"chatId":"oc_work", "category":"knowledge","text":body,"knowledgeType":"rule"});
+        let mut old = merged(
+            candidate.clone(),
+            &json!({"disabled":true,"source":{"type":"scheduled"},
+            "text":format!("规则　报销系统\n{body}")}),
+        );
+        assert!(saved_duplicate(vec![old.clone()], &candidate, 1));
+        old["source"]["type"] = json!("owner_gui");
+        assert!(!saved_duplicate(vec![old.clone()], &candidate, 1));
+        old["source"]["type"] = json!("scheduled");
+        old["text"] = json!(format!("规则　仅限海外\n{body}"));
+        assert!(!saved_duplicate(vec![old], &candidate, 1));
+    }
+
     #[test]
     fn identical_claim_can_advance_once_with_new_evidence_and_an_exact_live_binding() {
         let old = json!({

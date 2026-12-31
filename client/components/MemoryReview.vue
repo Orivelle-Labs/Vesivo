@@ -2,10 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentMemory, MemoryCategory } from '../../shared/agent';
 import { withinTextLimit } from '../agent';
-import { memoryOptions, chatScope, copyScope, proposalScope, scopeParams, knowledgeChanges, knowledgeDraft,
-  knowledgeMeta, relationHint, verificationHelp } from '../memory';
-import KnowledgeFields from './KnowledgeFields.vue';
-import MemoryBody from './MemoryBody.vue';
+import { memoryOptions, chatScope, copyScope, proposalScope, scopeParams, memoryText, memoryWriteText, relationHint } from '../memory';
 import MemoryScopePicker from './MemoryScopePicker.vue';
 import { useClientStore } from '../stores/client';
 import { sourceDate, useMemorySource } from '../composables/useMemorySource';
@@ -29,7 +26,6 @@ const current=computed(()=>props.items[index.value]);
 let closed=false;
 onBeforeUnmount(()=>{closed=true;});
 const editId = ref(''), text = ref(''), editCategory = ref<MemoryCategory>('knowledge');
-const knowledge=ref(knowledgeDraft());
 const original = ref('');
 const editChanged = computed(() => !!editId.value && original.value !== JSON.stringify(current.value));
 const canDecide = computed(() => props.ready && !busy.value && !editChanged.value);
@@ -39,9 +35,8 @@ function edit(m?:AgentMemory) {
   editScope.value = copyScope(scope.value);
   original.value=m ? JSON.stringify(m) : '';
   editId.value=m?.memoryId??'';
-  text.value=m?.text??'';
+  text.value=m ? memoryText(m) : '';
   editCategory.value=m?.category??'knowledge';
-  knowledge.value=knowledgeDraft(m);
 }
 watch(()=>props.items,(rows,previous)=>{
   const same=rows.findIndex(m=>m.memoryId===previous[index.value]?.memoryId);
@@ -49,7 +44,8 @@ watch(()=>props.items,(rows,previous)=>{
 });
 watch(current, (row, previous) => {
   const changed = row?.memoryId !== previous?.memoryId;
-  if (changed || row?.chatId !== previous?.chatId || JSON.stringify(row?.allowedChatIds) !== JSON.stringify(previous?.allowedChatIds)) {
+  if (changed || row?.chatId !== previous?.chatId || row?.category !== previous?.category || row?.text !== previous?.text
+      || JSON.stringify(row?.allowedChatIds) !== JSON.stringify(previous?.allowedChatIds)) {
     scope.value = row ? proposalScope(row) : chatScope('');
   }
   if (changed) edit();
@@ -69,8 +65,7 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
     return;
   }
   const changes = () => editId.value===memoryId
-    ? {category:editCategory.value, text:text.value.trim(), ...scopeParams(editScope.value),
-      ...knowledgeChanges(editCategory.value,knowledge.value,text.value)}
+    ? {category:editCategory.value, text:memoryWriteText(current.value, editCategory.value, text.value), ...scopeParams(editScope.value)}
     : scopeParams(scope.value);
   const review = () => JSON.stringify([current.value, editId.value, changes()]);
   const shown = review();
@@ -97,10 +92,8 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
     <div :key="current.memoryId" class="content" aria-live="polite">
       <div class="summarytitle">
         <b><MemoryTypeTag :type="current.category"/></b>
-        <span v-if="current.category==='knowledge'" :data-verification="current.verification??'pending'"
-          :title="verificationHelp[current.verification??'pending']">{{knowledgeMeta(current)}}</span>
       </div>
-      <MemoryBody class="learning-note" :memory="current"/>
+      <p class="vs-preserve-text learning-note">{{memoryText(current)}}</p>
       <p v-if="current.relatedMemory" class="knowledge-relation">{{relationHint(current.relatedMemory)}}</p>
       <button v-if="messages.length" class="excerpt" aria-label="查看对话片段" @click="sourceOpen=true">
         <MemoryExchange :messages="preview"/>
@@ -147,11 +140,10 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
           <label for="review-text" class="vs-label">内容</label>
           <textarea id="review-text" v-model="text" class="vs-input" rows="4" required maxlength="2000"/>
         </div>
-        <KnowledgeFields v-if="editCategory==='knowledge'" v-model="knowledge" :text="text" :disabled="busy"/>
-        <p v-if="current.relatedMemory" class="knowledge-relation">{{relationHint(current.relatedMemory)}}</p>
+        <p v-if="current.relatedMemory && editCategory==='knowledge'" class="knowledge-relation">{{relationHint(current.relatedMemory)}}</p>
         <div class="vs-field">
           <span class="vs-label">应用范围</span>
-          <MemoryScopePicker v-model="editScope" :chat-id="current.chatId" :category="editCategory"/>
+          <MemoryScopePicker :key="editId" v-model="editScope" :chat-id="current.chatId" :category="editCategory"/>
         </div>
         <p v-if="editChanged" class="vs-inline-notice" role="alert">这条建议已更新，请取消编辑并重新核对。</p>
         <p v-else-if="!withinTextLimit(text.trim(),2000)" class="vs-inline-notice">内容过长，请精简。</p>

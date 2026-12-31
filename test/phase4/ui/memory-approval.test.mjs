@@ -32,8 +32,8 @@ test('the same two categories drive editors, saved lists, search and the indepen
   assert.deepEqual([left.total,right.total],[2,2]);
   assert.deepEqual(ids(left.pending),['rule','case']);
   assert.deepEqual(ids(right.pending),['timing','tone']);
-  assert.equal(memory.canUseGlobal('preference'),true);
-  assert.equal(memory.canUseGlobal('knowledge'),false);
+  assert.deepEqual(memory.chatScope('case'),{scope:'chat',allowedChatIds:['case']});
+  assert.deepEqual(memory.chatScope(''),{scope:'chat',allowedChatIds:[]});
 });
 
 function setup(t, name, props, client, emit) {
@@ -50,7 +50,6 @@ function setup(t, name, props, client, emit) {
     './Toggle.vue': stub, '../assets/learning-book.svg': stub,
     '../composables/useMemorySource': { useMemorySource: () => ({}) },
     './MemoryScopePicker.vue': stub, './ConversationAvatar.vue': stub, './MemoryExchange.vue': stub,
-    './KnowledgeFields.vue':stub, './MemoryBody.vue':stub,
     './Icon.vue': stub, './ChoiceMenu.vue': stub, './Modal.vue': stub, './MemoryTypeTag.vue': stub,
   });
   return scope.run(() => component.setup(props, { expose() {}, emit }));
@@ -113,50 +112,129 @@ test('image learning starts off, binds consent to the reviewed model, and clears
   assert.equal(saves[2].params.modelFingerprint,'new model');
 });
 
-test('knowledge evidence status is independent of approval, text and preference scope',async t=>{
+test('legacy knowledge hides generated labels without rewriting manual content, subjects or evidence',()=>{
+  const body='IR 漏洞由供应商负责修复。';
+  const row={category:'knowledge',knowledgeType:'rule',text:'规则　IR 漏洞\n'+body,
+    verification:'verified',source:{type:'scheduled'}};
+  for (const heading of ['问题','排查','规则','流程','决策','事实']) {
+    const original={...row,text:heading+'　IR 漏洞\n'+body};
+    assert.equal(memory.memoryText(original),body);
+    assert.equal(memory.memoryWriteText(original,'knowledge','  '+body+'  '),original.text);
+    assert.equal(memory.memoryWriteText(original,'knowledge',' 已重新确认。 '),'已重新确认。');
+    assert.equal(memory.memoryWriteText(original,'preference',body),body);
+  }
+  const title='IR SQL 注入漏洞跟进';
+  const detail='联系供应商修复。';
+  const legacy={...row,text:'流程　'+title+'\n'+detail,knowledgeType:'procedure'};
+  assert.equal(memory.memoryText(legacy),title+'\n'+detail);
+  assert.equal(memory.memoryText({...legacy,text:'流程　'+title+'\r\n'+detail}),title+'\n'+detail);
+  assert.equal(memory.memoryWriteText(legacy,'knowledge',title+'\n'+detail),legacy.text);
+  assert.equal(memory.memoryText({...legacy,source:{type:'owner_gui'}}),legacy.text);
+  assert.equal(memory.memoryText({...legacy,category:'preference'}),legacy.text);
+  assert.equal(memory.memoryText({...legacy,knowledgeType:undefined}),legacy.text);
+  assert.equal(memory.memoryText({...legacy,knowledgeType:undefined,source:{type:'merged'}}),title+'\n'+detail);
+  const manual={...legacy,text:'  '+legacy.text+'  ',source:{type:'owner_gui'}};
+  assert.equal(memory.memoryWriteText(manual,'knowledge',manual.text),manual.text);
+  const oldCase='问题　报错\n适用条件　设备版本\n做法　检查更新\n结果　已恢复';
+  for (const text of [oldCase,body,'流程　手写标题','规则　标题\n','新流程　标题\n正文']) {
+    assert.equal(memory.memoryText({...row,text}),text);
+  }
+  assert.equal(memory.memoryWriteText(undefined,'knowledge','  '+body+'  '),body);
+});
+
+test('review uses explicit knowledge scope and never sends model-only metadata, even when the text changes',async t=>{
   const row={memoryId:'p',chatId:'a',category:'knowledge',scope:'chat',allowedChatIds:['a'],pending:true,
-    text:'提示模型或工具返回不兼容结果时，可尝试切换模型对照。',source:{messageIds:['m']},
-    knowledgeType:'investigation',verification:'pending'};
+    text:'排查　模型不兼容\n模型不兼容时，可尝试切换模型对照。',source:{type:'reply_review',messageIds:['m']},
+    knowledgeType:'investigation',verification:'verified'};
   const props=Vue.reactive({ready:true,items:[row]});
   const calls=[];
   const ui=setup(t,'MemoryReview',props,{busy:false,call:async (_,params)=>{calls.push(params);return true;}});
   await ui.decide(row.memoryId,'confirm');
   assert.deepEqual(calls,[{memoryId:'p',action:'confirm',scope:'chat',allowedChatIds:['a']}]);
-  ui.edit(row);
-  ui.knowledge.value.choice={verification:'executed',text:row.text};
-  ui.knowledge.value.knowledgeType='decision';
+  ui.scope.value.scope='global';
   await ui.decide(row.memoryId,'confirm');
-  assert.deepEqual(calls[1],{...calls[0],text:row.text,category:'knowledge',verification:'executed',knowledgeType:'decision'});
+  assert.deepEqual(calls[1],{memoryId:'p',action:'confirm',scope:'global',allowedChatIds:[]});
   ui.edit(row);
-  ui.knowledge.value.choice={verification:'verified',text:row.text};
-  ui.knowledge.value.knowledgeType='rule';
+  assert.equal(ui.text.value,'模型不兼容时，可尝试切换模型对照。');
+  await ui.decide(row.memoryId,'confirm');
+  assert.deepEqual(calls[2],{...calls[1],text:row.text,category:'knowledge'});
+  ui.edit(row);
+  ui.text.value='   修改后的做法。  ';
+  ui.editScope.value={scope:'chat',allowedChatIds:['b']};
+  await ui.decide(row.memoryId,'confirm');
+  assert.deepEqual(calls[3],{...calls[0],allowedChatIds:['b'],text:'修改后的做法。',category:'knowledge'});
+  ui.edit(row);
   ui.editCategory.value='preference';
+  ui.editScope.value=memory.chatScope(row.chatId);
   await ui.decide(row.memoryId,'confirm');
-  assert.deepEqual(calls[2],{...calls[0],text:row.text,category:'preference'});
-  const legacy=memory.knowledgeDraft({...row,verification:undefined});
-  assert.equal(memory.verificationFor(legacy,row.text),'pending');
-  assert.deepEqual(memory.knowledgeChanges('knowledge',legacy,row.text),{});
-  const verified=memory.knowledgeDraft({...row,verification:'verified'});
-  assert.equal(memory.verificationFor(verified,' '+row.text+' '),'verified');
-  assert.deepEqual(memory.knowledgeChanges('knowledge',verified,'补充后的做法'),{verification:'pending'});
-  verified.choice={verification:'verified',text:'补充后的做法'};
-  assert.deepEqual(memory.knowledgeChanges('knowledge',verified,'补充后的做法'),{verification:'verified'});
-  const old=memory.knowledgeDraft({...row,verification:'invalidated'});
-  assert.equal(memory.verificationFor(old,'仅修改正文'),'invalidated');
-  assert.deepEqual(memory.knowledgeChanges('knowledge',old,'仅修改正文'),{});
-  old.choice={verification:'verified',text:row.text};
-  assert.equal(memory.verificationFor(old,'修改了已恢复的内容'),'invalidated');
-  assert.equal(memory.verificationFor(old,row.text),'verified');
+  assert.deepEqual(calls[4],{...calls[0],text:'模型不兼容时，可尝试切换模型对照。',category:'preference'});
   assert.match(memory.relationHint({relation:'complement',evidenceOnly:true}),/仅补充已有知识的依据/);
   assert.match(memory.relationHint({relation:'conflict'}),/与已有知识有冲突/);
-  assert.equal(memory.knowledgeMeta(row),'排查经验 · 待验证');
-  assert.equal(memory.knowledgeMeta({...row,category:'preference'}),'');
-  const saved=[row,{...row,memoryId:'invalid',verification:'invalidated',knowledgeType:'procedure'}];
-  for(const query of ['已失效','操作流程']){
+  assert.equal(row.verification,'verified');
+  assert.equal(row.knowledgeType,'investigation');
+});
+
+test('old invalidations act like disabled records and internal labels are not searchable',()=>{
+  const row={category:'knowledge',memoryId:'active',scope:'global',allowedChatIds:[],text:'规则　发票\n发票需要盖章。',
+    knowledgeType:'rule',verification:'verified',source:{type:'scheduled'}};
+  const saved=[row,{...row,memoryId:'invalid',verification:'invalidated'},{...row,memoryId:'off',disabled:true}];
+  assert.deepEqual(saved.map(memory.memoryDisabled),[false,true,true]);
+  const all=saved.map(m=>m.memoryId);
+  for(const [query,ids] of [['已停用',['invalid','off']],['全部会话',['active']],['发票',all],['已验证',[]],['业务规则',[]],['规则　发票',[]]]){
     const [knowledge]=memory.memorySections(saved,[row],query,new Map());
-    assert.deepEqual(knowledge.saved.map(r=>r.memoryId),['invalid']);
+    assert.deepEqual(knowledge.saved.map(r=>r.memoryId),ids);
     assert.deepEqual(knowledge.pending,[row]);
   }
+});
+
+test('the memory editor saves only its visible fields, preserving hidden text and exact expiry on a scope change',async t=>{
+  const row={memoryId:'old',category:'knowledge',chatId:'a',scope:'chat',allowedChatIds:['a'],
+    text:'规则　报销\n报销须在本月内完成。',knowledgeType:'rule',verification:'invalidated',
+    source:{type:'scheduled'},expiresAtMs:Date.UTC(2099,5,12,9,10,48,321)};
+  const calls=[];
+  const client={
+    now:Date.now(),snapshot:{connection:{},data:{bodyCount:1},chats:[]},selectedChats:[{chatId:'a',decision:'allowed'}],
+    busyFor:()=>false,notify(){},async call(method,params,checks){
+      assert.equal(method,'memory.save');
+      assert.equal(checks.stillEditing(),true);
+      calls.push(params);
+      return true;
+    },
+  };
+  const {descriptor}=parse(readFileSync(new URL('../../../client/pages/MemoryPage.vue',import.meta.url),'utf8'));
+  const stub={default:()=>null};
+  const page=componentScript(descriptor,{
+    vue:Vue,'../memory':memory,'../agent':agent,'../stores/client':{useClientStore:()=>client},
+    '../components/ChoiceMenu.vue':stub,'../components/LearningPanel.vue':stub,'../components/CommunicationSuggestions.vue':stub,
+    '../components/MemoryScopePicker.vue':stub,'../components/Icon.vue':stub,'../components/Modal.vue':stub,
+    '../composables/useLocalPage':{useLocalPage:(_,__,count)=>({
+      items:Vue.shallowRef(count==='memoryCount'?[row]:[]),loaded:Vue.ref(true),loading:Vue.ref(false),
+    })},
+  });
+  const scope=Vue.effectScope();
+  t.after(()=>scope.stop());
+  const ui=scope.run(()=>page.setup({},{expose(){}}));
+  ui.edit(row);
+  assert.equal(ui.status(row),'已停用');
+  assert.equal(ui.text.value,'报销须在本月内完成。');
+  assert.equal(ui.expires.value,agent.localDateInput(row.expiresAtMs));
+  ui.scope.value.scope='global';
+  await ui.save();
+  assert.deepEqual(calls[0],{memoryId:'old',category:'knowledge',chatId:'a',text:row.text,
+    scope:'global',allowedChatIds:[],expiresAtMs:row.expiresAtMs});
+  ui.edit(row);
+  ui.text.value='报销截止日期为下月初。';
+  ui.expires.value='';
+  await ui.save();
+  assert.deepEqual(calls[1],{memoryId:'old',category:'knowledge',chatId:'a',text:'报销截止日期为下月初。',
+    scope:'chat',allowedChatIds:['a'],expiresAtMs:null});
+  ui.edit();
+  assert.deepEqual(ui.scope.value,memory.chatScope('a'));
+  ui.text.value='IR 漏洞由供应商负责修复。';
+  ui.scope.value.scope='global';
+  await ui.save();
+  assert.deepEqual(calls[2],{category:'knowledge',chatId:'a',text:'IR 漏洞由供应商负责修复。',
+    scope:'global',allowedChatIds:[],expiresAtMs:null});
 });
 
 test('manual organization keeps unsaved settings and confines delayed feedback to the original dialog', async t => {
@@ -330,6 +408,60 @@ test('organization pairs only join matching active originals, including across s
   assert.deepEqual(join({...b,expiresAtMs:1000},{...a,expiresAtMs:1000}),[]);
   const all=[a,...Array.from({length:100},(_,i)=>({...a,memoryId:'row-'+i})),b];
   assert.deepEqual(memory.suggestionPairs([suggestion],all,1000)[0].rows,[a,b]);
+});
+
+test('global knowledge with identical text and new evidence is reviewed separately from contradictory claims',async t=>{
+  const text='IR 漏洞由供应商负责修复。';
+  const {rows,suggestion}=organizationPair('conflict',text,text);
+  for (const [index,row] of rows.entries()) Object.assign(row,{category:'knowledge',kind:'fact',scope:'global',
+    verification:index?'verified':'pending',knowledgeType:'rule'});
+  Object.assign(suggestion,{evidenceOnly:true,title:'核对新增依据'});
+  const pairs=memory.suggestionPairs([suggestion],rows,1000);
+  assert.equal(pairs.length,1);
+  assert.deepEqual(pairs[0].rows.map(row=>row.memoryId),suggestion.memoryIds);
+  assert.equal(memory.suggestionKind(pairs[0]),'evidence');
+  assert.equal(memory.suggestionKind({...pairs[0],evidenceOnly:undefined}),'conflict');
+  const props=Vue.reactive({ready:true,pairs});
+  const requests=[];
+  const client=Vue.reactive({busy:false,now:1000,snapshot:organizationSnapshot(),async call(method,params){
+    requests.push([method,params]);
+    props.pairs=params.action==='undo'?pairs:[];
+    return {memoryResolution:{changeId:'proof'}};
+  }});
+  client.snapshot.agent.memorySuggestions=[suggestion];
+  const panel=setup(t,'LearningPanel',{ready:true,memories:rows},client);
+  assert.equal(panel.breakdown.value,'1 组依据更新');
+  const ui=setup(t,'MemoryOrganization',props,client);
+  assert.equal(ui.currentKind.value,'evidence');
+  assert.deepEqual(ui.groups.value.map(g=>g.label),['依据更新']);
+  assert.equal(ui.canDecide.value,false);
+  ui.draft.value.choice=rows[1].memoryId;
+  await ui.decide(suggestion.groupId);
+  assert.deepEqual(requests,[['memory.resolve',{action:'choose',groupId:suggestion.groupId,memoryId:rows[1].memoryId}]]);
+  assert.equal(ui.summary.value,'已核对依据 1 组');
+  await ui.submit({action:'undo',changeId:'proof'});
+  await Vue.nextTick();
+  assert.equal(ui.summary.value,'');
+  assert.equal(ui.currentKind.value,'evidence');
+});
+
+test('organization presents plain legacy knowledge and only changes stored text on a real edit',async t=>{
+  const body='报销时核对发票。';
+  const {pair}=organizationPair('duplicate','规则　发票\n'+body,'报销时查看发票。');
+  pair.suggestedText='规则　报销\n'+body;
+  for(const row of pair.rows)Object.assign(row,{category:'knowledge',kind:'fact',knowledgeType:'rule'});
+  for(const edited of [undefined,'  报销前核对发票。  ']){
+    const calls=[];
+    const client={busy:false,async call(method,params){calls.push(params);return {memoryResolution:{changeId:'c'}};}};
+    const ui=setup(t,'MemoryOrganization',{ready:true,pairs:[pair]},client);
+    assert.deepEqual(ui.parts(pair,0),[{text:body,mark:false}]);
+    assert.equal(ui.merged.value,body);
+    ui.amend();
+    assert.equal(ui.draft.value.text,body);
+    if(edited)ui.draft.value.text=edited;
+    await ui.decide(pair.groupId);
+    assert.deepEqual(calls,[{action:'merge',groupId:pair.groupId,text:edited?.trim()??pair.suggestedText}]);
+  }
 });
 
 test('organization keeps unsaved learning settings, waits for complete lists and closes on login changes', t=>{
@@ -551,25 +683,36 @@ test('stale or oversize groups cannot be confirmed and an ambiguous write is not
   assert.equal(ui.summary.value,'');
 });
 
-test('narrowing a global memory restores selected chats or save-only without adding its source', async t => {
-  for (const allowedChatIds of [['b','c'], []]) {
-    const saved = { scope:'global', allowedChatIds };
-    const props = Vue.reactive({ modelValue:memory.copyScope(saved), chatId:'a', category:'preference' });
-    const ui = setup(t, 'MemoryScopePicker', props, {}, (_, value) => { props.modelValue = value; });
-    ui.pick();
-    assert.deepEqual(ui.ids.value, allowedChatIds);
-    ui.apply();
-    props.category = 'knowledge';
-    await Vue.nextTick();
-    assert.deepEqual(props.modelValue, { scope:'chat', allowedChatIds });
-    assert.notEqual(Vue.toRaw(props.modelValue.allowedChatIds), allowedChatIds);
-    ui.pick();
-    props.category = 'preference';
-    await Vue.nextTick();
-    ui.mode.value = 'global';
-    ui.apply();
-    assert.deepEqual(props.modelValue, saved);
-    assert.deepEqual(memory.scopeParams(props.modelValue), { scope:'global', allowedChatIds:[] });
+test('both categories support all chats by explicit choice, with no global grant inherited across category changes', async t => {
+  for (const category of ['preference','knowledge']) {
+    for (const allowedChatIds of [['a'],['b','c'], []]) {
+      const saved = { scope:'chat', allowedChatIds };
+      const props = Vue.reactive({ modelValue:memory.copyScope(saved), chatId:'a', category });
+      const client={snapshot:{chats:[{chatId:'a',name:'设计组'}]}};
+      const ui = setup(t, 'MemoryScopePicker', props, client, (_, value) => { props.modelValue = value; });
+      assert.deepEqual(ui.options.value.map(o=>o.text),['仅此会话','指定会话','全部会话','仅保存']);
+      assert.doesNotMatch(ui.options.value.find(o=>o.id==='global').description,/个人偏好/);
+      ui.pick();
+      assert.deepEqual(ui.ids.value, allowedChatIds);
+      assert.equal(ui.mode.value,allowedChatIds.length===0?'none':allowedChatIds.length===1?'one':'some');
+      ui.mode.value = 'global';
+      assert.deepEqual(props.modelValue,saved);
+      ui.apply();
+      assert.deepEqual(props.modelValue, {scope:'global',allowedChatIds});
+      assert.deepEqual(memory.scopeParams(props.modelValue), { scope:'global', allowedChatIds:[] });
+      ui.pick();
+      props.category = category==='knowledge'?'preference':'knowledge';
+      await Vue.nextTick();
+      assert.equal(ui.open.value,false);
+      ui.apply();
+      assert.deepEqual(props.modelValue,saved);
+      assert.notEqual(Vue.toRaw(props.modelValue.allowedChatIds), allowedChatIds);
+      ui.pick();
+      ui.mode.value = 'global';
+      ui.apply();
+      assert.deepEqual(props.modelValue, {scope:'global',allowedChatIds});
+      assert.deepEqual(memory.scopeParams(props.modelValue), { scope:'global', allowedChatIds:[] });
+    }
   }
 });
 
@@ -602,6 +745,18 @@ test('review keeps a manual choice on refresh but respects a changed selection o
   await Vue.nextTick();
   await ui.decide(row.memoryId,'confirm');
   assert.deepEqual(calls,[{memoryId:'p',action:'confirm',scope:'chat',allowedChatIds:[]}]);
+});
+
+test('a new proposal text under the same id cannot inherit a prior all-chats decision',async t=>{
+  const row={memoryId:'p',chatId:'a',category:'knowledge',scope:'chat',allowedChatIds:['b'],pending:true,text:'原结论',source:{messageIds:['m']}};
+  const props=Vue.reactive({ready:true,items:[row]});
+  const calls=[];
+  const ui=setup(t,'MemoryReview',props,{busy:false,call:async (_,params)=>{calls.push(params);return true;}});
+  ui.scope.value.scope='global';
+  props.items=[{...row,text:'新结论'}];
+  await Vue.nextTick();
+  await ui.decide('p','confirm');
+  assert.deepEqual(calls,[{memoryId:'p',action:'confirm',scope:'chat',allowedChatIds:['b']}]);
 });
 
 test('stale proposal rows and edits cannot be submitted during or after a source refresh', async t => {

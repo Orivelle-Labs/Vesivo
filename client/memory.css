@@ -63,18 +63,7 @@
 #vesivo-ui .vx .scope-choices .text{width:100%;padding:6px;font-size:13px}
 #vesivo-ui .vx .scope-chats .vs-field-help{padding:4px 8px}
 
-/* Owner confirmation and evidence verification are independent. */
-#vesivo-ui .knowledge-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px}
-#vesivo-ui form>.knowledge-fields{margin-top:14px}
-#vesivo-ui .knowledge-fields .vs-choice .choose{height:35px}
-#vesivo-ui .knowledge-fields p{grid-column:1/-1;color:var(--vs-sub);font-size:12px;line-height:1.55}
-#vesivo-ui .vx [data-verification]{color:var(--sub);font-size:12px}
-#vesivo-ui .vx [data-verification=verified]{color:var(--good)}
-#vesivo-ui .vx [data-verification=invalidated]{color:var(--red)}
-#vesivo-ui .vx .proposed [data-verification]{background:var(--paper);border:var(--rule);padding:1px 7px;border-radius:6px}
-#vesivo-ui .vx .memory-detail .detail-verification{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;padding:14px 26px 0;font-size:13px}
-#vesivo-ui .vx .knowledge-subject{display:block;font-weight:600;margin-bottom:5px}
-#vesivo-ui .vx .group:not(.expanded) .memrow .knowledge-subject{display:inline;margin-right:9px;font-weight:500}
+/* Evidence and source review. */
 #vesivo-ui .vx .knowledge-relation{margin-top:8px;font-size:12.5px;color:var(--amber,var(--vs-amber))}
 #vesivo-ui .vs-dialog.vx-modal:has(.memory-source-dialog){width:min(536px,100%)}
 #vesivo-ui .vx .memory-evidence{list-style:none;max-height:55dvh;overflow:auto;overscroll-behavior:contain;margin:14px 0 12px;padding:0 14px;background:var(--soft);border-radius:12px;user-select:text}

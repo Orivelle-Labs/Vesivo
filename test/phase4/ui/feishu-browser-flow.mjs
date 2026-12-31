@@ -241,6 +241,11 @@ try {
   const replyChanges = [];
   let showingBroadcast = false;
   const deletions = [], scopeChanges = [];
+  const legacyRule = {
+    memoryId:'experience-0', category:'knowledge', kind:'fact', chatId:'oc_fixture', scope:'chat', allowedChatIds:['oc_fixture'],
+    text:'规则　IR 漏洞\nIR 漏洞由供应商负责修复。', knowledgeType:'rule', verification:'verified', expiresAtMs:null,
+    source:{type:'scheduled',messageIds:['om_legacy_rule']},
+  };
   let rejectDeletion = false;
   let proposalReads = 0;
   const reviewTime = new Date(new Date().getFullYear(), 11, 21, 15, 42).getTime();
@@ -364,6 +369,7 @@ try {
       ];
       recap=proposals.map(({memoryId,category,indices})=>({
         memoryId,category,scope:'chat',allowedChatIds:[p.chatId],pending:true,chatId:p.chatId,
+        ...(category==='knowledge'?{knowledgeType:'rule',verification:'pending'}:{}),
         text:category==='knowledge'?'分享文档前核对适用范围。':'回复先说结论，再列依据。',
         source:{type:'conversation_summary',messageIds:indices.map(i=>p.samples[i].id)}
       }));
@@ -533,6 +539,18 @@ try {
     }
     if (request.method==='memory.save') {
       const {scope,...params}=request.params;
+      // The archived JS service only permits global preferences. Check the
+      // native edit verbatim before projecting the new scope for the UI.
+      if(scope==='global') {
+        assert.equal(request.expectedRevision,service.revision);
+        const {memoryId,chatId,category,text,expiresAtMs}=legacyRule;
+        assert.deepEqual(params,{memoryId,chatId,category,text,expiresAtMs,allowedChatIds:[]});
+        const original=service.agent.storage.memories(service.activeKey).find(m=>m.memoryId===memoryId);
+        service.agent.storage.saveMemory({...original,scope,globalKnowledgeApproved:true});
+        reviewVersions.memoryVersion='global-knowledge';
+        service.bump();
+        return local(nativeView(service.snapshot()));
+      }
       assert.equal(scope,'chat');
       assert.equal(params.category,'knowledge');
       request={...request,params:archivedMemoryParams(params)};
@@ -1165,6 +1183,16 @@ try {
   const proposals=page.locator('.proposed');
   const memoryCard=label=>page.getByRole('region',{name:label,exact:true});
   const library=memoryCard('知识库'),preferences=memoryCard('个人偏好');
+  const hiddenMetadata=/知识类型|验证状态|待验证|已执行|已验证|已失效|业务规则|操作流程/;
+  const scopeDialog=page.getByRole('dialog',{name:'应用范围'});
+  const picker=locator=>locator.getByRole('button',{name:/^应用范围，/});
+  const chooseGlobal=async locator=>{
+    await picker(locator).click();
+    await scopeDialog.getByText('全部会话',{exact:true}).click();
+    await scopeDialog.getByText('确定',{exact:true}).click();
+    await scopeDialog.waitFor({state:'hidden'});
+    assert.equal(await picker(locator).innerText(),'全部会话');
+  };
   const badge=card=>card.locator('.review-toggle');
   const memorySearch=page.getByRole('searchbox',{name:'搜索记忆'});
   const dimensions=()=>page.locator('.memory .group').evaluateAll(cards=>cards.map(c=>[c.offsetTop,c.offsetHeight]));
@@ -1178,6 +1206,8 @@ try {
   assert.equal(await proposals.locator('.summarytitle b').innerText(),'个人偏好');
   await badge(library).click();
   const confirmMemory=proposals.filter({hasText:'先确认交付范围'}).getByRole('button',{name:'确认写入'});
+  assert.equal(await picker(proposals).innerText(),'仅此会话');
+  assert.doesNotMatch(await proposals.innerText(),hiddenMetadata);
   const readsBefore=proposalReads;
   await confirmMemory.evaluate(button=>{
     globalThis.reviewToggles=0;
@@ -1209,6 +1239,7 @@ try {
   assert.doesNotMatch(await dialog.innerText(),/查看来源|林悦|om_fixture|回复复盘|总结于/);
   await dialog.getByRole('button',{name:'1 个会话'}).click();
   await dialog.getByText('林悦',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'确认在全部会话中使用'}).waitFor();
   assert.equal(sourceReads.length,sourceCount);
   await screenshot('memory-detail');
   await dialog.getByRole('button',{name:'关闭'}).click();
@@ -1245,13 +1276,8 @@ try {
   await page.getByRole('button',{name:'个人偏好待确认 2'}).waitFor();
   const baselineCards=await dimensions();
   assert.equal(new Set(baselineCards.map(c=>c[1])).size,1);
-  const scopeDialog=page.getByRole('dialog',{name:'应用范围'});
-  const picker=locator=>locator.getByRole('button',{name:/^应用范围，/});
   await badge(preferences).click();
-  await picker(proposals).click();
-  await scopeDialog.getByText('全部会话',{exact:true}).click();
-  await scopeDialog.getByText('确定',{exact:true}).click();
-  assert.equal(await picker(proposals).innerText(),'全部会话');
+  await chooseGlobal(proposals);
   await click('下一条');
   assert.equal(await picker(proposals).innerText(),'仅此会话');
   assert.deepEqual(await dimensions(),baselineCards);
@@ -1261,11 +1287,12 @@ try {
   await dialog.getByRole('combobox',{name:'记忆类型'}).click();
   assert.deepEqual(await dialog.getByRole('option').allInnerTexts(),['知识库','个人偏好']);
   await dialog.getByRole('option',{name:'知识库',exact:true}).click();
-  await picker(dialog).click();
-  assert.equal(await scopeDialog.getByText('全部会话',{exact:true}).count(),0);
-  await scopeDialog.getByText('取消',{exact:true}).click();
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
+  assert.doesNotMatch(await dialog.innerText(),hiddenMetadata);
+  await chooseGlobal(dialog);
   await dialog.getByRole('combobox',{name:'记忆类型'}).click();
   await dialog.getByRole('option',{name:'个人偏好',exact:true}).click();
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
   await picker(dialog).click();
   await scopeDialog.getByText('指定会话',{exact:true}).click();
   await scopeDialog.getByRole('textbox',{name:'搜索会话'}).waitFor();
@@ -1705,14 +1732,13 @@ try {
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   const recapType=dialog.getByRole('combobox',{name:'记忆类型'});
   assert.equal(await recapType.innerText(),'知识库');
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
+  assert.doesNotMatch(await dialog.innerText(),hiddenMetadata);
   await recapType.click();
   assert.deepEqual(await dialog.getByRole('option').allInnerTexts(),['知识库','个人偏好']);
   await dialog.getByRole('option',{name:'个人偏好',exact:true}).click();
   assert.equal(await recapType.innerText(),'个人偏好');
-  await picker(dialog).click();
-  await scopeDialog.getByText('全部会话',{exact:true}).click();
-  await scopeDialog.getByText('确定',{exact:true}).click();
-  assert.equal(await picker(dialog).innerText(),'全部会话');
+  await chooseGlobal(dialog);
   await recapType.click();
   await dialog.getByRole('option',{name:'知识库',exact:true}).click();
   assert.equal(await picker(dialog).innerText(),'仅此会话');
@@ -1729,9 +1755,7 @@ try {
   assert.equal(await editRecap.inputValue(),'回复先说结论，再列依据。');
   assert.equal(await picker(dialog).innerText(),'仅此会话');
   await editRecap.fill('回复先说结论，接着说明理由。');
-  await picker(dialog).click();
-  await scopeDialog.getByText('全部会话',{exact:true}).click();
-  await scopeDialog.getByText('确定',{exact:true}).click();
+  await chooseGlobal(dialog);
   await dialog.getByText('查看本条引用的 1 条原文').click();
   assert.match(await dialog.innerText(),/我习惯回复时先说结论/);
   assert.doesNotMatch(await dialog.innerText(),/能帮我看一下文档吗|中午一起吃饭/);
@@ -1741,9 +1765,14 @@ try {
   assert.equal(await recapType.innerText(),'知识库');
   assert.equal(await editRecap.inputValue(),'分享文档前先核对适用范围和接收方。');
   assert.equal(await picker(dialog).innerText(),'仅此会话');
+  await chooseGlobal(dialog);
+  await recapPreference.click();
+  assert.equal(await picker(dialog).innerText(),'全部会话');
+  await recapKnowledge.click();
+  assert.equal(await picker(dialog).innerText(),'全部会话');
   await click('确认写入');
   await recapTabs.waitFor({state:'hidden'});
-  assert.deepEqual(recapSaved,[{memoryId:'tmp-summary',action:'confirm',category:'knowledge',text:'分享文档前先核对适用范围和接收方。',scope:'chat',allowedChatIds:['oc_group']}]);
+  assert.deepEqual(recapSaved,[{memoryId:'tmp-summary',action:'confirm',category:'knowledge',text:'分享文档前先核对适用范围和接收方。',scope:'global',allowedChatIds:[]}]);
   assert.equal(await recapType.innerText(),'个人偏好');
   assert.equal(await editRecap.inputValue(),'回复先说结论，接着说明理由。');
   assert.equal(await picker(dialog).innerText(),'全部会话');
@@ -1955,7 +1984,7 @@ try {
   await screenshot('organization-progress');
   memoryOrganization={...memoryOrganization,running:false,groups:organizationCase.organize()};
   service.changed();await events;
-  await dialog.getByText('发现 3 组整理建议。').waitFor();
+  await dialog.getByText('发现 4 组整理建议。').waitFor();
   assert.equal(organizations.length,2);
   await screenshot('organized');
   await organizationCase.fromConfig(page.getByRole('dialog',{name:'学习配置',exact:true}));
@@ -2065,6 +2094,11 @@ try {
   await dialog.getByRole('combobox',{name:'关联会话'}).click();
   await dialog.getByRole('textbox',{name:'搜索会话'}).fill('林悦');
   await dialog.getByRole('option',{name:'林悦'}).click();
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
+  assert.doesNotMatch(await dialog.innerText(),hiddenMetadata);
+  await dialog.getByRole('textbox',{name:'内容'}).fill('IR 漏洞由供应商负责修复。');
+  await chooseGlobal(dialog);
+  await screenshot('knowledge-global');
   await dialog.getByRole('button',{name:'取消'}).click();await dialog.waitFor({state:'hidden'});
   await page.screenshot({path:join(work,'manual.png'),animations:'disabled'});
   // One button still binds to the current batch if standing delegation expires.
@@ -2768,6 +2802,8 @@ try {
   for (const category of ['experience','habit','style']) {
     for (let i=0;i<3;i++) service.agent.storage.saveMemory({...sample,category,memoryId:category+'-'+i,text:'记忆样例 '+(i+1)});
   }
+  service.agent.storage.saveMemory({...sample,...legacyRule});
+  service.agent.storage.saveMemory({...sample,...legacyRule,memoryId:'experience-1',text:'旧版审批办法。',verification:'invalidated'});
   for(let i=0;i<103;i++){
     service.agent.storage.saveMemory({...sample,category:'knowledge',memoryId:'m-'+i,text:i===102?'测试非常长的条目'.repeat(55):'知识记录 '+i});
     const category=i===102?'habit':i===1?'knowledge':'experience';
@@ -2966,12 +3002,16 @@ try {
   assert.ok(await page.locator('.memory .group').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1)));
   await page.screenshot({path:join(work,'memory-compact.png'),animations:'disabled'});
   // A new observation can update the same ID on a later page. The old click
-  // must not dismiss it before the owner sees the refreshed suggestion.
+  // must not dismiss the new text or carry over a previous global choice.
+  const originalRange=await picker(proposals).innerText();
+  assert.notEqual(originalRange,'全部会话');
+  await chooseGlobal(proposals);
   const last=service.agent.storage.proposals(service.activeKey).find(m=>m.memoryId==='p-102');
   service.agent.storage.saveProposal({...last,text:'已更新的建议',source:{...last.source,messageIds:['om_changed']}});
   service.bump();
   await click('忽略');
   await proposals.getByText('已更新的建议').waitFor();
+  assert.equal(await picker(proposals).innerText(),originalRange);
   await page.getByText('记忆建议或适用范围已更新，请重新核对。').waitFor();
   assert.equal(dismissals.length,4);
   assert.equal(service.snapshot().data.proposalCount,103);
@@ -2980,8 +3020,10 @@ try {
   await dialog.getByRole('combobox',{name:'关联会话'}).click();
   await dialog.getByRole('option',{name:'林悦'}).click();
   await dialog.getByRole('textbox',{name:'内容'}).fill('仅在两个会话使用这条知识。');
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
   await picker(dialog).click();
-  assert.equal(await scopeDialog.getByText('全部会话',{exact:true}).count(),0);
+  await scopeDialog.getByText('全部会话',{exact:true}).waitFor();
+  assert.deepEqual(await scopeDialog.locator('.scope-select b').allInnerTexts(),['仅此会话','指定会话','全部会话','仅保存']);
   await scopeDialog.getByText('指定会话',{exact:true}).click();
   await scopeDialog.getByRole('checkbox',{name:'林悦'}).uncheck();
   assert.ok(await scopeDialog.getByRole('button',{name:'确定'}).isDisabled());
@@ -3002,10 +3044,7 @@ try {
   assert.deepEqual(await dialog.getByRole('option').allInnerTexts(),['知识库','个人偏好']);
   await dialog.getByRole('option',{name:'个人偏好',exact:true}).click();
   assert.equal(await picker(dialog).innerText(),'2 个会话');
-  await picker(dialog).click();
-  await scopeDialog.getByText('全部会话',{exact:true}).click();
-  await scopeDialog.getByText('确定',{exact:true}).click();
-  assert.equal(await picker(dialog).innerText(),'全部会话');
+  await chooseGlobal(dialog);
   await savedType.click();
   await dialog.getByRole('option',{name:'知识库',exact:true}).click();
   assert.equal(await picker(dialog).innerText(),'2 个会话');
@@ -3078,6 +3117,41 @@ try {
   assert.equal(storedMemory('m-1'),undefined);
   assert.equal(service.snapshot().data.memoryCount,countBefore-2);
   assert.deepEqual(storedMemory(saved.memoryId).allowedChatIds,saved.allowedChatIds);
+  // Scope-only edits must not rewrite the old evidence-bearing note. The
+  // generated heading stays out of the list, detail and editable text.
+  const ruleText='IR 漏洞由供应商负责修复。';
+  await memorySearch.fill('IR 漏洞');
+  const ruleRow=library.locator('.memrow').filter({hasText:ruleText});
+  assert.doesNotMatch(await ruleRow.innerText(),hiddenMetadata);
+  await ruleRow.getByText(ruleText,{exact:true}).click();
+  await memoryDetail.getByText(ruleText,{exact:true}).waitFor();
+  assert.doesNotMatch(await memoryDetail.innerText(),hiddenMetadata);
+  await memoryDetail.getByRole('button',{name:'编辑记忆'}).click();
+  assert.equal(await dialog.getByRole('textbox',{name:'内容'}).inputValue(),ruleText);
+  assert.equal(await picker(dialog).innerText(),'仅此会话');
+  assert.doesNotMatch(await dialog.innerText(),hiddenMetadata);
+  await chooseGlobal(dialog);
+  await screenshot('knowledge-edit');
+  await dialog.getByRole('button',{name:'保存记忆'}).click();
+  await dialog.waitFor({state:'hidden'});
+  await ruleRow.getByText(/全部会话/).waitFor();
+  assert.equal(storedMemory(legacyRule.memoryId).text,legacyRule.text);
+  await ruleRow.getByText(ruleText,{exact:true}).click();
+  await memoryDetail.locator('.memory-range').click();
+  await memoryDetail.getByRole('button',{name:'恢复指定范围'}).waitFor();
+  await memoryDetail.getByRole('button',{name:'关闭',exact:true}).click();
+  await memorySearch.fill('旧版审批办法');
+  const retired=library.locator('.memrow').filter({hasText:'旧版审批办法。'});
+  assert.match(await retired.innerText(),/已停用/);
+  assert.doesNotMatch(await retired.innerText(),hiddenMetadata);
+  await retired.click();
+  const retiredSwitch=memoryDetail.getByRole('switch',{name:'启用记忆'});
+  assert.equal(await retiredSwitch.getAttribute('aria-checked'),'false');
+  assert.ok(await retiredSwitch.isEnabled());
+  assert.doesNotMatch(await memoryDetail.innerText(),hiddenMetadata);
+  await memoryDetail.getByRole('button',{name:'关闭',exact:true}).click();
+  assert.equal(storedMemory('experience-1').verification,'invalidated');
+  assert.equal(scopeChanges.length,0);
   // A saved preference outside the first 100 is still the exact thing
   // shown to the owner. An unrelated read is safe, a changed text is not.
   const pref={...storedMemory('style-0'),text:'汇报时先给结论',category:'style',kind:'owner_preference',scope:'chat',

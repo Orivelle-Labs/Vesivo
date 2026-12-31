@@ -2746,13 +2746,13 @@ fn archived_js_matches_direct_learning_and_group_watch_prompts_and_results() {
     h.push(answer(&json!({"notes":model_notes}).to_string()));
     call(&mut v, "agent.learnNow", json!({"modelFingerprint":fp()}));
     v.agent_tick().unwrap();
-    // Keep the archived fixture intact. Pin the new case-review contract
+    // Keep the archived fixture intact. Pin the title-free learning contract
     // separately and still compare the complete tool and user payload.
     let mut expected = learn["request"].clone();
     let prompt = LEARNING_PROMPT;
     assert_eq!(
         sha256(prompt),
-        "869b4fe835501fc33a4573f28b479f78c3e7fe46af504b0c8d91d46234fdb5a3"
+        "31b764e499d2d112d5bd198453ef59a15ef8a17647d8fcb0ed94b16f1e6d4299"
     );
     expected["messages"][0]["content"] = json!(prompt);
     assert_eq!(

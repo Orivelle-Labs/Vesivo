@@ -159,7 +159,7 @@ fn knowledge_corrections_never_retire_the_older_record_until_owner_choice() {
 }
 
 #[test]
-fn identical_text_with_new_evidence_keeps_the_status_choice_explicit() {
+fn identical_text_with_new_evidence_preserves_an_explicit_choice_of_records() {
     let (_dir, _h, mut v) = setup();
     let a = v.active_key().unwrap();
     let body = "排查　服务异常\n切换模型做同条件对照。";
@@ -182,7 +182,9 @@ fn identical_text_with_new_evidence_keeps_the_status_choice_explicit() {
     );
     assert!(!v.learning_propose(&candidate).unwrap());
     let group = v.agent_snapshot().unwrap()["memorySuggestions"][0].clone();
-    assert_eq!(group["title"], "核对验证状态");
+    assert_eq!(group["title"], "核对新增依据");
+    assert_eq!(group["evidenceOnly"], true);
+    assert_eq!(group["memoryIds"], json!(["old", id]));
     assert_eq!(group["kind"], "conflict");
     assert!(group.get("suggestedText").is_none());
     call(
@@ -225,22 +227,102 @@ fn editing_saved_knowledge_defaults_to_unverified_without_reviving_invalidated_c
     let edited = &v.memories(&a).unwrap()[0];
     assert_eq!(edited["verification"], "pending");
     assert_eq!(edited["knowledgeType"], "investigation");
-    for (status, allowed) in [("verified", true), ("invalidated", false)] {
-        call(
-            &mut v,
-            "memory.save",
-            merged(edit.clone(), &json!({"verification":status})),
-        );
+    for override_field in [
+        json!({"verification":"verified"}),
+        json!({"knowledgeType":"fact"}),
+    ] {
         assert_eq!(
-            crate::learning::applicable(v.memories(&a).unwrap(), PERSON, NOW).len(),
-            usize::from(allowed)
+            request(&mut v, "memory.save", merged(edit.clone(), &override_field))["ok"],
+            false
         );
+        assert_eq!(&v.memories(&a).unwrap()[0], edited);
     }
+    let invalidated = merged(edited.clone(), &json!({"verification":"invalidated"}));
+    v.save_memory(&invalidated).unwrap();
+    assert!(crate::learning::applicable(v.memories(&a).unwrap(), PERSON, NOW).is_empty());
     edit["text"] = json!("新的记录内容");
     call(&mut v, "memory.save", edit);
     assert_eq!(v.memories(&a).unwrap()[0]["verification"], "invalidated");
     assert!(crate::learning_hints(&v.memories(&a).unwrap(), PERSON, NOW).is_empty());
     assert_eq!((h.count(), h.writes()), (0, 0));
+}
+
+#[test]
+fn invalidated_knowledge_stays_off_across_edits_until_explicit_enable() {
+    for category in ["knowledge", "preference"] {
+        let (_dir, h, mut v) = setup();
+        let a = v.active_key().unwrap();
+        let old = known(&v, "retired", "原方案", "invalidated");
+        v.save_memory(&old).unwrap();
+        call(
+            &mut v,
+            "memory.save",
+            json!({"memoryId":"retired","chatId":PERSON,
+            "text":"另一方案","category":category,"scope":"global","allowedChatIds":[],"expiresAtMs":null}),
+        );
+        let edited = &v.memories(&a).unwrap()[0];
+        assert_eq!(edited["disabled"], true);
+        assert!(learning::applicable(v.memories(&a).unwrap(), GROUP, NOW).is_empty());
+        call(
+            &mut v,
+            "memory.manage",
+            json!({"memoryId":"retired","action":"enable"}),
+        );
+        let active = learning::applicable(v.memories(&a).unwrap(), GROUP, NOW);
+        assert_eq!(active.len(), 1);
+        if category == "knowledge" {
+            assert_eq!(active[0]["verification"], "pending");
+        } else {
+            assert!(active[0].get("verification").is_none());
+        }
+        assert_eq!((h.count(), h.writes()), (0, 0));
+    }
+}
+
+#[test]
+fn global_knowledge_organizes_only_with_global_knowledge_and_undo_keeps_its_scope() {
+    let (_dir, h, mut v) = setup();
+    let account = v.active_key().unwrap();
+    for (id, chat) in [("first", PERSON), ("second", GROUP), ("local", PERSON)] {
+        let mut row = known(&v, id, "提交前检查草稿。", "pending");
+        row["chatId"] = json!(chat);
+        row["allowedChatIds"] = json!([chat]);
+        v.save_memory(&row).unwrap();
+        if id != "local" {
+            call(
+                &mut v,
+                "memory.manage",
+                json!({"action":"global","memoryId":id}),
+            );
+        }
+    }
+    let before = v.memories(&account).unwrap();
+    let request =
+        |a: &str, b: &str| memory_organization_input(&account, &before, &[json!(a), json!(b)], NOW);
+    assert!(request("local", "first").is_none());
+    let body = request("first", "second").unwrap();
+    assert!(!body.contains("globalKnowledgeApproved") && !body.contains("allowedChatIds"));
+    let scan = scan_with(&mut v, &h, &["duplicate"]);
+    let out = call(
+        &mut v,
+        "memory.resolve",
+        json!({
+            "groupId":scan["agent"]["memorySuggestions"][0]["groupId"],
+            "action":"merge","text":"提交前核对草稿。"
+        }),
+    );
+    let active = learning::applicable(v.memories(&account).unwrap(), OTHER_GROUP, NOW);
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["allowedChatIds"], json!([]));
+    assert_eq!(active[0]["globalKnowledgeApproved"], true);
+    call(
+        &mut v,
+        "memory.resolve",
+        json!({"action":"undo","changeId":out["memoryResolution"]["changeId"]}),
+    );
+    assert_eq!(v.memories(&account).unwrap(), before);
+    assert_eq!(learning::applicable(before, OTHER_GROUP, NOW).len(), 2);
+    assert_eq!((h.count(), h.writes()), (1, 0));
 }
 
 #[test]

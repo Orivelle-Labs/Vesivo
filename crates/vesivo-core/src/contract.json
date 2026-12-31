@@ -183,9 +183,7 @@
       "text",
       "scope",
       "allowedChatIds",
-      "memoryVersion",
-      "knowledgeType",
-      "verification"
+      "memoryVersion"
     ],
     "agent.configure": [
       "enabled"
@@ -318,9 +316,7 @@
       "category",
       "expiresAtMs",
       "allowedChatIds",
-      "scope",
-      "knowledgeType",
-      "verification"
+      "scope"
     ],
     "memory.delete": [
       "memoryId"

@@ -955,12 +955,16 @@ impl Service {
     pub(crate) fn memory_scope(&self, p: &V, category: &str, old: &V) -> Result<V> {
         let ids = &p["allowedChatIds"];
         valid(list(ids, chat_id, 50), "请核对记忆的适用会话。")?;
-        let can_use_global = category == "preference";
         let scope = match p.get("scope") {
-            None if old["scope"] == "global" && can_use_global => "global",
+            None if old["scope"] == "global"
+                && old["category"] == category
+                && learning::can_use_global(old) =>
+            {
+                "global"
+            }
             None => "chat",
             Some(v) if v == "chat" => "chat",
-            Some(v) if v == "global" && items(ids).is_empty() && can_use_global => {
+            Some(v) if v == "global" && items(ids).is_empty() && valid_category(category) => {
                 self.agent_owner()?;
                 "global"
             }
@@ -979,7 +983,11 @@ impl Service {
         } else {
             ids
         };
-        Ok(json!({"scope":scope, "allowedChatIds":saved_ids}))
+        let mut result = json!({"scope":scope, "allowedChatIds":saved_ids});
+        if scope == "global" && category == "knowledge" {
+            result["globalKnowledgeApproved"] = json!(true);
+        }
+        Ok(result)
     }
     fn save_owner_memory(&self, p: &V) -> Result<()> {
         fields(
@@ -991,7 +999,7 @@ impl Service {
                 "expiresAtMs",
                 "allowedChatIds",
             ],
-            &["memoryId", "scope", "knowledgeType", "verification"],
+            &["memoryId", "scope"],
         )?;
         let account = self.local_owner()?;
         let category = s(&p["category"]);
@@ -1018,17 +1026,25 @@ impl Service {
             self.agent_chat(s(&p["chatId"]))?;
         }
         let mut mem = merged(p.clone(), &self.memory_scope(p, category, &old)?);
-        learning::edit_metadata(&mut mem, &old, p)?;
+        learning::edit_metadata(&mut mem, &old);
         extend(
             &mut mem,
             json!({"kind":kind,"category":category,"memoryId":old["memoryId"].as_str().map(str::to_owned).unwrap_or_else(||self.id()),"accountKey":account,"trust":"owner","source":{"type":"owner_gui","messageIds":[]},"createdAtMs":old["createdAtMs"].as_i64().unwrap_or_else(||self.now()),"updatedAtMs":self.now()}),
         );
-        // Editing a merged note must not lose its original source bindings.
-        if old["source"]["type"] == "merged" {
+        // Keep merged origins and the citations of unchanged knowledge when
+        // the owner only edits its scope or expiry.
+        if old["source"]["type"] == "merged"
+            || category == "knowledge"
+                && old["category"] == category
+                && old["chatId"] == p["chatId"]
+                && old["text"] == p["text"]
+                && old["source"].is_object()
+        {
             mem["source"] = old["source"].clone();
         }
-        // Only an explicit enable action may reactivate a disabled memory.
-        if yes(&old["disabled"]) {
+        // Changing category removes knowledge metadata. Do not let that
+        // silently restore a legacy invalidated note.
+        if yes(&old["disabled"]) || old["verification"] == "invalidated" {
             mem["disabled"] = json!(true);
         }
         self.save_memory(&mem)?;

@@ -1,2 +1,2 @@
 输入为样本数组或含 samples 和 existing 的对象。incoming 为提问，actual 是本人实际回复，context 为有关联的原话，feedback 为提问者的反馈。区分实际回复与旧稿 draft。task、progress 仅为背景，outcome 为任务记录。只从本人实际回复、明确反馈和有依据的任务结果学习处理经验。preferenceOnly 样本仅能按 actual 直接提炼措辞、语气偏好。
-existing 只在同类内排重、判断补充或冲突，不能作为新证据。每条另加布尔字段 conflict，仅与已有记忆矛盾才为 true。若新知识明确补充或纠正某一条旧知识，再写 relatedIndex（existing 从0起的序号）和 relation（complement 补充、conflict 冲突）。补充时再给 mergeDraft，保留双方适用条件、证据边界及验证状态的合并建议，正文仍只写有新证据的部分。冲突不合并。
+existing 只在同类内排重、判断补充或冲突，不能作为新证据。每条另加布尔字段 conflict，仅与已有记忆矛盾才为 true。若新知识明确补充或纠正某一条旧知识，再写 relatedIndex（existing 从0起的序号）和 relation（complement 补充、conflict 冲突）。补充时再给 mergeDraft，按 text 同样的简洁写法合并，保留双方适用条件、例外和证据边界，不沿用旧标题或分类前缀。正文仍只写有新证据的部分。冲突不合并。

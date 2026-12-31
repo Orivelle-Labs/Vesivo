@@ -44,7 +44,7 @@ pub use learning::conversation::{
 };
 pub use learning::{
     LEARNING_BATCH_LIMIT, LEARNING_PROMPT, learning_hints, plan_binding as learning_plan_binding,
-    valid_category as valid_memory_category, valid_knowledge_type, valid_verification,
+    valid_category as valid_memory_category,
 };
 pub use request::{UPDATE_CONNECTION, UPDATE_SLEEP, internal_method, protective_control};
 pub use storage::Owner;

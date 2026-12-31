@@ -19,7 +19,7 @@ pub(crate) use dedup::learning_hint_origins;
 pub use dedup::learning_hints;
 pub(crate) use handling::project_handling;
 pub(crate) use images::attach_image;
-pub(crate) use knowledge::edit_metadata;
+pub(crate) use knowledge::{edit_metadata, knowledge_prose, same_knowledge_text};
 mod review;
 pub(crate) use review::review_link;
 
@@ -43,10 +43,10 @@ pub(crate) fn memory_kind(category: &str) -> &'static str {
 pub fn valid_category(category: &str) -> bool {
     MEMORY_CATEGORIES.contains(&category)
 }
-pub fn valid_verification(value: &str) -> bool {
+fn valid_verification(value: &str) -> bool {
     matches!(value, "pending" | "executed" | "verified" | "invalidated")
 }
-pub fn valid_knowledge_type(value: &str) -> bool {
+fn valid_knowledge_type(value: &str) -> bool {
     matches!(
         value,
         "troubleshooting" | "rule" | "procedure" | "fact" | "decision" | "investigation"
@@ -80,8 +80,13 @@ pub(crate) fn model_note(note: &V, text: &str) -> V {
     project_handling(note, &mut out);
     out
 }
-fn can_use_global(m: &V) -> bool {
+// A legacy fact could carry a dormant global scope. Only a current owner
+// action writes the additional approval marker, never the learning model.
+pub(crate) fn can_use_global(m: &V) -> bool {
     m["category"] == "preference" && m["kind"] == "owner_preference"
+        || m["category"] == "knowledge"
+            && m["kind"] == "fact"
+            && m["globalKnowledgeApproved"] == true
 }
 fn applicable_rows(mut memories: Vec<V>, chat: &str, at: i64) -> Vec<V> {
     memories.retain(|m| {
@@ -561,11 +566,6 @@ impl Service {
     pub(crate) fn learning_manage(&self, a: &str, p: &V) -> Result<()> {
         let action = s(&p["action"]);
         let id = s(&p["memoryId"]);
-        if action != "confirm"
-            && (p.get("verification").is_some() || p.get("knowledgeType").is_some())
-        {
-            return fail("validation", "请在确认知识时指定类型和验证状态。");
-        }
         let edit = p.get("text").is_some() || p.get("category").is_some();
         let scoped = p.get("scope").is_some() || p.get("allowedChatIds").is_some();
         if scoped
@@ -616,7 +616,7 @@ impl Service {
                     m["category"] = p["category"].clone();
                     m["kind"] = json!(memory_kind(s(&p["category"])))
                 }
-                edit_metadata(&mut m, &before, p)?;
+                edit_metadata(&mut m, &before);
                 if dedup::saved_duplicate(self.memories(a)?, &m, self.now()) {
                     return fail("conflict", "已有相同记忆。");
                 }
@@ -635,6 +635,10 @@ impl Service {
                     &fallback
                 };
                 let scope = self.memory_scope(choice, s(&m["category"]), &V::Null)?;
+                m.as_object_mut().unwrap().remove("globalKnowledgeApproved");
+                if before["verification"] == "invalidated" {
+                    m["disabled"] = json!(true);
+                }
                 let patch = json!({"trust":"owner","pending":false,"conflict":false,"updatedAtMs":self.now()});
                 if let Some(source) = m["source"].as_object_mut() {
                     source.remove("feedback");
@@ -680,13 +684,28 @@ impl Service {
             .find(|x| x["memoryId"] == id && x["trust"] == "owner" && !yes(&x["pending"]))
             .ok_or_else(|| Error::new("permission", "请先逐条确认记忆。"))?;
         match action {
-            "global" if !can_use_global(&m) => {
-                return fail("permission", "只有已确认的个人偏好可用于全部会话。");
+            "global" => {
+                let category = s(&m["category"]);
+                if !valid_category(category) || m["kind"] != memory_kind(category) {
+                    return fail("validation", "请核对记忆类型。");
+                }
+                let scope = self.memory_scope(
+                    &json!({"scope":"global","allowedChatIds":[]}),
+                    category,
+                    &m,
+                )?;
+                m = merged(m, &scope);
             }
-            "global" => m["scope"] = json!("global"),
             // The owner may have selected several chats or excluded the
             // original one. Returning from global must preserve that choice.
-            "chat" => m["scope"] = json!("chat"),
+            "chat" => {
+                m["scope"] = json!("chat");
+                m.as_object_mut().unwrap().remove("globalKnowledgeApproved");
+            }
+            "enable" if m["verification"] == "invalidated" => {
+                m["verification"] = json!("pending");
+                m["disabled"] = json!(false);
+            }
             _ => m["disabled"] = json!(action == "disable"),
         }
         m["updatedAtMs"] = json!(self.now());
@@ -1565,7 +1584,7 @@ impl Service {
                     if category=="knowledge" && feedback.is_object() {source["feedback"]=feedback;}
                     let mut proposal=merged(json!({"accountKey":a,"chatId":job["chatId"],"category":category,"conflict":note["conflict"],"source":source}), &body);
                     if let Some(mut link)=knowledge::related(note,hints,s(&job["chatId"])) {
-                        if hints.iter().any(|(_,old)|old["memoryId"]==link["memoryId"] && s(&old["text"]).trim()==s(&proposal["text"]).trim()) {
+                        if hints.iter().any(|(_,old)|old["memoryId"]==link["memoryId"] && same_knowledge_text(old,&proposal)) {
                             link["evidenceOnly"]=json!(true);
                         }
                         proposal["relatedMemory"]=link;

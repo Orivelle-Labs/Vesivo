@@ -1,4 +1,4 @@
-import type { AgentMemory, KnowledgeDetails, KnowledgeType, MemoryCategory, MemorySuggestion, RelatedMemory, Verification } from '../shared/agent';
+import type { AgentMemory, MemoryCategory, MemorySuggestion, RelatedMemory } from '../shared/agent';
 import type { Chat, ClientSnapshot } from '../shared/ipc';
 
 /** Only stored rows have independent versions. Quotes and learning samples
@@ -31,52 +31,34 @@ export const memoryTypes = {
 export const memoryOptions = (Object.keys(memoryTypes) as MemoryCategory[])
   .map(value => ({ value, ...memoryTypes[value] }));
 
-export const knowledgeTypes: Record<KnowledgeType,string> = {
-  troubleshooting:'故障处理', investigation:'排查经验', procedure:'操作流程',
-  rule:'业务规则', decision:'决策经验', fact:'事实信息',
-};
-export const verificationLabels: Record<Verification,string> = {
-  pending:'待验证', executed:'已执行', verified:'已验证', invalidated:'已失效',
-};
-export const verificationHelp: Record<Verification,string> = {
-  pending:'尚未核实效果，仅作为线索参考。',
-  executed:'做法已执行，效果仍需核实。',
-  verified:'已有明确依据证明结果或结论。',
-  invalidated:'保留记录，停止引用和整理。',
-};
-export function knowledgeMeta(note:Pick<AgentMemory,'category'|'knowledgeType'|'verification'>) {
-  if (note.category!=='knowledge') return '';
-  return [note.knowledgeType && knowledgeTypes[note.knowledgeType],verificationLabels[note.verification??'pending']].filter(Boolean).join(' · ');
-}
 export function relationHint(related:RelatedMemory) {
-  if (related.evidenceOnly) return '仅补充已有知识的依据。请保留原文、状态和范围，确认后在整理建议里核对。';
+  if (related.evidenceOnly) return '仅补充已有知识的依据。请保留原文和范围，确认后在整理建议里核对。';
   const label=related.relation==='conflict'?'与已有知识有冲突':'补充已有知识';
   return label+'。确认后另存，保留原建议和范围时可在整理建议里核对。';
 }
 
-// The evidence status applies to a particular text. A revision cannot inherit
-// a successful outcome, and changing the text alone cannot revive an invalid note.
-export interface KnowledgeDraft {
-  original:KnowledgeDetails & {text:string};
-  knowledgeType?:KnowledgeType;
-  choice?:{verification:Verification; text:string};
+// Older generated notes stored the search heading in the body. Keep any
+// information unique to the heading, and leave manual text and four-line cases intact.
+export function knowledgeText(text:string) {
+  const match = /^(?:问题|排查|规则|流程|决策|事实)　([^\r\n]+)\r?\n([\s\S]+)$/.exec(text);
+  if (!match) return text;
+  const title = match[1].trim(), body = match[2].trim();
+  if (!title || !body || body.startsWith('适用条件　')) return text;
+  return body.includes(title) ? body : title+'\n'+body;
 }
-export function knowledgeDraft(note?:AgentMemory): KnowledgeDraft {
-  return {original:{text:note?.text.trim()??'',verification:note?.verification,knowledgeType:note?.knowledgeType}};
+type MemoryContent = Pick<AgentMemory,'category'|'text'|'knowledgeType'> & Partial<Pick<AgentMemory,'source'>>;
+export function memoryText(note:MemoryContent) {
+  if (note.category!=='knowledge' || note.source?.type==='owner_gui') return note.text;
+  // Combining notes of different types may have removed the type marker.
+  return note.knowledgeType || note.source?.type==='merged' ? knowledgeText(note.text) : note.text;
 }
-export function verificationFor(draft:KnowledgeDraft,text:string):Verification {
-  const row=draft.choice??draft.original;
-  if (row.verification==='invalidated') return 'invalidated';
-  if (row.text===text.trim()) return row.verification??'pending';
-  return draft.original.verification==='invalidated'?'invalidated':'pending';
+// A scope or expiry edit should not rewrite the stored text and invalidate its evidence.
+export function memoryWriteText(note:MemoryContent|undefined, category:MemoryCategory, draft:string) {
+  const text = draft.trim();
+  return note?.category===category && text===memoryText(note).trim() ? note.text : text;
 }
-export function knowledgeChanges(category:MemoryCategory,draft:KnowledgeDraft,text:string):KnowledgeDetails {
-  if (category!=='knowledge') return {};
-  const verification=verificationFor(draft,text);
-  const result:KnowledgeDetails={};
-  if (draft.knowledgeType) result.knowledgeType=draft.knowledgeType;
-  if (draft.choice || draft.original.verification && verification!==draft.original.verification) result.verification=verification;
-  return result;
+export function memoryDisabled(note:Pick<AgentMemory,'disabled'|'verification'>) {
+  return !!note.disabled || note.verification==='invalidated';
 }
 
 const sourceTypes: Record<string,string> = {
@@ -93,7 +75,8 @@ export function memorySections(items: AgentMemory[], proposals: AgentMemory[], q
     const belongs = (m: AgentMemory) => m.category === group.value;
     const all = items.filter(belongs);
     const saved = !term || group.label.includes(term) ? all : all.filter(m =>
-      m.text.toLocaleLowerCase().includes(term) || knowledgeMeta(m).includes(term)
+      memoryText(m).toLocaleLowerCase().includes(term)
+      || (memoryDisabled(m) ? '已停用' : scopeLabel(m)).includes(term)
       || m.allowedChatIds.some(id => chatNames.get(id)?.toLocaleLowerCase().includes(term))
     );
     // Search never changes the order or size of the review queue.
@@ -110,7 +93,6 @@ export function availableMemoryChats(selected: Chat[], now: number) {
   return selected.filter(c => !c.paused && c.decision === 'allowed'
     && (c.expiresAtMs == null || c.expiresAtMs > now));
 }
-export const canUseGlobal = (category: MemoryCategory) => category === 'preference';
 export const chatScope = (chatId: string): MemoryScope => ({scope:'chat', allowedChatIds:chatId ? [chatId] : []});
 
 // Recover a pending row's exact chat selection. Even a legacy proposal must
@@ -137,17 +119,22 @@ export function scopeLabel(value: Pick<AgentMemory,'scope'|'allowedChatIds'>, ch
 }
 
 export const suggestionKinds = [
-  {kind:'duplicate', label:'内容重复', icon:'copy'},
-  {kind:'complement', label:'内容互补', icon:'merge'},
-  {kind:'conflict', label:'内容冲突', icon:'warning'},
+  {kind:'duplicate', label:'内容重复', compact:'重复', icon:'copy'},
+  {kind:'complement', label:'内容互补', compact:'互补', icon:'merge'},
+  {kind:'conflict', label:'内容冲突', compact:'冲突', icon:'warning'},
+  {kind:'evidence', label:'依据更新', compact:'依据更新', icon:'book'},
 ] as const;
 export type SuggestionPair = MemorySuggestion & { rows:[AgentMemory, AgentMemory] };
+// Equal claims with new evidence use the same keep-one workflow as a conflict.
+export function suggestionKind(pair:MemorySuggestion) {
+  return pair.kind==='conflict' && pair.evidenceOnly ? 'evidence' : pair.kind;
+}
 
 // The snapshot only contains the first page of confirmed notes. Join to the
 // full saved list, never the filtered columns or the pending learning queue.
 export function suggestionPairs(suggestions: MemorySuggestion[], rows: AgentMemory[], now: number): SuggestionPair[] {
   if (!suggestions.length) return [];
-  const byId = new Map(rows.filter(m => m.trust==='owner' && !m.disabled && !m.pending && m.verification!=='invalidated' && m.text.trim()
+  const byId = new Map(rows.filter(m => m.trust==='owner' && !memoryDisabled(m) && !m.pending && m.text.trim()
     && (m.expiresAtMs==null || m.expiresAtMs>now)).map(m => [m.memoryId,m]));
   const scopeKey = (m: AgentMemory) => m.scope==='global' ? 'global' : JSON.stringify([...new Set(m.allowedChatIds)].sort());
   const pairs: SuggestionPair[] = [];

@@ -62,7 +62,6 @@ async function fixture(t, proposals=[knowledge,preference], {running=false, rows
     '../stores/client':{useClientStore:()=>client},'../agent':agent,'../memory':memory,'../conversations':conversations,
     '../model-state':{savedModelName:()=>''},'../composables/useMemorySource':{sourceDate:()=>''},
     './ChoiceMenu.vue':stub,'./Icon.vue':stub,'./MemoryScopePicker.vue':stub,'./MessageText.vue':stub,'./Modal.vue':stub,
-    './KnowledgeFields.vue':stub,
   });
   const scope=Vue.effectScope();
   t.after(()=>scope.stop());
@@ -104,13 +103,22 @@ test('one preference may cite only the second selected message and can be manual
   assert.deepEqual(ui.current.value.sources.map(m=>m.messageId),['om_reply']);
   assert.deepEqual(ui.current.value.scope,{scope:'chat',allowedChatIds:[chatId]});
   ui.current.value.category='knowledge';
-  ui.current.value.scope={scope:'global',allowedChatIds:[]};
-  await ui.decide('confirm');
-  assert.deepEqual(writes,[]);
   ui.current.value.scope={scope:'chat',allowedChatIds:[]};
   await ui.decide('confirm');
   assert.deepEqual(writes,[{memoryId:'p',action:'confirm',category:'knowledge',text:'回复先说结论',scope:'chat',allowedChatIds:[]}]);
   assert.deepEqual(events,['close']);
+});
+
+test('a legacy knowledge draft keeps its evidence when explicitly approved for all chats',async t=>{
+  const text='规则　报销\n报销须在本月内完成';
+  const {ui,writes,originals}=await fixture(t,[knowledge],{rows:{k:{text,verification:'verified',knowledgeType:'rule'}}});
+  assert.equal(ui.current.value.draft,'报销须在本月内完成');
+  assert.deepEqual(ui.current.value.scope,memory.chatScope(chatId));
+  ui.current.value.scope.scope='global';
+  await ui.decide('confirm');
+  assert.deepEqual(writes,[{memoryId:'k',action:'confirm',category:'knowledge',text,scope:'global',allowedChatIds:[]}]);
+  assert.equal(originals.k.text,text);
+  assert.equal(originals.k.verification,'verified');
 });
 
 test('ignoring the second suggestion preserves the first local draft and closing leaves it pending', async t=>{
@@ -213,7 +221,7 @@ test('topic previews leave pictures unchecked and submit only the selected image
   }
 });
 
-test('six knowledge proposals bind separate citations, drafts, verification and decisions',async t=>{
+test('six knowledge proposals keep independent drafts, citations and scopes without submitting evidence metadata',async t=>{
   const proposals=Array.from({length:6},(_,i)=>({...knowledge,memoryId:'k'+i,indices:[i%2]}));
   const rows=Object.fromEntries(proposals.map(({memoryId,indices:[index]},i)=>[memoryId,{
     memoryId,chatId,category:'knowledge',pending:true,text:'知识 '+i,scope:'chat',allowedChatIds:[chatId],
@@ -227,15 +235,14 @@ test('six knowledge proposals bind separate citations, drafts, verification and 
   ui.choose(5);
   assert.deepEqual(ui.current.value.sources.map(m=>m.messageId),['om_reply']);
   assert.equal(ui.current.value.draft,'知识 5');
-  ui.current.value.knowledge.knowledgeType='investigation';
-  ui.current.value.knowledge.choice={verification:'verified',text:'知识 5'};
+  ui.current.value.scope.scope='global';
   await ui.decide('confirm');
-  assert.equal(writes[0].verification,'verified');
-  assert.equal(writes[0].knowledgeType,'investigation');
+  assert.deepEqual(writes[0],{memoryId:'k5',action:'confirm',text:'知识 5',category:'knowledge',scope:'global',allowedChatIds:[]});
   assert.equal(ui.current.value.draft,'根据原始记录修正的知识');
+  assert.deepEqual(ui.current.value.scope,memory.chatScope(chatId));
   await ui.decide('confirm');
-  assert.equal(writes[1].verification,'pending');
-  assert.equal(writes[1].memoryId,'k0');
+  assert.deepEqual(writes[1],{memoryId:'k0',action:'confirm',text:'根据原始记录修正的知识',
+    category:'knowledge',scope:'chat',allowedChatIds:[chatId]});
   assert.equal(ui.reviews.value.length,4);
   for(let i=0;i<4;i++)await ui.decide('dismiss');
   assert.deepEqual(writes.slice(2),[1,2,3,4].map(i=>({memoryId:'k'+i,action:'dismiss'})));

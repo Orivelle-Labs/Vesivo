@@ -84,7 +84,7 @@ fn eligible(m: &V, account: &str, now: i64) -> bool {
         && text(&m["text"], 2000)
         && (m.get("expiresAtMs") == Some(&V::Null) || n(&m["expiresAtMs"]) > now)
         && m.get("scope")
-            .is_none_or(|v| v == "chat" || v == "global" && m["category"] == "preference")
+            .is_none_or(|v| v == "chat" || v == "global" && crate::learning::can_use_global(m))
         && list(&m["allowedChatIds"], chat_id, 50)
 }
 
@@ -232,7 +232,7 @@ fn combined([a, b]: [&V; 2], body: &str, now: i64) -> V {
             .saturating_add(n(&b["observations"]).max(1))
     );
     // The current scope stays global. Only the intersection can be restored
-    // if the owner later switches the merged preference back to chat scope.
+    // if the owner later switches the merged memory back to chat scope.
     if a["scope"] == "global" {
         note["allowedChatIds"] = json!(
             items(&a["allowedChatIds"])
@@ -261,6 +261,7 @@ impl Service {
             || old["memoryId"] == saved["memoryId"]
             || !eligible(old, &account, now)
             || !eligible(saved, &account, now)
+            || old["scope"] == "global"
             || !has(&old["allowedChatIds"], &saved["chatId"])
             || model::partition(old) != model::partition(saved)
         {
@@ -268,12 +269,12 @@ impl Service {
         }
         let (kind, title, body) = match (relation, draft.map(str::trim)) {
             ("complement", Some(body)) if text(&json!(body), 2000) => {
-                if s(&old["text"]).trim() == s(&saved["text"]).trim()
+                if learning::same_knowledge_text(old, saved)
                     && old["verification"] != saved["verification"]
                 {
-                    // Equal claims with different proof require an explicit
-                    // status choice. Merging the text would lose that choice.
-                    (Kind::Conflict, "核对验证状态", None)
+                    // The original and the new evidence stay independently
+                    // reviewable until the owner chooses which record to keep.
+                    (Kind::Conflict, "核对新增依据", None)
                 } else {
                     (Kind::Complement, "补充已有知识", Some(body.to_owned()))
                 }
@@ -370,10 +371,18 @@ impl Service {
             .groups
             .iter()
             .filter_map(|g| {
-                g.current(&rows)?;
+                let [original, update] = g.current(&rows)?;
                 let mut view = json!(g);
                 remove(&mut view, &["learningUpdate"]);
-                if g.title.is_empty() {
+                if g.learning_update
+                    && g.kind == Kind::Conflict
+                    && learning::same_knowledge_text(original, update)
+                    && original["verification"] != update["verification"]
+                {
+                    // Project legacy groups without invalidating their stored binding.
+                    view["title"] = json!("核对新增依据");
+                    view["evidenceOnly"] = json!(true);
+                } else if g.title.is_empty() {
                     view["title"] = json!("旧版整理建议");
                 }
                 Some(view)

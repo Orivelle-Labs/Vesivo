@@ -8,7 +8,7 @@ import { type ConversationItem, issueThread, needsGlobalModelReview, progressLab
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
 import { replyBody } from '../agent';
-import { memoryTypes } from '../memory';
+import { memoryTypes, memoryText } from '../memory';
 import MessageText from '../components/MessageText.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationReview from '../components/ConversationReview.vue';
@@ -217,7 +217,7 @@ async function complete() {
         <div class="notes">
           <button v-for="n in notes" :key="n.memoryId" class="note" @click="noteId=n.memoryId">
             <span class="stamp"><Icon :name="memoryTypes[n.category].icon"/></span>
-            <span><b>{{memoryTypes[n.category].label}}</b><span class="summary">{{n.text}}</span></span>
+            <span><b>{{memoryTypes[n.category].label}}</b><span class="summary">{{memoryText(n)}}</span></span>
           </button>
           <div v-if="!notes.length" class="empty"><Icon name="book"/>暂无学习记录</div>
         </div>
@@ -245,7 +245,7 @@ async function complete() {
     </div>
   </Modal>
   <Modal v-if="note" :open="true" :title="memoryTypes[note.category].label" @update:open="noteId=''">
-    <p class="vs-preserve-text">{{note.text}}</p>
+    <p class="vs-preserve-text">{{memoryText(note)}}</p>
     <div class="vs-form-actions"><RouterLink to="/memory" class="vs-button">查看记忆</RouterLink></div>
   </Modal>
 </template>
