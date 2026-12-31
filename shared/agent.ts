@@ -89,7 +89,7 @@ export interface SummaryResult {id:string; chatId:string; status:TaskStatus; rea
 export interface LearningConfig {conversation?:SummaryResult;generation?:string;includeImages?:boolean;scheduled?:boolean;weekly?:boolean;weeklyNeedsConfirmation?:boolean;weeklyHour?:number;confirmation?:string;manualChatId?:string;manualChatIds?:string[];manualCount?:number;deferredImageSamples?:number;running?:boolean;error?:string;enabled:boolean;hour:number;weekDay:number;modelFingerprint:string|null;messages:number;outcomes:number;ready:number;last?:{at:number;count:number}|null}
 export type UpcomingTask = Pick<AgentTask,'taskId'|'chatId'|'title'|'dueAtMs'|'dueDay'|'status'|'updatedAtMs'|'participation'> & {delegated?:true};
 export type LearnedNote = Pick<AgentMemory,'memoryId'|'category'|'text'|'knowledgeType'|'expiresAtMs'>;
-export type AgentOverview = {openCount:number; dueToday:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
+export type AgentOverview = {openCount:number; dueToday:number; participationPending?:number; upcoming:UpcomingTask[]; notes:LearnedNote[]};
 export type ReplySettings = { scope: 'both' | 'direct' | 'mentioned'; delivery: 'review' | 'auto'; cloudDocuments?: boolean };
 export type FocusSettings = {chatId:string;instruction:string;role:string;notify:boolean;link:boolean;until:number|null;modelFingerprint:string};
 export type FocusRule = FocusSettings & {

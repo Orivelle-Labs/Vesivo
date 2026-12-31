@@ -73,6 +73,9 @@ function snapshot() {
   state.agent.tasks=work.slice(0,100).map(listProjection);
   state.data.workCount=work.length;
   state.agent.overview.openCount=work.filter(t=>!t.legacyCandidate && !['completed','cancelled'].includes(t.status)).length;
+  const pending=work.filter(t=>t.status==='waiting_information' && ['confirm','progress'].includes(t.participation)).length;
+  if (pending) state.agent.overview.participationPending=pending;
+  else delete state.agent.overview.participationPending;
   const snapshot=structuredClone(state);
   if (!work.length) delete snapshot.agent.workVersion;
   return snapshot;

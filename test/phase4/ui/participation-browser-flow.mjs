@@ -41,7 +41,14 @@ export async function participationFlow({page,state,task,getWork,at,mutations,pu
   const expectCount=async (todo,confirm)=>{
     for (const [key,n] of [['todo',todo],['confirm',confirm]])
       await el('[data-tab="'+key+'"] b').getByText(String(n),{exact:true}).waitFor();
-    assert.equal(await el('.vs-nav-item.is-active .vs-nav-count').innerText(),String(todo+confirm));
+    const nav=el('.vs-nav-item.is-active');
+    assert.equal(await nav.locator('.vs-nav-count').innerText(),String(todo+confirm));
+    assert.equal(await nav.getAttribute('title'),confirm ? confirm+' 条群聊事项待确认' : null);
+    assert.equal(await nav.locator('.has-review').count(),confirm ? 1 : 0);
+    if (confirm) {
+      assert.equal(await nav.getAttribute('aria-label'),`任务 ${todo+confirm}，${confirm} 条群聊事项待确认`);
+      assert.equal(await nav.locator('.has-review').evaluate(b=>getComputedStyle(b,'::before').width),'6px');
+    }
   };
   state.agent.delegationSuggestions=[];
   state.agent.overview.upcoming=[check,action,wait];
