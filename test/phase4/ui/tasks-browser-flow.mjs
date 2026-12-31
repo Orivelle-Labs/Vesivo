@@ -17,7 +17,8 @@ function at(h,m=0,day=0) {
   d.setDate(d.getDate()+day);
   return d.setHours(h,m,0,0);
 }
-Object.assign(state.connection,{sessionId:'session-a',accountAlias:'alias-a',displayName:'我的账号',identityState:'verified',readReady:true,sendAvailable:true,independentStorageAccepted:true});
+Object.assign(state.connection,{sessionId:'session-a',accountAlias:'alias-a',displayName:'我的账号',identityState:'verified',
+  readReady:true,scopeGranted:['im:message.send_as_user'],grantedCapabilities:['reply'],sendAvailable:false,independentStorageAccepted:true});
 Object.assign(state.preferences,{automaticUpdates:false,appearance:'light'});
 Object.assign(state.runtime,{paused:false,status:'running',engine:'rust'});
 state.runtime.externalProfile.state='ready';
@@ -419,8 +420,18 @@ try {
   assert.deepEqual(mutations.at(-1),{method:'tasks.update',title:'复核项目排期表',completionCriteria:'列出各阶段交付日期的变化',
     dueAtMs:null,taskId:work.at(-1).taskId});
   await tab('confirm');
+  state.connection.grantedCapabilities=[];await push();
+  await page.getByText('请先在飞书连接中补充发送权限。',{exact:true}).waitFor();
+  assert.ok(await button('确认发送',el('.foot')).isDisabled());
+  assert.ok(await button('编辑草稿').isEnabled());
+  assert.ok(await button('不发送',el('.foot')).isEnabled());
+  state.connection.grantedCapabilities=['reply'];await push();
   await click('确认发送',el('.foot'));
   await dialog.getByText('我已核对收件人、正文和引用。').click();
+  state.connection.grantedCapabilities=[];await push();
+  await dialog.getByText('请先在飞书连接中补充发送权限。',{exact:true}).waitFor();
+  assert.ok(await button('确认发送',dialog).isDisabled());
+  state.connection.grantedCapabilities=['reply'];
   state.agent.approvals[0].digest='replacement';
   state.agent.approvals[0].arguments.text='更新的草稿需要重新核对。';
   await push();

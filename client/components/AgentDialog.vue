@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { savedModelName } from '../model-state';
 import { needsGlobalModelReview } from '../conversations';
+import { replyGrantIssue } from '../external-state';
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, reactive, watch } from 'vue';
 import type { ReplySettings } from '../../shared/agent';
@@ -34,6 +35,10 @@ const reviewContext = computed(() => {
 const openedContext=reviewContext.value;
 const stale=computed(()=>renew && (!openedContext || reviewContext.value!==openedContext));
 const legacy = grant && !grant.automatic;
+const autoReplyIssue = computed(() => settings.delivery === 'auto' && client.feishuReady ? replyGrantIssue(client.snapshot) : null);
+// Editing cloud reading alone must remain possible even if a previous grant expired.
+const autoChangeBlocked = computed(() => !!autoReplyIssue.value
+  && (settings.delivery !== client.replies.delivery || settings.scope !== client.replies.scope));
 const needsReactionGrant = computed(() => settings.delivery === 'auto' && client.missingFeishuPermissions?.reactions);
 const reactionHint = '在飞书账号补充表情回应权限后，才能自动发送。';
 const reactionConsent = '表情回应始终等你确认。';
@@ -45,7 +50,7 @@ const description = computed(() => {
   if (!bind) return collect;
   return collect + '将消息、图片和你的表情回应等必要上下文交给 ' + savedModelName(model,model?.models?.reply) +
     ' 判断是否需要你决定或补充事实。起草后会再调用模型核对回复。' + (settings.delivery === 'auto'
-      ? (needsReactionGrant.value ? reactionHint : '文字回复将按范围自动发送。') + reactionConsent
+      ? (autoReplyIssue.value || (needsReactionGrant.value ? reactionHint : '文字回复将按范围自动发送。')) + reactionConsent
       : '文字回复和表情回应都需逐条确认。') +
     '任务模型会从你的新发言中识别本机待办。';
 });
@@ -55,7 +60,7 @@ watch([() => client.globalRead?.grantId, () => client.snapshot?.model?.fingerpri
   close();
 });
 async function save() {
-  if (busy.value || !client.feishuReady) return;
+  if (busy.value || !client.feishuReady || autoChangeBlocked.value) return;
   const configure = needsPermissions.value;
   const changed = !!settings.cloudDocuments !== !!client.snapshot?.agent.replySettings.cloudDocuments;
   const result = await client.call('agent.replies', {
@@ -91,8 +96,7 @@ async function start() {
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
       <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
       <p v-if="settings.delivery==='auto'" class="vs-field-help">
-        <template v-if="needsReactionGrant">{{reactionHint}}{{reactionConsent}}</template>
-        <template v-else-if="askOnBroadcast">{{reactionConsent}}</template>
+        <template v-if="autoReplyIssue || needsReactionGrant || askOnBroadcast">{{autoReplyIssue}}{{needsReactionGrant ? reactionHint : ''}}{{reactionConsent}}</template>
         <template v-else>自动回复范围内的新消息，包括图片。已有草稿和表情回应仍需确认。</template>
         需要你表态或补充事实时会先问你。你回答后，草稿仍需你确认。
       </p>
@@ -113,7 +117,7 @@ async function start() {
       <p v-if="client.error" class="vs-inline-notice" role="alert">{{ client.error }}</p>
       <div class="vs-form-actions">
         <button class="vs-button" type="button" @click="close">取消</button>
-        <button class="vs-button vs-primary" type="submit" :disabled="busy || !client.feishuReady">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : needsPermissions ? '保存并选择权限' : '保存'}}</button>
+        <button class="vs-button vs-primary" type="submit" :disabled="busy || !client.feishuReady || autoChangeBlocked">{{settings.delivery==='auto' && client.replies.delivery!=='auto' ? '保存并启用自动发送' : needsPermissions ? '保存并选择权限' : '保存'}}</button>
       </div>
     </form>
   </Modal>

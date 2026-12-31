@@ -16,6 +16,16 @@ export const canListChats = (snapshot: ClientSnapshot | null | undefined) => own
   && snapshot.runtime.sleeping === false;
 export const configuredModelReady = (snapshot: ClientSnapshot | null | undefined) => modelReady(snapshot?.model);
 export const canRunAgent = (snapshot: ClientSnapshot | null | undefined) => feishuReady(snapshot) && configuredModelReady(snapshot);
+// sendAvailable describes work already allowed to dispatch. An owner can
+// approve the first message before any such work exists.
+export function replyGrantIssue(snapshot: ClientSnapshot | null | undefined) {
+  return snapshot?.connection.grantedCapabilities?.includes('reply') ? null : '请先在飞书连接中补充发送权限。';
+}
+export function delegationActionBlock(snapshot: ClientSnapshot | null, needsReply: boolean) {
+  if (!canRunAgent(snapshot)) return '请先检查飞书和模型连接。';
+  if (!snapshot?.agent.enabled || snapshot.runtime.paused || snapshot.runtime.sleeping) return '请先恢复青雀和后台活动。';
+  return needsReply ? replyGrantIssue(snapshot) : null;
+}
 // This action sends only confirmed notes. It does not read conversations,
 // require an active agent, or grant consent for future scheduled runs.
 export function memoryOrganizationBlock(snapshot:ClientSnapshot | null | undefined) {
@@ -56,14 +66,16 @@ export function externalActionBlock<M extends ProductMethod>(snapshot: ClientSna
     || method === 'agent.focusManage' && p.action === 'retry' || method === 'agent.learnNow' || method === 'agent.configure' && p.enabled === true
     || method === 'agent.drafts' || method === 'agent.policy.save' && p.enabled === true || method === 'approvals.decide' && (p.decision === 'approve' || p.decision === 'recheck' || p.decision === 'rewrite')
     || method === 'agent.takeover' && p.takenOver === false;
-  if (resumes) return canRunAgent(snapshot) ? null : '请先检查飞书和模型连接。';
+  if (resumes) {
+    if (!canRunAgent(snapshot)) return '请先检查飞书和模型连接。';
+    if (method==='approvals.decide' && p.decision==='approve'
+      && snapshot?.agent.approvals.some(a=>a.approvalId===p.approvalId && a.toolName==='messages_reply')) return replyGrantIssue(snapshot);
+    return null;
+  }
   if (method === 'tasks.control' && p.action === 'resume') return typeof p.taskId === 'string' && canResumeTask(snapshot, p.taskId) ? null : connection;
-  if (method === 'tasks.delegate') {
-    if (['plan','confirm','answer','resume','recheck','refresh'].includes(String(p.action))) {
-      if (!canRunAgent(snapshot)) return '请先检查飞书和模型连接。';
-      if (!snapshot?.agent.enabled || snapshot.runtime.paused || snapshot.runtime.sleeping) return '请先恢复青雀和后台活动。';
-      if (p.action==='confirm' && 'text' in p && !snapshot.connection.sendAvailable) return '请先在飞书连接中补充发送权限。';
-    }
+  if (method === 'tasks.delegate' && ['plan','confirm','answer','resume','recheck','refresh'].includes(String(p.action))) {
+    const needsReply = p.action==='confirm' && 'text' in p || p.action==='answer' && 'chatId' in p;
+    return delegationActionBlock(snapshot, needsReply);
   }
   return null;
 }

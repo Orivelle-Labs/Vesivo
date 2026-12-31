@@ -114,6 +114,17 @@ test('owned Feishu users can resume manual finite reading without a model while 
   assert.equal(client.runtimeLabel, '自主代理未启用');
   client.snapshot = { ...s, runtime: { ...s.runtime, paused: false }, agent: { ...s.agent, enabled: true } };
   assert.equal(client.runtimeLabel, '模型未就绪，代理已停止');
+  const ready = { ...client.snapshot, autonomousEnabled:false, model:{protocol:'openai-responses', ready:true, fingerprint:'current'},
+    readGrants:[{grantId:'inbox',scope:'global',automatic:true,decision:'allowed',expiresAtMs:null,chatIds:[]}] };
+  client.snapshot = ready;
+  assert.equal(client.agentState, '待就绪');
+  assert.equal(client.runtimeLabel, '暂无可处理的会话，请检查会话设置。');
+  client.snapshot = { ...ready, readGrants:[] };
+  assert.equal(client.agentState, '待授权');
+  assert.equal(client.runtimeLabel, '等待会话授权');
+  client.snapshot = { ...ready, agent:{...ready.agent,defaultPolicy:{readGrantId:'inbox',enabled:true,draftOnly:true,modelConsent:true,modelFingerprint:'old'}} };
+  assert.equal(client.agentState, '待授权');
+  assert.equal(client.runtimeLabel, '等待模型授权');
   for (const connection of [{ ...s.connection, profile: 'reconnect-required', sharedStorageAccepted: true }, { ...s.connection, independentStorageAccepted: false }]) {
     assert.ok(externalActionBlock({ ...s, connection }, 'runtime.pause', { paused: false }));
     assert.ok(externalActionBlock({ ...s, connection }, 'reading.run', {}));

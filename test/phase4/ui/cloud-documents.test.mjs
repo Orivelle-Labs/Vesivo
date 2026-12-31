@@ -6,6 +6,7 @@ import { parse } from 'vue/compiler-sfc';
 import { renderToString } from '@vue/server-renderer';
 import { componentScript } from './component-script-fixture.mjs';
 import { needsGlobalModelReview } from '../../../client/conversations.ts';
+import { replyGrantIssue } from '../../../client/external-state.ts';
 
 function mount(t, name, props = {}, client = {}) {
   client.busyFor = () => client.busy;
@@ -21,7 +22,7 @@ function mount(t, name, props = {}, client = {}) {
   const component = componentScript(descriptor, {
     vue: Vue, './Modal.vue':{default:Modal}, '../components/ChoiceMenu.vue':{default:ChoiceMenu}, './Toggle.vue':{default:Toggle},
     '../stores/client': {useClientStore: () => client}, '../model-state': {savedModelName: () => 'fixture'},
-    '../conversations': {needsGlobalModelReview},
+    '../conversations': {needsGlobalModelReview}, '../external-state': {replyGrantIssue},
   });
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
@@ -54,6 +55,30 @@ test('agent setting is opt-in and keeps existing scope and delivery, opening per
     assert.deepEqual(calls[0],['agent.replies',{scope:'both',delivery:'auto',cloudDocuments:!enabled}]);
     assert.equal(calls[1],enabled ? undefined : 'permissions');
     assert.equal(client.conversationPanel,null);
+  }
+});
+
+test('enabling automatic text or changing its scope requires the grant, but returning to review does not', async t=>{
+  for (const delivery of ['review','auto']) {
+    const settings={scope:'both',delivery}, calls=[];
+    const client=Vue.reactive({
+      replies:settings,conversationPanel:{kind:'agent'},feishuReady:true,
+      snapshot:{model:{fingerprint:'fixture'},connection:{grantedCapabilities:[],sendAvailable:true},agent:{replySettings:settings}},
+      call:async (name,args)=>{calls.push([name,args]);},
+    });
+    const f=mount(t,'AgentDialog',{},client);
+    Object.assign(f.ui.settings,{delivery:'auto',scope:'direct'});
+    assert.match(await f.html(),/补充发送权限.*type="submit"[^>]*disabled/s);
+    await f.ui.save();
+    assert.deepEqual(calls,[]);
+    f.ui.settings.delivery='review';
+    await f.ui.save();
+    assert.deepEqual(calls,[['agent.replies',{scope:'direct',delivery:'review'}]]);
+    Object.assign(client.snapshot.connection,{grantedCapabilities:['reply'],sendAvailable:false});
+    f.ui.settings.delivery='auto';
+    assert.doesNotMatch(await f.html(),/补充发送权限|type="submit"[^>]*disabled/);
+    await f.ui.save();
+    assert.deepEqual(calls[1],['agent.replies',{scope:'direct',delivery:'auto'}]);
   }
 });
 
