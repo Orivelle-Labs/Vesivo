@@ -43,6 +43,7 @@ test('topic group modes, simultaneous turns and temporary owner pauses keep each
   for(const change of [{threadId:'omt_B'},{parentMessageId:'om_B'}]){
     assert.equal(sameReplyDraft(first,{...renewed,arguments:{...first.arguments,...change}}),false);
   }
+  assert.equal(threadName('omt_1','<b>网关模型上新和KW限免公告</b>'),'网关模型上新和KW限免公告');
   assert.equal(threadName('omt_0123456789','  '),'话题 #23456789');
   assert.deepEqual(threadOptions([{threadId:'omt_A'}, {}, {threadId:'omt_A',threadTitle:'发布计划'}, {threadId:'omt_B'}]),[
     {value:'omt_A',label:'发布计划'},{value:'',label:'普通消息'},{value:'omt_B',label:'话题 #B'}
@@ -338,14 +339,33 @@ test('a change in approval digest, policy or information version discards the ol
   assert.notEqual(note(1),note(2));
 });
 
-test('activity mixes groups and contacts in last speech order, without showing muted groups', () => {
+test('only an explicit search includes selected muted groups, without unread badges or duplicate pending rows', () => {
+  const group={chatId:'oc_shared',chatType:'group',muted:true,selectable:true,selected:true,
+    activity:{kind:'message',atMs:5,unreadCount:7}};
+  const quiet={...group,chatId:'quiet',activity:undefined};
+  const chats=[group,quiet,{...group,chatId:'private',chatType:'p2p'},
+    {...group,chatId:'excluded',selected:false},{...group,chatId:'unsupported',selectable:false}];
+  const queue=conversationQueue([],[],chats);
+  const results=inboxSections(queue,chats,[],true);
+  assert.deepEqual(results[1].rows.map(r=>[r.chatId,r.unread]),[['oc_shared',0],['quiet',0]]);
+  assert.equal(queue.badgeCount,0);
+  assert.deepEqual(activityGroups(chats,[quiet],false,'chat/quiet')[0].rows,[]);
+  const active={chatId:'normal',chatType:'group',activity:{kind:'message',atMs:1,unreadCount:2}};
+  assert.deepEqual(activityGroups([...chats,active],[],false,'chat/oc_shared')[0].rows.map(r=>r.chatId),['normal']);
+  const pending=conversationQueue([job('first','waiting_owner')],[approval('first')],chats);
+  const [work,others]=inboxSections(pending,chats,[],true);
+  assert.deepEqual(work.rows.map(r=>[r.chatId,r.unread]),[['oc_shared',0]]);
+  assert.deepEqual(others.rows.map(r=>r.chatId),['quiet']);
+});
+
+test('activity mixes groups and contacts in last speech order, without showing unselected muted groups', () => {
   const item = (chatId,chatType,atMs) => ({chatId,chatType,activity:atMs?{kind:'message',atMs,unreadCount:1,preview:'合成摘要'}:undefined});
   const recent = [item('old','p2p')];
   const groups = activityGroups([item('a','group',5),item('b','group',10),item('c','p2p',7)], recent, false);
   assert.deepEqual(groups.map(g=>g.rows.map(r=>r.chatId)),[['b','c','a']]);
   assert.equal(groups[0].rows[0].summary,'合成摘要');
   const own={...item('a','group',5),lastMessageAtMs:12};
-  const muted={...item('silent','group',14),muted:true};
+  const muted={...item('silent','group',14),muted:true,selectable:true,selected:false};
   const discovered={chatId:'new',chatType:'p2p',activity:{kind:'discovered',atMs:20}};
   for(const search of [true,false]){
     const rows=activityGroups([muted,discovered,item('c','p2p',7),own],recent,search)[0].rows;

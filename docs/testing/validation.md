@@ -23,6 +23,7 @@
 
 - `node test/phase4/ui/feishu-browser-flow.mjs` 以合成账号和模拟回执核对连接、回复、会话与记忆。
   - [断连提示与表情审批](../../test/phase4/ui/feishu-browser-flow.mjs)区分主动断开和登录中断，检查明暗主题提示、保留草稿、补授权入口和过期建议。模拟重新核对后，仍需单独点击「确认添加」。[会话测试](../../test/phase4/ui/conversation-sync.test.mjs)还覆盖暂停和缺权时禁止确认。
+  - [群话题](../../test/phase4/ui/topic-directory-flow.mjs)核对目录展开与收起、跨页搜索、富文本预览、草稿隔离和专项收信授权。免打扰群只在主动搜索时进入普通搜索结果。浏览器使用模拟话题数据，原帖可见性、标题提取与搜索定位由 [Rust 本机查询测试](../../crates/vesivo-core/src/inbox/data/tests.rs)验证。
   - [关注中断](../../test/phase4/ui/focus-recovery-flow.mjs)核对明暗主题下警示图标与文字对齐，群名下只显示「分析中断」，免打扰状态在「关注设置」查看。另查诊断定位、清空日志后保留中断提示和手动重试只提交一次。失败消息与新批次的隔离、重启恢复见 [Rust 回归](../../crates/vesivo-core/src/agent/focus_diagnostic_tests.rs)。
   - 「整理一次」检查模型与记忆版本、未保存设置、零组回执、异步进度、失败保留原建议和旧计划重新授权。用[模拟回执](../../test/phase4/ui/memory-suggestions-flow.mjs)核对模型建议的展示、编辑与还原，以及跳过、合并、保留两条、处理冲突和撤销。另查[过期请求](../../test/phase4/ui/conversation-sync.test.mjs)和[延迟响应](../../test/phase4/ui/memory-approval.test.mjs)。
   - 浏览器用例不连接真实模型。[分批测试](../../crates/vesivo-core/src/agent/organization/model.rs)核对跨批覆盖和请求大小。[整理回归](../../crates/vesivo-core/src/agent/learning_organization_tests.rs)与[学习回归](../../crates/vesivo-core/src/agent/learning_tests.rs)核对输入、失败保留旧建议、逐组确认和每周计划。[原生授权测试](../../src-tauri/src/worker/model_tests.rs)验证手动和每周整理共用学习模型。[本机回环测试](../../src-tauri/src/agent_model.rs)核对实际请求中的指定模型和默认模型。

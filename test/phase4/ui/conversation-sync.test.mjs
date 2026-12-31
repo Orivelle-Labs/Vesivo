@@ -11,6 +11,7 @@ import { componentScript } from './component-script-fixture.mjs';
 import * as conversations from '../../../client/conversations.ts';
 import * as agent from '../../../client/agent.ts';
 import * as modelState from '../../../client/model-state.ts';
+import { replyGrantIssue } from '../../../client/external-state.ts';
 import * as messageText from '../../../client/message-text.ts';
 import * as revision from '../../../client/revision.ts';
 import { useGrowingTextarea } from '../../../client/composables/useGrowingTextarea.ts';
@@ -38,15 +39,19 @@ function reviewFixture(t) {
   return client;
 }
 
+const readScopes=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
+const readableGroup={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit',actions:{read_context:true}};
+
 test('topic paging discards stale and misrouted rows and never acknowledges the whole chat',async t=>{
   // Unmount before the shared fixture restores window.
   let app;
   t.after(()=>app?.unmount());
   const client=reviewFixture(t), profile='vesivo-owned-v1';
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes}};
   const chatId='oc_topics', thread=Vue.ref('omt_a'), pages=[], writes=[];
-  const chat=Vue.ref({chatId,selected:true,activity:{kind:'message',id:'batch',unreadCount:3}});
+  client.snapshot={...client.snapshot,readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}]};
+  const chat=Vue.ref({...readableGroup,chatId,activity:{kind:'message',id:'batch',unreadCount:3}});
   const page=(threadId,id)=>({messages:[{messageId:id,threadId,chatId}],total:2});
   client.call=async (method,params)=>{
     if(method==='data.messages')return new Promise(finish=>pages.push({params,finish}));
@@ -83,72 +88,180 @@ test('topic paging discards stale and misrouted rows and never acknowledges the 
   pages[3].finish(page('omt_b','om_old'));await retry;
   assert.deepEqual(history.history.value.map(m=>m.messageId),['om_old','om_new']);
   assert.deepEqual(writes,[]);
+  // A partial scope refresh leaves the same account, session and private-chat access.
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,scopeGranted:readScopes.slice(0,-1)}};
+  await Vue.nextTick();
+  assert.equal(client.feishuReady,true);
+  assert.deepEqual(history.history.value,[]);
+  assert.equal(pages.length,4);
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,scopeGranted:readScopes}};
+  await Vue.nextTick();
+  pages[4].finish(page('omt_b','om_restored'));await settle();
+  assert.deepEqual(history.history.value.map(m=>m.messageId),['om_restored']);
+  chat.value.expiresAtMs=client.now+1000;
+  client.now=chat.value.expiresAtMs;await Vue.nextTick();
+  assert.deepEqual(history.history.value,[]);
+  chat.value.expiresAtMs=null;
   thread.value='';await Vue.nextTick();
   assert.deepEqual(history.history.value,[]);
-  assert.deepEqual(pages[4].params,{chatId,offset:0,limit:30});
-  pages[4].finish(page('omt_a','om_all'));await settle();
+  assert.deepEqual(pages[5].params,{chatId,offset:0,limit:30});
+  pages[5].finish(page('omt_a','om_all'));await settle();
   assert.deepEqual(writes,[['chats.markRead',{chatId,activityId:'batch'}]]);
 });
 
 test('the topic directory searches beyond the current page and isolates filters, stale pages and logins',async t=>{
   const client=reviewFixture(t), profile='vesivo-owned-v1';
-  const group={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed'};
+  const group=readableGroup;
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes},
+    readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:['oc_a','oc_b','oc_c'],expiresAtMs:null}],
     chats:[{...group,chatId:'oc_a',chatMode:'topic'},{...group,chatId:'oc_b',groupMessageType:'thread'},
       {...group,chatId:'oc_c',hasTopics:true},{...group,chatId:'oc_plain'},{...group,chatId:'oc_excluded',hasTopics:true,selected:false}]};
   const calls=[];
   client.call=async(method,params,{isCurrent})=>new Promise(finish=>calls.push({method,params,isCurrent,finish}));
-  const scope=Vue.effectScope(),dir=scope.run(useTopicDirectory);
+  const selected=Vue.ref('omt_8'), id=Vue.ref('oc_a');
+  const chat=Vue.computed(()=>client.snapshot.chats.find(c=>c.chatId===id.value));
+  const scope=Vue.effectScope(),dir=scope.run(()=>useTopicDirectory(chat,selected));
   t.after(()=>scope.stop());
   const settle=()=>new Promise(resolve=>setImmediate(resolve));
   const page=(offset,...ids)=>({topics:ids.map(threadId=>({threadId})),total:8,offset,counts:{all:8,at:1,pending:2,mine:1}});
-  dir.open('oc_a','omt_8');
-  assert.deepEqual(dir.groups.map(g=>g.chatId),['oc_a','oc_b','oc_c']);
+  assert.equal(dir.opened,false);
+  assert.equal(dir.available,true);
+  dir.open();
   assert.deepEqual(calls[0].params,{chatId:'oc_a',filter:'all',threadId:'omt_8',limit:6});
   calls[0].finish(page(6,'omt_7','omt_8'));await settle();
-  assert.equal(dir.thread,'omt_8');
+  assert.equal(dir.current.threadId,'omt_8');
+  assert.equal(dir.total,8);
   dir.move(-1);
   assert.equal(calls[1].params.offset,0);
   calls[1].finish(page(0,'omt_1'));await settle();
+  assert.equal(dir.current.threadId,'omt_8','paging must not choose the first row');
   dir.find(' 登录 ');
   await new Promise(resolve=>setTimeout(resolve,210));
   assert.deepEqual(calls[2].params,{chatId:'oc_a',filter:'all',query:'登录',limit:6,offset:0});
-  calls[2].finish(page(0,'omt_8'));await settle();
-  assert.equal(dir.term,'登录');
-  dir.allMessages();assert.equal(dir.thread,'');assert.equal(dir.term,'');
-  dir.choose('omt_8');assert.equal(dir.term,'登录');
+  calls[2].finish({...page(0,'omt_2'),counts:{all:1,at:1,pending:0,mine:0}});await settle();
+  assert.equal(dir.total,8,'the button counts all topics, independent of a search');
+  assert.equal(dir.current.threadId,'omt_8');
+  assert.equal(dir.selected,'omt_8');
+  dir.close();assert.equal(dir.opened,false);
+  dir.open();assert.equal(dir.query,' 登录 ');assert.equal(calls.length,3);
+  selected.value='omt_2';await Vue.nextTick();
+  assert.equal(dir.current.threadId,'omt_2');
   dir.find(dir.query,'at');
-  assert.deepEqual(calls[3].params,{chatId:'oc_a',filter:'at',threadId:'omt_8',limit:6,query:'登录'});
-  dir.open('oc_b');
+  assert.deepEqual(calls[3].params,{chatId:'oc_a',filter:'at',threadId:'omt_2',limit:6,query:'登录'});
+  id.value='oc_b';selected.value='';await Vue.nextTick();
   assert.equal(calls[3].isCurrent(),false);
-  assert.equal(dir.thread,'');assert.equal(dir.query,'');assert.equal(dir.filter,'all');
+  assert.equal(dir.opened,false);assert.equal(dir.query,'');assert.equal(dir.filter,'all');
+  assert.equal(dir.current,undefined);assert.equal(dir.total,undefined);
   calls[4].finish(page(0,'omt_new'));await settle();
   calls[3].finish(page(0,'omt_late'));await settle();
-  assert.equal(dir.thread,'omt_new');
+  assert.equal(dir.page.topics[0].threadId,'omt_new');
+  assert.equal(dir.selected,'','the whole group stays selected');
+  dir.open();
   dir.find('超'.repeat(81));
   assert.match(dir.queryError,/80/);assert.equal(calls.length,5);
   dir.find('','mine');
   client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,sessionId:'reconnected'}};
   calls[5].finish(page(0,'omt_wrong'));await settle();
-  assert.equal(dir.page,undefined);assert.equal(dir.thread,'');assert.equal(dir.chat,undefined);
+  assert.equal(dir.page,undefined);assert.equal(dir.current,undefined);assert.equal(dir.opened,false);
+  assert.equal(calls[5].isCurrent(),false);
+  assert.deepEqual(calls[6].params,{chatId:'oc_b',filter:'all',offset:0,limit:6});
+  calls[6].finish(page(0,'omt_fresh'));await settle();
+  dir.open();
+  const allowed=client.snapshot;
+  client.snapshot={...allowed,readGrants:[{...allowed.readGrants[0],decision:'revoked'}]};await Vue.nextTick();
+  assert.equal(dir.page,undefined);assert.equal(dir.opened,false);assert.equal(dir.available,false);
+  dir.open();assert.equal(dir.opened,false);
+  client.snapshot=allowed;id.value='oc_excluded';await Vue.nextTick();
+  assert.equal(dir.available,false);assert.equal(calls.length,7);
   assert.ok(calls.every(c=>c.method==='data.topics'));
 });
+
+function topicRefreshFixture(t) {
+  const client=reviewFixture(t),profile='vesivo-owned-v1',chatId='oc_topics',calls=[];
+  client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes},
+    readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}],
+    chats:[{...readableGroup,chatId,expiresAtMs:client.now+1000}],data:{messageCount:8,bodyCount:8}};
+  client.call=async(method,params,{isCurrent})=>new Promise(finish=>calls.push({params,isCurrent,finish}));
+  const scope=Vue.effectScope(),chat=Vue.computed(()=>client.snapshot.chats[0]);
+  const dir=scope.run(()=>useTopicDirectory(chat,Vue.ref('omt_0')));
+  t.after(()=>scope.stop());
+  const finish=async(call,total=7)=>{
+    const offset=call.params.offset??0;
+    const topics=Array.from({length:Math.min(6,total-offset)},(_,i)=>({threadId:'omt_'+(i+offset)}));
+    call.finish({topics,offset,total,counts:{all:8,at:1,pending:total,mine:0}});
+    await new Promise(done=>setImmediate(done));
+  };
+  const refresh=async()=>{client.snapshot={...client.snapshot,data:{...client.snapshot.data,messageCount:9}};await Vue.nextTick();};
+  dir.open();
+  return {client,dir,calls,finish,refresh};
+}
+
+test('a filtered directory reopened during a badge refresh reissues its filter and discards the stale result',async t=>{
+  const {dir,calls,finish,refresh}=topicRefreshFixture(t);
+  await finish(calls[0],8);
+  dir.find('','at');await finish(calls[1],1);
+  dir.close();await refresh();
+  assert.equal(calls[2].params.filter,'all');
+  dir.open();
+  assert.equal(calls[2].isCurrent(),false);
+  assert.equal(calls[3].params.filter,'at');
+  await finish(calls[3],1);await finish(calls[2],8);
+  assert.equal(dir.page.total,1);
+  assert.equal(dir.current.threadId,'omt_0');
+});
+
+test('when the last pending topic leaves a page the directory returns to a valid page',async t=>{
+  const {dir,calls,finish,refresh}=topicRefreshFixture(t);
+  await finish(calls[0],8);
+  dir.find('','pending');await finish(calls[1]);
+  dir.move(1);await finish(calls[2]);
+  assert.equal(dir.page.offset,6);
+  await refresh();await finish(calls[3],6);
+  assert.equal(calls.length,5);
+  assert.equal(calls[4].params.filter,'pending');
+  assert.equal(calls[4].params.offset,0);
+  await finish(calls[4],6);
+  assert.equal(dir.page.topics.length,6);
+  assert.equal(dir.selected,'omt_0');
+});
+
+for (const reason of ['platform scope','chat action','chat expiry']) {
+  test('topic cache and in-flight reads stop on loss of '+reason+' in the same session',async t=>{
+    const {client,dir,calls,finish,refresh}=topicRefreshFixture(t);
+    await finish(calls[0],8);
+    assert.equal(dir.current.threadId,'omt_0');
+    await refresh();
+    const state=client.snapshot;
+    if (reason==='platform scope') client.snapshot={...state,connection:{...state.connection,scopeGranted:readScopes.slice(0,-1)}};
+    if (reason==='chat action') client.snapshot={...state,chats:[{...state.chats[0],actions:{read_context:false}}]};
+    if (reason==='chat expiry') client.now=state.chats[0].expiresAtMs;
+    await Vue.nextTick();
+    assert.equal(client.feishuReady,true);
+    assert.equal(calls[1].isCurrent(),false);
+    await finish(calls[1],8);
+    assert.equal(dir.available,false);assert.equal(dir.opened,false);
+    assert.equal(dir.page,undefined);assert.equal(dir.current,undefined);assert.equal(dir.total,undefined);
+    assert.equal(calls.length,2);
+  });
+}
 
 test('search matches use their own offset and wrap both ways without moving the approval anchor',async t=>{
   let app;
   t.after(()=>app?.unmount());
   const client=reviewFixture(t),profile='vesivo-owned-v1';
   client.snapshot={...client.snapshot,runtime:{externalProfile:{profile,state:'ready'}},
-    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true}};
+    connection:{...client.snapshot.connection,profile,independentStorageAccepted:true,readReady:true,scopeGranted:readScopes}};
   globalThis.window.addEventListener=globalThis.window.removeEventListener=()=>{};
   const chatId='oc_topics',threadId='omt_thread',calls=[],query=Vue.ref('登录'),target=Vue.ref('om_source');
+  client.snapshot={...client.snapshot,readGrants:[{grantId:'g',scope:'global',decision:'allowed',chatIds:[chatId],expiresAtMs:null}]};
   const page=(offset,...ids)=>({messages:ids.map(messageId=>({chatId,threadId,messageId})),total:90,offset});
   client.call=async(method,params)=>new Promise(finish=>calls.push({method,params,finish}));
   const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
   let history;
   app=renderer.createApp({setup(){
-    history=useConversationHistory(Vue.ref({chatId,selected:true}),target,Vue.ref(true),Vue.ref(threadId),query);
+    history=useConversationHistory(Vue.ref({...readableGroup,chatId}),target,Vue.ref(true),Vue.ref(threadId),query);
     return ()=>null;
   }});
   app.mount({});
@@ -175,6 +288,14 @@ test('search matches use their own offset and wrap both ways without moving the 
   assert.equal(history.hit.value.count,0);
   assert.deepEqual(history.history.value.map(m=>m.messageId),['om_source']);
   assert.equal(target.value,'om_source');
+  calls[5].finish(page(0,'om_source'));await settle();
+  assert.equal(history.history.value[0].messageId,'om_source');
+  const more=history.load(true);
+  client.snapshot={...client.snapshot,readGrants:[]};await Vue.nextTick();
+  assert.deepEqual(history.history.value,[],'a revoked grant must clear the displayed thread');
+  calls[6].finish(page(1,'om_after_revoke'));await more;
+  assert.deepEqual(history.history.value,[]);
+  assert.equal(calls.length,7,'losing the grant must not fall back to whole-group history');
   assert.ok(calls.every(c=>c.method==='data.messages'));
 });
 
@@ -449,7 +570,7 @@ test('global model review dispatches only after a current explicit confirmation,
   const component=name=>componentScript(parse(readFileSync(new URL('../../../client/components/'+name+'.vue',import.meta.url),'utf8')).descriptor,{
     vue:Vue,'vue-router':{useRouter:()=>({push:path=>routes.push(path)})},
     '../stores/client':{useClientStore:()=>client},'../conversations':conversations,'../model-state':modelState,
-    '../components/ChoiceMenu.vue':stub,'./Modal.vue':stub,'./Toggle.vue':stub,
+    '../external-state':{replyGrantIssue},'../components/ChoiceMenu.vue':stub,'./Modal.vue':stub,'./Toggle.vue':stub,
   });
   const action=component('ModelReviewAction'), dialog=component('AgentDialog');
   const open=()=>action.setup({item:client.queue.decisions[0]},{expose(){}}).open();
@@ -492,6 +613,9 @@ test('global model review dispatches only after a current explicit confirmation,
 
 function timedReplyFixture(t) {
   const {client,initial,chatId,draft}=replyFixture(t);
+  initial.connection.grantedCapabilities=['reply'];
+  initial.connection.scopeGranted.push('im:message.send_as_user');
+  initial.connection.sendAvailable=false;
   const policy=initial.agent.policies[0];
   policy.takenOver=initial.chats[0].takenOver=false;
   const args={chatId,parentMessageId:'om_approve',text:'待核对'};
@@ -505,6 +629,34 @@ function timedReplyFixture(t) {
   client.snapshot=initial;
   return {client,initial,expiresAtMs,a};
 }
+
+test('text approval checks the latest grant before IPC even when another send is available',async t=>{
+  const {client,initial,a}=timedReplyFixture(t);
+  const calls=[];
+  mockIPC((_,{request})=>{
+    calls.push(request.params);
+    return {requestId:request.requestId,ok:true,revision:client.snapshot.revision,data:{}};
+  });
+  const decide=(decision,approvalId=a.approvalId)=>client.call('approvals.decide',{approvalId,decision});
+  const revoked=structuredClone(initial);
+  revoked.connection.grantedCapabilities=[];
+  revoked.connection.sendAvailable=true;
+  revoked.agent.approvals.push({...a,approvalId:'react',toolName:'messages_react'},
+    {...a,approvalId:'calendar',toolName:'calendar_create'});
+  client.snapshot=revoked;
+  await decide('approve');
+  assert.deepEqual(calls,[]);
+  assert.match(client.error,/发送权限/);
+  for (const decision of ['reject','rewrite','recheck']) await decide(decision);
+  await decide('approve','react');
+  await decide('approve','calendar');
+  client.snapshot=initial;
+  await decide('approve');
+  assert.deepEqual(calls.map(p=>[p.approvalId,p.decision]),[
+    ['approval','reject'],['approval','rewrite'],['approval','recheck'],
+    ['react','approve'],['calendar','approve'],['approval','approve'],
+  ]);
+});
 
 function holdRequests() {
   const requests=[];

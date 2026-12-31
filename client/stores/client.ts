@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { Chat, ClientSnapshot, ErrorKind, MethodMap, ProductMethod, ProductReply } from '../../shared/ipc';
 import { STATE_EVENT, QUIT_UNCONFIRMED_EVENT, PAUSE_UNCONFIRMED_EVENT } from '../../shared/ipc';
-import { conversationQueue, hasNewActivity, noReplyDecision, pendingApproval, unreadCount, type ConversationItem, type ConversationPanel, type ReplyEdit } from '../conversations';
+import { conversationQueue, hasNewActivity, needsGlobalModelReview, noReplyDecision, pendingApproval, unreadCount, type ConversationItem, type ConversationPanel, type ReplyEdit } from '../conversations';
 import { taskActivity } from '../agent';
 import { memoryListVersion } from '../memory';
 import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
@@ -82,7 +82,6 @@ export const useClientStore = defineStore('client', () => {
   }
   const connectionOpen = ref(false);
   const showDocumentPermissions = ref(false);
-  const showSearchPermission = ref(false);
   function openDocumentPermissions() {
     showDocumentPermissions.value = true;
     connectionOpen.value = true;
@@ -227,13 +226,19 @@ export const useClientStore = defineStore('client', () => {
     if (c.oauthState === 'declined_by_owner') return '已拒绝连接';
     return '尚未连接';
   });
+  const pendingAuthorization = computed(() => {
+    const s = snapshot.value;
+    if (needsGlobalModelReview(s, now.value)) return '等待模型授权';
+    return s?.readGrants?.some(g => g.decision === 'allowed' && (g.expiresAtMs === null || g.expiresAtMs > now.value))
+      ? null : '等待会话授权';
+  });
   const agentState = computed(() => {
     const s = snapshot.value;
     if (!s) return '待就绪';
     if (s.runtime.paused || s.runtime.sleeping || !s.agent.enabled) return '已暂停';
     if (!feishuReady.value) return '待连接';
     if (!modelReady.value) return '待配置';
-    return s.autonomousEnabled ? '运行中' : '待授权';
+    return s.autonomousEnabled ? '运行中' : pendingAuthorization.value ? '待授权' : '待就绪';
   });
   const collectionState = computed(() => {
     const runtime = snapshot.value?.runtime;
@@ -260,7 +265,7 @@ export const useClientStore = defineStore('client', () => {
     if (task) return taskActivity(task);
     if (snapshot.value.agent.tasks.some(task => task.status === 'unknown')) return '有操作结果待核对';
     if (pendingApprovals.value.length) return '等待你决定';
-    if (!snapshot.value.autonomousEnabled) return '等待会话授权';
+    if (!snapshot.value.autonomousEnabled) return pendingAuthorization.value ?? '暂无可处理的会话，请检查会话设置。';
     return '正在处理会话';
   });
 
@@ -680,7 +685,7 @@ export const useClientStore = defineStore('client', () => {
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
   return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, delegationSeed, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
-    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions, showSearchPermission,
+    canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending,
     contactNames, canEditCommunication, contactMatches };
 });

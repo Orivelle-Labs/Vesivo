@@ -4,11 +4,14 @@ import { readFileSync } from 'node:fs';
 import * as Vue from 'vue';
 import * as agent from '../../../client/agent.ts';
 import { parse } from 'vue/compiler-sfc';
+import { renderToString } from '@vue/server-renderer';
 import { componentScript } from './component-script-fixture.mjs';
 import { progressLabel, conversationQueue } from '../../../client/conversations.ts';
 import { useTurnClickGuard } from '../../../client/composables/useTurnClickGuard.ts';
-import { externalActionBlock } from '../../../client/external-state.ts';
+import { externalActionBlock, replyGrantIssue } from '../../../client/external-state.ts';
 
+const { descriptor } = parse(readFileSync(new URL('../../../client/components/ApprovalCard.vue', import.meta.url), 'utf8'));
+const render = Vue.compile(descriptor.template.content);
 const marker = '\n\n（由 Vesivo 代回复）';
 const approval = {
   approvalId:'draft-1', taskId:'turn', toolName:'messages_reply', digest:'digest', policyVersion:2,
@@ -18,22 +21,83 @@ const approval = {
 function setup(t, changes = {}, edit) {
   const scope = Vue.effectScope();
   t.after(() => scope.stop());
-  const { descriptor } = parse(readFileSync(new URL('../../../client/components/ApprovalCard.vue', import.meta.url), 'utf8'));
   const stub = { default: () => null }, calls = [], edits = [];
   const props = Vue.reactive({inline:true,redraft:true,edit,approval:{...approval,...changes}});
   const client = Vue.reactive({
-    busy:false,busyFor(){return this.busy;},canRunAgent:true,snapshot:{chats:[],connection:{accountAlias:'one',sessionId:'s1'},runtime:{paused:false,sleeping:false},
+    busy:false,busyFor(){return this.busy;},canRunAgent:true,snapshot:{chats:[],
+      connection:{accountAlias:'one',sessionId:'s1',identityState:'verified',grantedCapabilities:['reply'],sendAvailable:false},
+      runtime:{paused:false,sleeping:false},
       agent:{enabled:true,policies:[],approvals:[props.approval],tasks:[]}},
     call: async (method,params) => { calls.push([method,params]); return true; },
     notify() {},refresh() {},
   });
   const component = componentScript(descriptor, {
     vue:{...Vue,onBeforeUnmount:Vue.onScopeDispose}, '../stores/client':{useClientStore:()=>client},
-    '../agent':agent,'./Icon.vue':stub,'./CloudSources.vue':stub,'./Modal.vue':stub,'./MessageText.vue':stub,
+    '../agent':agent,'../external-state':{replyGrantIssue},'./Icon.vue':stub,'./CloudSources.vue':stub,'./Modal.vue':stub,'./MessageText.vue':stub,
   });
   const ui = scope.run(() => component.setup(props,{expose(){},emit:(_name,value)=>edits.push(value)}));
-  return {ui,client,props,calls,edits};
+  const Modal = { props:{open:Boolean}, setup:(p,{slots})=>()=>p.open ? Vue.h('section',slots.default?.()) : null };
+  const html = () => renderToString(Vue.createSSRApp({props:component.props,render,setup:()=>({...ui}),
+    components:{Modal,Icon:stub.default,CloudSources:stub.default,MessageText:stub.default}},props));
+  return {ui,client,props,calls,edits,html};
 }
+
+test('inline replies require the verified grant only for sending, including after a live revocation', async t=>{
+  const {ui,client,html,calls}=setup(t);
+  const button=(markup,label)=>[...markup.matchAll(/<button([^>]*)>(?:<!---->)?([^<]+)<\/button>/g)].find(m=>m[2]===label)?.[1];
+  assert.doesNotMatch(button(await html(),'确认发送'),/disabled/);
+  Object.assign(client.snapshot.connection,{grantedCapabilities:[],sendAvailable:true});
+  await ui.decide('approve',true);
+  assert.deepEqual(calls,[]);
+  const blocked=await html();
+  assert.match(button(blocked,'确认发送'),/disabled/);
+  assert.match(blocked,/请先在飞书连接中补充发送权限。/);
+  for (const label of ['重新起草','按要求改写','放弃草稿']) assert.doesNotMatch(button(blocked,label),/disabled/,label);
+  ui.body.value='手改稿';
+  ui.startRewrite();
+  ui.instruction.value='改成短句';
+  await ui.submitRewrite();
+  await ui.decide('reject');
+  assert.deepEqual(calls,[
+    ['approvals.decide',{approvalId:'draft-1',decision:'rewrite',replyText:'手改稿',instruction:'改成短句'}],
+    ['approvals.decide',{approvalId:'draft-1',decision:'reject'}],
+  ]);
+});
+
+test('a task approval rechecks the grant while open and keeps edits until explicit confirmation',async t=>{
+  const {ui,client,props,calls,html}=setup(t);
+  Object.assign(props,{inline:false,taskView:true});
+  ui.show();
+  ui.reviewed.value=true;
+  delete client.snapshot.connection.grantedCapabilities;
+  await ui.decide('approve');
+  assert.deepEqual(calls,[]);
+  const blocked=await html();
+  assert.equal(blocked.match(/请先在飞书连接中补充发送权限。/g)?.length,1);
+  assert.match(blocked,/<button[^>]*disabled[^>]*>确认发送<\/button>/);
+  ui.open.value=false;
+  assert.match(await html(),/请先在飞书连接中补充发送权限。/);
+  ui.buffer.value='保留这份修改';
+  ui.saveDraft();
+  assert.equal(ui.body.value,'保留这份修改');
+  client.snapshot.connection.grantedCapabilities=['reply'];
+  assert.doesNotMatch(await html(),/补充发送权限/);
+  ui.show();
+  await ui.decide('approve');
+  assert.deepEqual(calls,[]);
+  ui.reviewed.value=true;
+  await ui.decide('approve');
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve',replyText:'保留这份修改',review:true}]]);
+});
+
+test('a non-message approval does not require reply permission',async t=>{
+  const {ui,client,calls}=setup(t,{toolName:'calendar_create',arguments:{summary:'内部讨论'}});
+  client.snapshot.connection.grantedCapabilities=['calendar_create'];
+  ui.show();
+  ui.reviewed.value=true;
+  await ui.decide('approve');
+  assert.deepEqual(calls,[['approvals.decide',{approvalId:'draft-1',decision:'approve'}]]);
+});
 
 test('the generic approval dialog cannot approve or edit a reaction',async t=>{
   const {ui,calls}=setup(t,{toolName:'messages_react',arguments:{chatId:approval.chatId,parentMessageId:'om_m',emojiType:'OK'}});

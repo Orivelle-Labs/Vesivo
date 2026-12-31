@@ -42,6 +42,13 @@ pub(super) fn reply_source_version(messages: &[V]) -> V {
 }
 
 impl Service {
+    pub(super) fn require_text_send_scope(&self) -> Result<()> {
+        allow(
+            contains(&self.connection["scopeGranted"], "im:message.send_as_user"),
+            "请在飞书账号中添加回复权限。",
+        )
+    }
+
     pub(crate) fn agent_base(&self, t: &V, expected: Option<&V>, allow_waiting: bool) -> Result<V> {
         self.check_base(t, expected, allow_waiting, false)
     }
@@ -827,6 +834,9 @@ impl Service {
         )?;
         if send || recheck || rewrite || approved && reaction {
             self.agent_base(&t, Some(&p), true)?;
+            if send {
+                self.require_text_send_scope()?;
+            }
             if reaction {
                 self.check_reaction_approval(&t, &p, &a)?;
             }

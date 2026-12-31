@@ -116,10 +116,6 @@
 #vesivo-ui .vc .detail-title .plain {font-weight:450}
 #vesivo-ui .vc .detail-title .separator {border-left:1px solid var(--line);height:17px}
 #vesivo-ui .vc .detail-title .vc-summary-action {color:var(--blue)}
-#vesivo-ui .vc .topic-bar {display:flex;align-items:center;gap:10px;flex:none;padding:6px var(--g);background:var(--soft);font-size:12.5px;color:var(--secondary)}
-#vesivo-ui .vc .topic-bar .plain {color:var(--blue);height:29px;margin-left:-7px;padding:4px 7px;font-size:13px;gap:6px}
-#vesivo-ui .vc .topic-bar .plain:hover:enabled {background:var(--tint)}
-#vesivo-ui .vc .topic-bar>.ellipsis {border-left:1px solid var(--line);padding-left:12px;color:var(--ink);font-weight:550}
 #vesivo-ui .vc .topic-link {display:flex;align-items:center;gap:5px;max-width:100%;font-size:12px;color:var(--blue);text-align:left;padding:2px 7px;border-radius:6px;background:var(--tint)}
 #vesivo-ui .vc .topic-link .ic {width:14px;height:14px;flex:none}
 #vesivo-ui .vc .topic-link:hover:enabled {background:var(--highlight)}

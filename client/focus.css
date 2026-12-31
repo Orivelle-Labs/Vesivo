@@ -81,7 +81,8 @@
 #vesivo-ui .focus-actions .detail-toggle::after {content:'';position:absolute;right:-13px;height:12px;border-right:1px solid var(--outline)}
 #vesivo-ui .focus-actions .detail-toggle svg {width:15px;height:15px}
 #vesivo-ui .focus-actions .detail-toggle[aria-expanded=true] svg {transform:rotate(180deg)}
-#vesivo-ui .focus-actions .inspect button:hover {background:var(--hover);color:var(--strong);box-shadow:4px 0 var(--hover),-4px 0 var(--hover)}
+/* Title and summary labels also trigger :hover on the toggle, but not on its parent. */
+#vesivo-ui .focus-actions .inspect:hover button:hover {background:var(--hover);color:var(--strong);box-shadow:4px 0 var(--hover),-4px 0 var(--hover)}
 #vesivo-ui .focus-actions .handle button {padding-inline:12px;border:1px solid var(--outline);color:var(--body)}
 #vesivo-ui .focus-actions .handle button:enabled:hover {color:var(--blue);background:var(--hover);border-color:color-mix(in srgb,var(--outline) 60%,var(--blue))}
 #vesivo-ui .focus-actions .handle .compose {color:var(--strong);background:var(--inset);border-color:transparent}

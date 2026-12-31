@@ -161,10 +161,17 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   assert.ok(await button('确认并发送').isDisabled());
   const edited='周五提测是否有风险？';
   await text.fill(edited);
+  state.agent.replySettings.delivery='review';
   state.connection.sendAvailable=false;await push();
-  assert.ok(await button('确认并发送').isDisabled());
-  state.connection.sendAvailable=true;await push();
+  assert.ok(await button('确认并发送').isEnabled(),'the first manual confirmation does not need a prior approval');
   const prior=mutations.length;
+  state.connection.grantedCapabilities=[];await push();
+  await label('请先在飞书连接中补充发送权限。').waitFor();
+  assert.ok(await button('确认并发送').isDisabled());
+  state.connection.grantedCapabilities=['reply'];await push();
+  assert.ok(await button('确认并发送').isEnabled());
+  assert.equal(await text.inputValue(),edited);
+  assert.equal(mutations.length,prior,'restoring the grant must never submit the draft');
   await button('确认并发送').evaluate(b=>{b.click();b.click();});
   await label('跟进中').waitFor();
   assert.equal(mutations.length,prior+1,'duplicate confirmation is suppressed');
@@ -176,7 +183,6 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   await click('暂不发送');
   await label('已暂停').waitFor();
   assert.equal(last().action,'decline');
-  state.agent.replySettings.delivery='review';
   t.title='支付改造提测';t.dueAtMs=at(16);t.chatId=extra;
   state.chats[2].name='测试环境支持群';
   state.chats[4].name='支付改造协作群';
@@ -301,6 +307,7 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   await stage('waiting',{draft:undefined});
   await label('进展有变').waitFor();
   const helper=panel.getByRole('combobox',{name:'指定协助对象'});
+  state.agent.replySettings.delivery='review';
   state.chats[2].chatMode='topic';
   delete t.suggestions;
   t.question='有两位同名同事，请指定协助排查环境的人。';
@@ -314,6 +321,11 @@ export async function delegationFlow({page,state,work,mutations,push,at,el,butto
   assert.ok(await button('提交并继续跟进').isDisabled());
   const decision='请这位同事一起核对环境。';
   await text.fill(decision);
+  state.connection.grantedCapabilities=[];await push();
+  assert.ok(await helper.isDisabled());
+  assert.ok(await button('提交并继续跟进').isDisabled());
+  state.connection.grantedCapabilities=['reply'];await push();
+  assert.ok(await button('提交并继续跟进').isEnabled());
   state.agent.policies[3].actions=['follow_up'];await push();
   await label('指定的协助对象已不可用，请更换或取消指定。').waitFor();
   assert.ok(await button('提交并继续跟进').isDisabled());

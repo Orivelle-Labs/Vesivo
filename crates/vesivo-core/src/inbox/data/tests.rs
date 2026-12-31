@@ -149,6 +149,87 @@ fn both_group_modes_page_and_count_threads_without_a_model_or_processing_permiss
 }
 
 #[test]
+fn rich_topic_labels_and_search_excerpts_are_plain_without_rewriting_messages() {
+    let (_dir, h, mut v) = setup("group");
+    let name = "网关模型上新和KW限免公告";
+    let rich = format!(
+        "<b>{name}</b>\n1、正式上线 <strong>Kimi K3.2 Flash</strong>\n2、<font color='red'>限免一周</font>"
+    );
+    let mut root = message("om_root", "omt_news", 10, "");
+    root.as_object_mut().unwrap().remove("text");
+    root["msgType"] = json!("post");
+    root["richText"] = json!(rich);
+    save(&v, &[root]);
+    let before = h.methods.lock().unwrap().len();
+    let list = call(&mut v, "data.topics", json!({"chatId":CHAT}));
+    let row = &list["topics"][0];
+    assert_eq!(row["threadTitle"], name);
+    assert_eq!(row["snippet"], "1、正式上线 Kimi K3.2 Flash 2、限免一周");
+
+    let reply = format!(
+        "<font color=\"#999999\">{}追加<b>结果</b></font>",
+        "进度".repeat(90)
+    );
+    save(
+        &v,
+        &[merged(
+            message("om_reply", "omt_news", 20, &reply),
+            &json!({"rootId":"om_root","parentId":"om_root"}),
+        )],
+    );
+    let list = call(&mut v, "data.topics", json!({"chatId":CHAT}));
+    let row = &list["topics"][0];
+    assert_eq!(row["threadTitle"], name);
+    assert_eq!(row["messageId"], "om_reply");
+    assert_eq!(row["snippet"], format!("{}…", "进度".repeat(64)));
+    for (term, id) in [
+        ("网关模型上新", "om_root"),
+        ("正式上线 Kimi", "om_root"),
+        ("追加结果", "om_reply"),
+    ] {
+        let query = json!({"chatId":CHAT,"query":term});
+        let page = call(&mut v, "data.topics", query.clone());
+        let row = &page["topics"][0];
+        assert_eq!(row["hitCount"], 1);
+        assert_eq!(row["messageId"], id);
+        let preview = s(&row["snippet"]);
+        assert!(
+            preview.contains(term) && !preview.contains('<'),
+            "{preview}"
+        );
+        let thread = merged(query, &json!({"threadId":"omt_news"}));
+        let found = call(&mut v, "data.messages", thread);
+        assert_eq!(found["hitMessageId"], id);
+    }
+    let markup = call(
+        &mut v,
+        "data.topics",
+        json!({"chatId":CHAT,"query":"font color"}),
+    );
+    assert_eq!(markup["total"], 0);
+    let spaced = json!({"chatId":CHAT,"query":" 正式上线   Kimi "});
+    let page = call(&mut v, "data.topics", spaced.clone());
+    assert_eq!(page["topics"][0]["messageId"], "om_root");
+    let thread = merged(spaced, &json!({"threadId":"omt_news"}));
+    assert_eq!(
+        call(&mut v, "data.messages", thread)["hitMessageId"],
+        "om_root"
+    );
+    for params in [
+        json!({"chatId":CHAT}),
+        json!({"chatId":CHAT,"threadId":"omt_news"}),
+    ] {
+        let history = call(&mut v, "data.messages", params);
+        let rows = items(&history["messages"]);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|m| m["threadTitle"] == name));
+        assert_eq!(rows[0]["text"], reply);
+        assert_eq!(rows[1]["richText"], rich);
+    }
+    assert_eq!(h.methods.lock().unwrap().len(), before);
+}
+
+#[test]
 fn search_in_a_busy_group_reaches_the_last_directory_page_without_loading_earlier_pages() {
     let (_dir, h, mut v) = setup("topic");
     let store = v.current_store().unwrap();
@@ -337,6 +418,7 @@ fn deleted_unreadable_and_expired_rows_cannot_leak_through_titles_counts_or_quot
     let topic = &active["topics"][0];
     assert_eq!(topic["messageCount"], 1);
     assert_eq!(topic["threadTitle"], "");
+    assert_eq!(topic["snippet"], "新跟帖");
     assert!(topic.get("rootCreatedAtMs").is_none());
     assert_eq!(v.topic_page(&p).unwrap()["total"], 0);
     let view = v

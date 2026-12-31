@@ -15,7 +15,7 @@ test('actual connection setup invalidates consent on profile/session changes and
     get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; },
     call: async (method, params) => { calls.push({ method, params }); return {}; },
   });
-  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './MentionInboxSettings.vue':{default:()=>null}, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   assert.deepEqual(calls, []);
   ui.toolCapabilities.value = ['reply']; await Vue.nextTick(); ui.toolsConsent.value = true; ui.archiveConsent.value = true;
@@ -41,7 +41,7 @@ test('actual connection close stops an owned flow after protection loss without 
     get ownedFeishuProfile() { return this.externalProfileReady && connection.profile === 'vesivo-owned-v1' && connection.independentStorageAccepted; },
     call: async (method, params) => { calls.push({ method, params }); return {}; },
   });
-  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './MentionInboxSettings.vue':{default:()=>null}, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: {} }, './Icon.vue': { default: {} }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
   assert.deepEqual(calls, []);
   client.externalProfileReady = false; await Vue.nextTick();

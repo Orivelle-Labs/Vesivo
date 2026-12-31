@@ -33,15 +33,15 @@ function fixture(t, options = {}) {
     },
   });
   const Modal = { setup: (_props, { slots }) => () => Vue.h('div', slots.default?.()) }, Icon = { setup: () => () => Vue.h('span') };
-  const component = componentScript(descriptor, { vue: Vue, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
+  const component = componentScript(descriptor, { vue: Vue, './MentionInboxSettings.vue':{default:()=>null}, './ConnectionArt.vue':{default:()=>null}, './ConversationAvatar.vue':{default:()=>null}, 'vue-router': { useRouter: () => ({ push: async () => {} }) }, './Modal.vue': { default: Modal }, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../external-state': { canCancelFeishuConnection } });
   const ui = scope.run(() => component.setup({}, { expose() {} }));
-  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon }, setup: () => ({ ...ui }), render }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Modal, Icon, ConnectionArt:Icon, ConversationAvatar:Icon, MentionInboxSettings:Icon }, setup: () => ({ ...ui }), render }));
   t.after(() => scope.stop());
   return { client, ui, calls, html };
 }
 
 test('Feishu account keeps only its three authorization pages and hides device key metadata', async t => {
-  const f = fixture(t, { connection: { identityState: 'verified', configState: 'ready', oauthState: 'complete',
+  const f = fixture(t, { connection: { identityState: 'verified', configState: 'ready', oauthState: 'complete', dpopPinned: true,
     refresh: { dpopKeyStatus: 'available', tokenType: 'DPoP', dpopKeyProvider: 'software-file', dpopKeySecurityLevel: 'L3' } } });
   const account = await f.html();
   assert.match(account, /收信授权.*扩展权限.*授权详情<em>DPoP<\/em>/s);
@@ -49,7 +49,7 @@ test('Feishu account keeps only its three authorization pages and hides device k
   f.ui.panel.value = 'expiry';
   const html = await f.html();
   assert.match(html, /授权详情.*当前授权到期.*续期凭据到期.*令牌类型.*DPoP/s);
-  assert.doesNotMatch(html, /设备密钥|available|本机存储|software-file|L3/);
+  assert.doesNotMatch(html, /登录保护|已绑定设备|设备密钥|available|本机存储|software-file|L3/);
   f.ui.back();
   assert.equal(await f.html(), account);
   assert.deepEqual(f.calls, []);
@@ -65,8 +65,8 @@ test('account details report Bearer without a policy selector and reauthorize wi
   assert.match(await f.html(),/读取文档内容.*以本人身份发送与回复.*创建日程.*邀请参会人/s);
   f.ui.panel.value='expiry';
   const details=await f.html();
-  assert.match(details,/令牌类型.*Bearer.*普通凭据 · 未绑定设备.*重新授权/s);
-  assert.doesNotMatch(details,/仅接受设备绑定|<input|<details/);
+  assert.match(details,/令牌类型.*Bearer.*重新授权/s);
+  assert.doesNotMatch(details,/登录保护|未绑定设备|仅接受设备绑定|<input|<details/);
   assert.deepEqual(f.calls,[]);
   await f.ui.start('create');
   assert.deepEqual(f.calls,[{method:'connection.start',params:{mode:'create'}}]);
@@ -78,6 +78,10 @@ test('a refresh receipt alone does not establish a token type or promise renewal
   const account = await f.html();
   assert.match(account,/授权详情<em>未确认<\/em>/);
   assert.doesNotMatch(account,/可续期|DPoP|Bearer/);
+  f.ui.panel.value='expiry';
+  const details=await f.html();
+  assert.match(details,/令牌类型<em>未确认<\/em>/);
+  assert.doesNotMatch(details,/登录保护|绑定设备/);
   assert.deepEqual(f.calls,[]);
 });
 
@@ -170,11 +174,9 @@ test('busy native-unavailable and backend refusal paths never imply archival suc
 
 test('mention collection only preselects search and waits for explicit permission confirmation',async t=>{
   const f=fixture(t,{connection:{identityState:'verified',configState:'ready',oauthState:'complete'}});
-  f.client.connectionOpen=false;
-  await Vue.nextTick();
   f.client.notify=()=>{};
-  f.client.showSearchPermission=true;
-  f.client.connectionOpen=true;
+  f.ui.panel.value='read';
+  f.ui.showSearchPermission();
   await Vue.nextTick();
   assert.equal(f.ui.panel.value,'tools');
   assert.deepEqual(f.ui.toolCapabilities.value,['message_search']);
@@ -240,10 +242,8 @@ test('verified grants lock the reply checkbox and document selection submits onl
 test('the search shortcut cannot request a granted scope or submit a hidden choice', async t => {
   const f = fixture(t, { connection: { identityState:'verified', configState:'ready', oauthState:'complete',
     grantedCapabilities:['message_search'] } });
-  f.client.connectionOpen = false;
-  await Vue.nextTick();
-  f.client.showSearchPermission = true;
-  f.client.connectionOpen = true;
+  f.ui.panel.value='read';
+  f.ui.showSearchPermission();
   await Vue.nextTick();
   assert.deepEqual(f.ui.toolCapabilities.value, []);
   const html = await f.html();

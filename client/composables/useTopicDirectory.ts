@@ -1,32 +1,22 @@
-import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
-import type { Chat, TopicFilter, TopicPage } from '../../shared/ipc';
-import { issueThread } from '../conversations';
+import { computed, onScopeDispose, reactive, ref, shallowRef, watch, type ComputedRef } from 'vue';
+import type { Chat, TopicFilter, TopicPage, TopicRow } from '../../shared/ipc';
+import { issueThread, topicReadScope } from '../conversations';
 import { useClientStore } from '../stores/client';
-
-export function hasTopicDirectory(chat: Chat) {
-  return chat.chatType==='group' && chat.selected && chat.selectable &&
-    (chat.hasTopics || chat.chatMode==='topic' || chat.groupMessageType==='thread');
-}
 
 export const pageSize = 6;
 export const topicFilters: Record<TopicFilter,string> = {
   all:'全部', at:'@我', pending:'待处理', mine:'我参与的',
 };
 
-// Directory and history have independent pages. Opening an old approval or
-// clearing a search should locate the topic directly, without paging the chat.
-export function useTopicDirectory() {
+// The conversation owns the selection. Looking through pages and filters in
+// the directory must never replace its history, search hit or review target.
+export function useTopicDirectory(chat:ComputedRef<Chat|undefined>, selected:ComputedRef<string>) {
   const client = useClientStore();
-  const chatId = ref(''), query = ref(''), filter = ref<TopicFilter>('all');
-  const chat = computed(()=>client.selectedChats.find(c=>c.chatId===chatId.value && c.chatType==='group'));
-  const lastActivity = (c:Chat)=>Math.max(c.activity?.atMs ?? 0,c.lastMessageAtMs ?? 0);
-  const groups = computed(()=>client.selectedChats.filter(c=>c.chatId===chatId.value || hasTopicDirectory(c))
-    .sort((a,b)=>lastActivity(b)-lastActivity(a)));
-  const page = shallowRef<TopicPage>();
-  const selected = ref(''), feed = ref(false), detail = ref(false);
-  const current = computed(()=>page.value?.topics.find(t=>t.threadId===selected.value));
-  const thread = computed(()=>feed.value ? '' : current.value?.threadId ?? '');
-  const term = computed(()=>thread.value ? query.value.trim() : '');
+  const opened = ref(false), query = ref(''), filter = ref<TopicFilter>('all');
+  const page = shallowRef<TopicPage>(), current = shallowRef<TopicRow>();
+  const total = ref<number>();
+  const scope = computed(()=>client.feishuReady ? topicReadScope(chat.value,client.snapshot,client.now) : '');
+  const searchText = computed(()=>query.value.trim().replace(/\s+/gu,' '));
   const queryError = computed(()=>{
     const text=query.value.trim();
     if (Array.from(text).length>80) return '关键词最多 80 个字符';
@@ -44,13 +34,20 @@ export function useTopicDirectory() {
   function load(anchor = selected.value, offset = 0, delay = false) {
     cancel();
     failed.value=false;
-    if (!chat.value || !client.feishuReady || queryError.value) return;
+    const key=scope.value, chatId=chat.value?.chatId;
+    if (!key || !chatId || (opened.value && queryError.value)) return;
     loading.value=true;
     const token = serial;
-    const valid = ()=>token===serial;
-    const text = query.value.trim();
+    const valid = ()=>token===serial && key===scope.value;
+    // A closed directory only refreshes the badge and selected title. Never
+    // rerun a dismissed search just because new messages have arrived.
+    const text = opened.value ? searchText.value : '';
+    const mode = opened.value ? filter.value : 'all';
+    // Reopening a filtered view while this badge read is in flight must
+    // request that filter again, even if the previous page was cached.
+    if (!opened.value && (searchText.value || filter.value!=='all')) page.value=undefined;
     const get = ()=>client.call('data.topics',{
-      chatId:chatId.value, filter:filter.value, limit:pageSize,
+      chatId, filter:mode, limit:pageSize,
       ...(text ? {query:text} : {}), ...(anchor ? {threadId:anchor} : {offset}),
     },{isCurrent:valid});
     async function read() {
@@ -64,73 +61,70 @@ export function useTopicDirectory() {
         failed.value=true;
         return;
       }
-      page.value=data;
-      selected.value=data.topics.find(t=>t.threadId===anchor)?.threadId ?? data.topics[0]?.threadId ?? '';
-      if (!selected.value && !feed.value) detail.value=false;
+      // A background change can remove the last row of a filtered page.
+      // Only move backwards, without changing the selected conversation.
+      if (!anchor && data.total>0 && offset>=data.total) {
+        load('',Math.floor((data.total-1)/pageSize)*pageSize);
+        return;
+      }
+      page.value=text===searchText.value && mode===filter.value ? data : undefined;
+      if (!text) total.value=data.counts.all;
+      const match=data.topics.find(t=>t.threadId===selected.value);
+      if (match || (!text && mode==='all' && anchor===selected.value)) current.value=match;
     }
     if (delay) timer=setTimeout(read,180);
     else void read();
   }
-  function open(id:string, anchor='', showDetail=false) {
-    cancel();
-    chatId.value=id;
-    page.value=undefined;
-    query.value=selected.value='';
-    filter.value='all';
-    feed.value=failed.value=false;
-    detail.value=showDetail;
-    if (id) load(anchor);
+  function open() {
+    if (!scope.value || opened.value) return;
+    opened.value=true;
+    if (!page.value && (!loading.value || query.value || filter.value!=='all')) load();
   }
-  function close() { open(''); }
-  function find(value:string, scope=filter.value) {
+  function close() {
+    opened.value=false;
+    if (loading.value && (query.value || filter.value!=='all')) {
+      cancel();
+      page.value=undefined;
+    }
+  }
+  function find(value:string, next=filter.value) {
     const keep = !value.trim() || value===query.value;
     query.value=value;
-    filter.value=scope;
-    if (!keep) selected.value='';
+    filter.value=next;
     page.value=undefined;
-    feed.value=detail.value=false;
     load(keep ? selected.value : '',0,!keep);
-  }
-  function choose(id:string) {
-    if (!page.value?.topics.some(t=>t.threadId===id)) return;
-    selected.value=id;
-    feed.value=false;
-    detail.value=true;
   }
   function move(delta:number) {
     if (!page.value || loading.value) return;
     const offset = page.value.offset+delta*pageSize;
-    if (offset<0 || offset>=page.value.total) return;
-    feed.value=detail.value=false;
-    load('',offset);
-  }
-  function allMessages() {
-    feed.value=true;
-    detail.value=true;
+    if (offset>=0 && offset<page.value.total) load('',offset);
   }
 
-  // Never carry search text, message snippets or an outstanding request into
-  // a different login. Paged results are not stored outside this component.
-  watch([()=>client.snapshot?.connection.accountAlias,()=>client.snapshot?.connection.sessionId,
-    ()=>client.feishuReady], close, {flush:'sync'});
-  watch(()=>chat.value?.chatId, id=>{ if (chatId.value && !id) close(); });
-  const pending = computed(()=>chatId.value ? JSON.stringify(client.queue.all
-    .filter(item=>item.chatId===chatId.value).map(item=>[issueThread(item),item.key])) : '');
-  const access = computed(()=>{
-    const c=chat.value;
-    if (!c) return '';
-    const grants=client.snapshot?.readGrants?.filter(g=>g.chatIds.includes(c.chatId))
-      .map(g=>[g.grantId,g.decision,g.earliestReadSec,g.expiresAtMs!=null && g.expiresAtMs<=client.now]);
-    return JSON.stringify([c.permissionRevision,c.decision,c.paused,c.readMode,grants]);
-  });
-  watch([chatId,()=>chat.value?.activity?.id,access,
+  const pending = computed(()=>scope.value ? JSON.stringify(client.queue.all
+    .filter(item=>item.chatId===chat.value?.chatId).map(item=>[issueThread(item),item.key])) : '');
+  watch([scope,selected,()=>chat.value?.activity?.id,
     ()=>client.snapshot?.data.messageCount,()=>client.snapshot?.data.bodyCount,pending],
-    ([id,,permission,count,bodies],[before,,oldPermission,oldCount,oldBodies])=>{
-      if (!id || id!==before || !chat.value) return;
-      if (permission!==oldPermission || (bodies ?? 0)<(oldBodies ?? 0) || (count ?? 0)<(oldCount ?? 0)) page.value=undefined;
-      load(selected.value);
-    });
-  return reactive({chat,groups,page,selected,detail,feed,current,thread,term,query,filter,loading,failed,queryError,
-    open,close,find,choose,move,allMessages,retry:()=>load()});
+    ([key,id,activity,count,bodies,issues],[before,oldId,oldActivity,oldCount,oldBodies,oldIssues])=>{
+      if (key!==before) {
+        cancel();
+        opened.value=failed.value=false;
+        query.value='';
+        filter.value='all';
+        page.value=current.value=total.value=undefined;
+      }
+      if (!key) return;
+      if ((bodies ?? 0)<(oldBodies ?? 0) || (count ?? 0)<(oldCount ?? 0)) {
+        page.value=current.value=undefined;
+      }
+      if (key===before && id!==oldId) {
+        current.value=page.value?.topics.find(t=>t.threadId===id);
+        if ((!id || current.value) && activity===oldActivity && count===oldCount &&
+            bodies===oldBodies && issues===oldIssues) return;
+      }
+      if (opened.value && page.value) load('',page.value.offset);
+      else load();
+    },{immediate:true});
+  return reactive({available:computed(()=>!!scope.value),opened,page,selected,current,total,query,searchText,filter,
+    loading,failed,queryError,open,close,find,move,retry:()=>load()});
 }
 export type TopicDirectory = ReturnType<typeof useTopicDirectory>;
