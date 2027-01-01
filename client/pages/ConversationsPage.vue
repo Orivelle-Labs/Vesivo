@@ -441,7 +441,7 @@ async function saveTask() {
 <template>
   <div class="vc vc-workspace">
     <section class="vc-list">
-      <div class="list-title" data-tauri-drag-region>
+      <div class="list-title" :data-tauri-drag-region="client.macDragRegion ?? ''">
         <h1 data-tauri-drag-region>会话</h1>
       </div>
       <label class="searchbar">
@@ -529,10 +529,10 @@ async function saveTask() {
       @delegate="x=>delegate({source:{chatId:x.chatId,focusItemId:x.itemId},context:x.title})"/>
     <section v-else class="vc-thread">
       <template v-if="active && chat">
-        <header class="detail-title" data-tauri-drag-region>
+        <header class="detail-title" :data-tauri-drag-region="client.macDragRegion ?? ''">
           <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
-          <div :key="chat.chatId" class="identity" data-tauri-drag-region>
-            <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
+          <div :key="chat.chatId" class="identity" :data-tauri-drag-region="client.macDragRegion ?? ''">
+            <div class="name" :data-tauri-drag-region="client.macDragRegion ?? ''"><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
@@ -647,7 +647,7 @@ async function saveTask() {
     </section>
   </div>
   <Modal surface :open="clearing" title="清理全部已处理会话？" @update:open="clearing=$event">
-    <header class="dlg-title"><h2 aria-hidden="true">清理全部已处理会话？</h2>
+    <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion"><h2 aria-hidden="true">清理全部已处理会话？</h2>
       <button class="cross" aria-label="关闭" @click="clearing=false"><Icon name="x"/></button>
     </header>
     <div class="vc-clear-info">

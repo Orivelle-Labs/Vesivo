@@ -129,10 +129,10 @@ async function complete() {
 </script>
 <template>
   <div class="vo" :class="{ 'vo-landing': landing }">
-    <header data-tauri-drag-region>
+    <header :data-tauri-drag-region="client.macDragRegion ?? ''">
       <div class="scene" aria-hidden="true"><LakeBirds /></div>
       <div class="hello">
-        <div class="greeting" data-tauri-drag-region>
+        <div class="greeting" :data-tauri-drag-region="client.macDragRegion ?? ''">
           <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
           <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
         </div>

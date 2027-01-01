@@ -123,7 +123,7 @@ async function confirm() {
 
 <template>
   <div class="vs-settings vx">
-    <div class="head" data-tauri-drag-region>
+    <div class="head" :data-tauri-drag-region="client.macDragRegion ?? ''">
       <h1 data-tauri-drag-region>设置</h1>
       <button class="btn diagnostics-entry" :disabled="!client.snapshot" @click="client.diagnostics={}"><Icon name="activity"/>诊断日志</button>
     </div>
@@ -184,7 +184,7 @@ async function confirm() {
   </div>
   <Modal surface :open="dialog !== null" :title="dialogInfo.title" @update:open="closeDialog">
     <div class="settings-dialog data-dialog">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">{{ dialogInfo.title }}</h2>
         <button class="cross" aria-label="关闭" :disabled="resetting" @click="closeDialog(false)"><Icon name="x"/></button>
       </header>

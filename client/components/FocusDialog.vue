@@ -90,7 +90,7 @@ async function remove(){
 <template>
   <Modal surface :open="true" :title="removing?'取消关注':'重点关注'" @update:open="emit('close')">
     <form class="focus-form" @submit.prevent="!removing && save()">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">{{removing?'取消关注？':'重点关注'}}</h2>
         <button type="button" class="cross" aria-label="关闭" @click="emit('close')"><Icon name="x"/></button>
       </header>

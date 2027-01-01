@@ -3,9 +3,10 @@
   --slot:clamp(18px,2.13vw,30px);
   --col:clamp(30px,4vw,72px);
   --row:clamp(52px,6.5vh,64px);
-  margin-inline:auto;max-width:1230px;padding:clamp(22px,3.3vh,36px) var(--pad) 24px
+  --head-gap:clamp(17px,2.45vh,25px);
+  margin-inline:auto;max-width:1230px;padding:var(--page-top) var(--pad) 24px
 }
-#vesivo-ui .vs-settings .head {display:flex;align-items:center;justify-content:space-between;margin-bottom:clamp(17px,2.45vh,25px)}
+#vesivo-ui .vs-settings .head {display:flex;align-items:center;justify-content:space-between}
 #vesivo-ui .vs-settings .hero {
   display:flex;align-items:center;position:relative;padding:0 var(--slot) 0 10px;
   min-height:clamp(95px,13.23vh,130px);isolation:isolate;border-bottom:var(--rule);
@@ -227,8 +228,7 @@
   #vesivo-ui .vs-settings .number span {font-size:12px}
 }
 @media(max-height:790px) {
-  #vesivo-ui .vx.vs-settings {--row:52px;padding-block:20px 17px}
-  #vesivo-ui .vs-settings .head {margin-bottom:15px}
+  #vesivo-ui .vx.vs-settings {--row:52px;padding-bottom:17px}
   #vesivo-ui .vs-settings .hero {min-height:89px}
   #vesivo-ui .vs-settings .layers {height:88px}
   #vesivo-ui .vs-settings .roles {padding:18px 0 20px;row-gap:14px}

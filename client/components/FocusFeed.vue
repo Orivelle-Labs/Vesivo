@@ -115,7 +115,7 @@ async function capture(x:FocusItem){
 </script>
 <template>
   <section class="vc-thread focus-feed">
-    <header class="detail-title" data-tauri-drag-region>
+    <header class="detail-title" :data-tauri-drag-region="client.macDragRegion ?? ''">
       <div class="identity"><h2 class="ellipsis">{{chatId?names.get(chatId):'全部关注'}}</h2>
         <small v-if="day">每日简报 · 当天各事项的最新进展</small>
         <small v-else-if="focus?.rules.length">{{chatId ? rule?.instruction || '综合关注' : '按重要程度排列'}}</small>
@@ -235,7 +235,7 @@ async function capture(x:FocusItem){
     </div>
     <Modal v-if="deleting" surface :open="true" title="删除这条动态？"
       @update:open="open=>{if(!open&&!busy)deleting=undefined;}">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">删除这条动态？</h2>
         <button type="button" class="cross" aria-label="关闭" :disabled="busy" @click="deleting=undefined"><Icon name="x"/></button>
       </header>

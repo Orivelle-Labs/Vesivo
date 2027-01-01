@@ -75,7 +75,7 @@ function apply() {
   <Teleport defer to="#vesivo-ui">
     <Modal surface v-model:open="open" title="应用范围">
       <section class="scope-dialog">
-        <header class="dlg-title">
+        <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
           <h2 aria-hidden="true">应用范围</h2>
           <button class="cross" aria-label="关闭" type="button" @click="open=false"><Icon name="x"/></button>
         </header>

@@ -352,7 +352,7 @@ async function confirmDialog() {
   <Modal surface :open="editing" :title="connectionTitle" @update:open="!$event && cancelEditor()">
     <Transition :css="false" @leave="leaveEditorForm">
       <form v-if="editing" class="settings-dialog" autocomplete="off" @submit.prevent="saveApi">
-        <header class="dlg-title">
+        <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
           <h2 aria-hidden="true">{{ connectionTitle }}</h2>
           <button type="button" class="cross" aria-label="关闭" :disabled="savingModel" @click="cancelEditor"><Icon name="x"/></button>
         </header>
@@ -433,7 +433,7 @@ async function confirmDialog() {
 
   <Modal surface :open="dialog !== null" :title="dialog === 'test' ? '发送测试文本' : '删除模型配置'" @update:open="closeDialog">
     <div class="settings-dialog">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">{{ dialog === 'test' ? '发送测试文本' : '删除模型配置' }}</h2>
         <button class="cross" aria-label="关闭" @click="closeDialog(false)"><Icon name="x"/></button>
       </header>

@@ -68,7 +68,7 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
     <main v-if="client.transitionRequired" class="vs-transition" aria-labelledby="transition-title" data-tauri-drag-region>
       <section>
         <img class="vs-brand-symbol" src="./assets/vesivo-mark.svg" alt="" draggable="false" />
-        <h1 id="transition-title">请先安装并打开 Vesivo 1.1.0</h1>
+        <h1 id="transition-title" :data-tauri-drag-region="client.macDragRegion">请先安装并打开 Vesivo 1.1.0</h1>
         <p>检测到旧版数据。完成数据接管后，再安装当前版本 Vesivo {{ updates.version }}。</p>
         <p>下载 1.1.0 安装包后退出当前应用。如已下载，可直接离线安装。打开 1.1.0，等到能正常查看本机数据后再升级。</p>
         <p v-if="client.error" role="alert">{{ client.error }}</p>
@@ -79,9 +79,9 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
       </section>
     </main>
     <div v-else class="vs-window" :class="{ 'vs-windows': client.isWindows, 'vs-connection-warning': client.connectionInterrupted }" :inert="launching">
-      <aside ref="sidebar" class="vs-sidebar">
+      <aside ref="sidebar" class="vs-sidebar" :data-tauri-drag-region="client.macDragRegion">
         <div v-if="!client.isWindows" class="vs-traffic" data-tauri-drag-region aria-hidden="true"></div>
-        <div class="vs-brand" data-tauri-drag-region>
+        <div class="vs-brand" :data-tauri-drag-region="client.macDragRegion ?? ''">
           <BrandMark data-tauri-drag-region :disabled="launching || client.snapshot?.runtime.sleeping"
             :observe-completions="watchCompletions" />
           <span>Vesivo</span>
@@ -111,13 +111,14 @@ onBeforeUnmount(() => { systemTheme.removeEventListener('change', applyAppearanc
         </div>
       </aside>
       <div class="vs-main">
-        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vt-content':route.name==='tasks', 'vo-content':route.name==='overview','vx-content':route.name==='memory' || route.name==='settings'}">
+        <main id="vs-content" class="vs-content" :class="{'vc-content':conversations, 'vt-content':route.name==='tasks', 'vo-content':route.name==='overview','vx-content':route.name==='memory' || route.name==='settings'}"
+          :data-tauri-drag-region="client.isWindows ? undefined : ''">
           <div v-if="!client.nativeAvailable" class="vs-inline-notice vs-native-notice" role="status"><Icon name="info" /><span>请在 Vesivo 客户端中连接飞书或查看本机数据。</span></div>
           <div v-if="client.error" class="vs-error-banner" role="alert"><Icon name="info" /><span>{{ client.error }}</span><button class="vs-text-action" type="button" @click="client.error = null">关闭</button></div>
           <div v-if="client.notice" class="vs-notice-banner" role="status"><Icon name="check" /><span>{{ client.notice }}</span><button class="vs-text-action" type="button" @click="client.notice = null">关闭</button></div>
           <RouterView :key="client.snapshot?.connection.accountAlias ?? undefined" />
         </main>
-        <footer class="vs-statusbar">
+        <footer class="vs-statusbar" :data-tauri-drag-region="client.isWindows ? undefined : ''">
           <button class="vs-version-link" type="button" aria-label="软件更新" @click="goToUpdates">
             <span class="vs-version">{{ updates.version }}</span>
             <strong v-if="route.name !== 'settings' && updates.offered">{{ updateLabel }}</strong>

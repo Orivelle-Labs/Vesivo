@@ -10,7 +10,7 @@ import { memoryListVersion } from '../memory';
 import { beforeClaim, conflictReason, recoverMutation, revisionMessage, sameLogin, type Mutation, type RevisionChecks } from '../revision';
 import { decodeCatalog, modelDisplayLabel, type ModelOption } from '../model-state';
 import * as external from '../external-state';
-import { isWindows } from '../platform';
+import { isWindows, macDragRegion } from '../platform';
 import { blocks, operationFor, type Operation, type OperationTarget } from '../operations';
 import type { DelegationSeed } from '../delegation';
 import { contactMatches, contactTitles, editableContact } from '../communication';
@@ -685,7 +685,7 @@ export const useClientStore = defineStore('client', () => {
   }
   function isPending(method: ProductMethod) { return pending.value.includes(method); }
 
-  return { snapshot, isWindows, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, delegationSeed, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
+  return { snapshot, isWindows, macDragRegion, transitionRequired, transitionAction, queue, reviewKey, replyEdits, decisionNotes, quickNoReply, confirmNoReply, replies, inReplyScope, globalRead, collecting, conversationPanel, delegationSeed, nativeAvailable, initialized, pending, busy, busyFor, reviewBusy, error, notice, clearPageFeedback, connectionOpen, showDocumentPermissions, openDocumentPermissions, diagnostics, openFeishuWindow, now,
     installingUpdate, canSyncChats, syncChats, syncingChats, chatSyncError, conversationTarget, missingFeishuPermissions,
     selectedChats, newChats, unread, recentChats, hasOlderChats, pendingApprovals, externalProfileReady, ownedFeishuProfile, feishuReady, modelReady, canRunAgent, canResumeTask, modelLabel, connectionPrompt, connectionInterrupted, connectionLabel, runtimeLabel, agentState, collectionState, apiCatalog, rememberApiCatalog, call, saveLearning, refresh, initialize, dispose, notify, isPending,
     contactNames, canEditCommunication, contactMatches };

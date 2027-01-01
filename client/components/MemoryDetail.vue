@@ -46,7 +46,7 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
 <template>
   <Modal open surface title="记忆详情" @update:open="emit('close')">
     <section class="memory-detail">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">记忆详情</h2>
         <MemoryTypeTag :type="memory.category"/>
         <button aria-label="关闭" class="cross" @click="emit('close')"><Icon name="x"/></button>

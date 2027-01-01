@@ -408,7 +408,7 @@ function caption(t:AgentTask) {
 
 <template>
   <div class="vt">
-    <div class="head" data-tauri-drag-region>
+    <div class="head" :data-tauri-drag-region="client.macDragRegion ?? ''">
       <h1 data-tauri-drag-region>任务</h1><span class="grow" data-tauri-drag-region></span>
       <label class="search"><Icon name="search"/><input ref="searchBox" v-model="search" type="search" aria-label="搜索任务和会话" placeholder="搜索任务或会话" autocomplete="off" @input="filter"></label>
       <button type="button" class="btn" :disabled="!client.snapshot?.connection.accountAlias || client.busyFor('create')" @click="stopPicking();form={}"><Icon name="plus"/>新建待办</button>
