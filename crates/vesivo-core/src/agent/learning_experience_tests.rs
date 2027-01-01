@@ -864,7 +864,7 @@ fn conversation_summary_rejects_invalid_knowledge_cases_and_nested_categories() 
         assert_eq!(result["status"], "waiting_owner", "{reply}");
         assert_eq!(
             result["reason"],
-            "模型未返回可核对的会话总结，请调整选择后重试。"
+            "模型未返回可核对的记忆建议，请调整选择后重试。"
         );
         assert_eq!(result["proposals"], json!([]));
         assert_eq!(state["learning"]["running"], false);

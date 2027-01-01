@@ -62,7 +62,7 @@ export function memoryDisabled(note:Pick<AgentMemory,'disabled'|'verification'>)
 }
 
 const sourceTypes: Record<string,string> = {
-  owner_gui:'手动记录', scheduled:'回复学习', reply_review:'回复复盘', conversation_summary:'会话总结', merged:'合并记忆',
+  owner_gui:'手动记录', scheduled:'回复学习', reply_review:'回复复盘', conversation_summary:'提炼记忆', merged:'合并记忆',
 };
 export function memorySourceLabel(origin:{chatId:string;type:string}, chats:ReadonlyMap<string,string>) {
   return (chats.get(origin.chatId) || '不可用会话')+' · '+(sourceTypes[origin.type] || '已确认记忆');

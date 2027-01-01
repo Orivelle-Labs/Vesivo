@@ -15,7 +15,7 @@ impl Operation {
             Self::DeleteMemory => ("记忆", "删除记忆"),
             Self::Learn => ("学习", "立即学习"),
             Self::Scheduled => ("学习", "定期总结"),
-            Self::Conversation => ("学习", "会话总结"),
+            Self::Conversation => ("学习", "提炼记忆"),
             Self::Extract => ("任务", "提取任务"),
             Self::Focus => ("关注", "关注分析"),
             Self::FocusRetry => ("关注", "重试关注分析"),

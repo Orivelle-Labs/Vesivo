@@ -18,7 +18,7 @@ impl Service {
             let mut job=self.new_task(&json!({"chatId":next["chatId"],"businessKey":next["key"],"title":if manual{"手动总结"}else{"定期总结"},"instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
             job["learning"] = next["learning"].clone();
             if let Some(selected) = next["learning"].get("selection") {
-                job["title"] = json!("会话总结");
+                job["title"] = json!("提炼记忆");
                 job["source"]["messageIds"] = json!(items(&selected["samples"]).iter().map(|r|&r["id"]).collect::<Vec<_>>());
             }
             self.save_task(&job)?;
