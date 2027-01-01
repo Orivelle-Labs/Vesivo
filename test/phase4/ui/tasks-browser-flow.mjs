@@ -8,6 +8,7 @@ import { delegationFlow, delegationMutation } from './delegation-browser-flow.mj
 import { delegationFeedbackFlow, feedbackMutation } from './delegation-feedback-browser-flow.mjs';
 import { completedTaskFlow } from './completed-task-flow.mjs';
 import { participationFlow } from './participation-browser-flow.mjs';
+import { taskSwipeFlow } from './task-swipe-flow.mjs';
 
 const out=resolve(process.env.VESIVO_TASK_SHOTS || '.local/task-browser');
 mkdirSync(out,{recursive:true});
@@ -80,7 +81,12 @@ function snapshot() {
   if (!work.length) delete snapshot.agent.workVersion;
   return snapshot;
 }
-let undo, held, changed, completing, conflictingTask, rejectDelete=false, next=0;
+let undo, held, changed, localHold, conflictingTask, rejectDelete=false, next=0;
+function holdLocal(action) {
+  const gate=Promise.withResolvers();
+  localHold={action,promise:gate.promise};
+  return ()=>{localHold=undefined;gate.resolve();};
+}
 const mutations=[], reads=[], faults=[];
 async function invoke({method,requestId,params:p,expectedRevision}) {
   const revision=state.revision;
@@ -111,7 +117,7 @@ async function invoke({method,requestId,params:p,expectedRevision}) {
   }
   assert.equal(expectedRevision,state.revision);
   mutations.push({method,...p});
-  if (method==='tasks.local' && p.action==='complete' && completing) await completing.promise;
+  if (method==='tasks.local' && localHold?.action===p.action) await localHold.promise;
   const receipt={};
   if (method==='tasks.deleteCompleted') {
     assert.equal(p.workVersion,state.agent.workVersion);
@@ -385,7 +391,7 @@ try {
   assert.deepEqual(mutations.at(-1).entries.map(e=>e.choice),['edit','remove','remove']);
   await undoLast();
   await el('.review-open').waitFor();
-  completing=Promise.withResolvers();
+  const finishCompletion=holdLocal('complete');
   const finishReport=button('标记完成 整理并发送项目周报');
   await finishReport.click();
   try {
@@ -393,7 +399,7 @@ try {
     assert.ok(await button('标记完成 核对会议室预订信息').isEnabled());
     await click('新建待办',el('.head'));
     await dialog.getByLabel('任务标题').fill('尚未提交的新任务');
-  } finally { completing.resolve(); completing=undefined; }
+  } finally { finishCompletion(); }
   await el('.snack').getByText(/已标记完成/).waitFor();
   assert.equal(await dialog.getByLabel('任务标题').inputValue(),'尚未提交的新任务');
   assert.equal(await nods(),0,'automatic completion and a late receipt while typing stay quiet');
@@ -589,6 +595,7 @@ try {
   assert.deepEqual(mutations.at(-1),mutations.at(-2));
   assert.deepEqual(mutations.at(-1).taskIds,['last']);
   await participationFlow({page,state,task,getWork:()=>work,at,mutations,push,el,button,click,tab,shot,heading,dialog,undoLast,search});
+  await taskSwipeFlow({page,state,task,work,at,mutations,push,el,click,tab,heading,dialog,undoLast,search,holdLocal});
   assert.deepEqual(faults,[]);
   console.log('Task workspace passed',JSON.stringify({mutations:mutations.length,reads:reads.length}));
 } catch(e) {
