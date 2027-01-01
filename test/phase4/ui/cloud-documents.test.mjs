@@ -30,6 +30,20 @@ function mount(t, name, props = {}, client = {}) {
   return { ui, html: () => renderToString(Vue.createSSRApp({ components: {Modal,ChoiceMenu,Toggle}, setup: () => ({...ui}), render })) };
 }
 
+test('agent dialog keeps delegation guidance specific to automatic delivery', async t => {
+  const client = Vue.reactive({
+    replies:{scope:'both',delivery:'review'}, conversationPanel:{kind:'agent'},
+    snapshot:{connection:{scopeGranted:[]},agent:{replySettings:{},broadcastNeedsDecision:true}},
+  });
+  const f=mount(t,'AgentDialog',{},client);
+  assert.doesNotMatch(await f.html(), /仅提到昵称|委托的首条消息|后续追问也将逐条确认/);
+  f.ui.settings.delivery='auto';
+  assert.match(await f.html(), /@所有人的消息会留在「待处理」.*已确认范围内的常规追问可自动发送/s);
+  f.ui.settings.scope='mentioned';
+  client.snapshot.agent.broadcastNeedsDecision=false;
+  assert.doesNotMatch(await f.html(), /仅提到昵称|@所有人的消息会留在「待处理」/);
+});
+
 test('agent setting is opt-in and keeps existing scope and delivery, opening permission selection only after save', async t => {
   for (const enabled of [false,true]) {
     const calls = [];

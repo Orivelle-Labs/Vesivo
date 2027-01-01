@@ -94,13 +94,12 @@ async function start() {
         <ChoiceMenu id="reply-delivery" v-model="settings.delivery" label="发送方式" icon="send" :options="[{value:'review',label:'逐条确认'},{value:'auto',label:'自动发送'}]"/>
       </div>
       <p v-if="askOnBroadcast" class="vs-field-help">群里直接 @你时自动回复。@所有人的消息会留在「待处理」，由你决定是否交给青雀。</p>
-      <p v-else-if="settings.scope!=='direct'" class="vs-field-help">群内 @我 包括 @所有人。仅提到昵称不会触发回复。</p>
       <p v-if="settings.delivery==='auto'" class="vs-field-help">
         <template v-if="autoReplyIssue || needsReactionGrant || askOnBroadcast">{{autoReplyIssue}}{{needsReactionGrant ? reactionHint : ''}}{{reactionConsent}}</template>
         <template v-else>自动回复范围内的新消息，包括图片。已有草稿和表情回应仍需确认。</template>
         需要你表态或补充事实时会先问你。你回答后，草稿仍需你确认。
       </p>
-      <p class="vs-field-help">委托的首条消息和新增联系对象都要由你确认。{{ settings.delivery==='auto' ? '已确认范围内的常规追问可自动发送。待审草稿仍需确认。' : '后续追问也将逐条确认。' }}</p>
+      <p v-if="settings.delivery==='auto'" class="vs-field-help">委托的首条消息和新增联系对象都要由你确认。已确认范围内的常规追问可自动发送。待审草稿仍需确认。</p>
       <div class="vo-cloud-option vx">
         <label for="cloud-documents">自动阅读云文档</label>
         <Toggle id="cloud-documents" label="自动阅读云文档" aria-describedby="cloud-help"
