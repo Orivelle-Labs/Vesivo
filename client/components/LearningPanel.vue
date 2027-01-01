@@ -176,7 +176,7 @@ async function save(){
 }
 </script>
 <template>
-  <div class="between head">
+  <div class="between head" :data-tauri-drag-region="client.macDragRegion">
     <h1>记忆</h1>
     <div class="btns"><button ref="configButton" class="btn" :disabled="!current" @click="edit"><Icon name="config"/>配置</button><slot/></div>
   </div>
@@ -220,7 +220,7 @@ async function save(){
   <MemoryOrganization v-if="viewing" :pairs="pairs" :ready="ready" @close="closeSuggestions"/>
   <Modal :open="open&&!viewing" surface title="学习配置" @update:open="open=$event">
     <div class="dialog-config">
-      <header class="dlg-title"><h2>学习配置</h2><button aria-label="关闭" class="cross" @click="open=false"><Icon name="x"/></button></header>
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion"><h2>学习配置</h2><button aria-label="关闭" class="cross" @click="open=false"><Icon name="x"/></button></header>
       <div class="pad config">
         <div class="switchrow">
           <div><h3>回复学习</h3>

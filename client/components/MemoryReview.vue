@@ -116,7 +116,7 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
        when the other card owns the later stacking context. -->
   <Teleport defer to="#vesivo-ui">
     <Modal v-if="current && messages.length" v-model:open="sourceOpen" title="相关依据" surface>
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">相关依据 · {{messages.length}} 条</h2>
         <button class="cross" aria-label="关闭" @click="sourceOpen=false"><Icon name="x"/></button>
       </header>

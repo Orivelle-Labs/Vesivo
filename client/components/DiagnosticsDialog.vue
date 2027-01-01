@@ -144,7 +144,7 @@ async function copy() {
 <template>
   <Modal :open="true" surface :title="title" @update:open="!$event && close()">
     <div class="vd" :class="page" ref="pane" tabindex="-1">
-      <header class="headrow">
+      <header class="headrow" :data-tauri-drag-region="client.macDragRegion">
         <Icon v-if="page==='history'" name="activity"/>
         <button v-else-if="page!=='clear'" class="glyph back" aria-label="返回" :disabled="busy" @click="go('history')"><Icon name="back"/></button>
         <h2 aria-hidden="true">{{ title }}</h2>

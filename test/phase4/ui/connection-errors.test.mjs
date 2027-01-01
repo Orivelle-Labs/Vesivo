@@ -154,7 +154,7 @@ test('an unbound grant offers only authorization or dismissal, including after a
     f.client.snapshot={...f.client.snapshot,connection:{...base,bearerRecovery,
       dpopMode:legacy?'required':undefined,diagnosticId:bearerRecovery==='single'?null:anotherId}};
     const html=await f.html();
-    assert.match(html,/<h2>飞书授权未完成<\/h2><p role="alert">请重新授权以连接飞书。<\/p>/);
+    assert.match(html,/<h2 data-tauri-drag-region="deep">飞书授权未完成<\/h2><p role="alert">请重新授权以连接飞书。<\/p>/);
     assert.match(html,/class="btn primary broad">前往飞书授权.*class="text">稍后再说<\/button>/s);
     assert.equal(html.match(/<button\b/g)?.length,3, 'close, authorize and later');
     assert.doesNotMatch(html,/应用|凭据|登录保护|设备绑定|诊断|更多选项|Bearer|DPoP|<input|<details/);

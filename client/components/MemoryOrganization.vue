@@ -174,7 +174,7 @@ function close() {
 <template>
   <Modal open surface title="记忆整理建议" @update:open="close">
     <section ref="panel" class="memory-organization">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <h2 aria-hidden="true">记忆整理建议</h2>
         <span v-if="ready && list.length" aria-live="polite">{{list.length}} 组待处理</span>
         <button class="cross" aria-label="关闭整理建议" :disabled="writing" @click="close"><Icon name="x"/></button>
