@@ -1,6 +1,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ComputedRef } from 'vue';
 import type { AgentTask, ConversationTask } from '../shared/agent';
-import type { Chat, MessageView, MethodMap } from '../shared/ipc';
+import type { Chat, ClientSnapshot, MessageView, MethodMap } from '../shared/ipc';
 import { handledConversations, handledTurn, hasNewActivity, topicReadScope } from './conversations';
 import { useClientStore } from './stores/client';
 
@@ -44,16 +44,46 @@ export function useHandledHistory(active: ComputedRef<boolean>) {
     if (!failed.value) archived.value = [...records.values()];
     loading.value = false;
   }
-  watch([active, () => client.snapshot?.connection.accountAlias, total, () => client.snapshot?.data.bodyCount, () => client.snapshot?.agent.handledRevision],
-    ([show,account,count,bodies,change], [wasVisible,previous,oldCount,oldBodies,oldChange]) => {
-      if (change === oldChange && show === wasVisible && previous === account && count === oldCount && (bodies ?? 0) >= (oldBodies ?? 0)) return;
+  const login = () => client.reviewKey('');
+  const revision = () => client.snapshot?.agent.handledRevision;
+  const writing = ref(false);
+  let archivedRevision: string | undefined;
+  async function change(params:MethodMap['tasks.handled']) {
+    if (writing.value || !client.snapshot?.connection.accountAlias) return;
+    const owner = login(), before = revision(), token = generation;
+    writing.value = true;
+    try {
+      const result = await client.call('tasks.handled',params) as ClientSnapshot | undefined;
+      const id = result?.agent?.handledRevision;
+      if (!id || id === before || id !== revision() || owner !== login()) return;
+      // A close only stamps visible turns. Undo must leave older batches closed.
+      if (token === generation && !loading.value && !failed.value && archivedRevision === before) {
+        archived.value = archived.value.map(t => {
+          if (params.action === 'undo') return t.handledClosed === params.changeId ? {...t,handledClosed:undefined} : t;
+          if (t.handledClosed || (params.action === 'close' && t.chatId !== params.chatId)) return t;
+          return {...t,handledClosed:id};
+        });
+        archivedRevision = id;
+      }
+      return id;
+    } finally {
+      writing.value = false;
+    }
+  }
+  watch([active, login, total, () => client.snapshot?.data.bodyCount, revision, writing],
+    ([show,owner,count,bodies,id,pending], [wasVisible,previous,oldCount,oldBodies]) => {
+      // A state event can precede the receipt. Wait only for a same-scope
+      // marker change, never for a logout, expired message body or changed set.
+      if (show === wasVisible && owner === previous && count === oldCount && (bodies ?? 0) >= (oldBodies ?? 0)
+          && (pending || id === archivedRevision)) return;
       generation++;
+      archivedRevision = id;
       archived.value = [];
       loading.value = failed.value = false;
-      if (show && account && count > (client.snapshot?.agent.tasks.length ?? 0)) void load();
+      if (show && client.snapshot?.connection.accountAlias && count > client.snapshot.agent.tasks.length) void load();
     }, {immediate:true});
   onBeforeUnmount(() => { generation++; });
-  return { rows, loading, failed, load };
+  return { rows, loading, failed, load, change };
 }
 
 type MessagePage = {
