@@ -882,7 +882,7 @@ try {
   const access=dialog.locator('.vc-advanced').getByText('跟随全局',{exact:true});
   assert.equal(await access.count(),2);
   await page.screenshot({path:join(work,'defaults.png')});
-  await dialog.getByText(/代理停止起草和发送回复。总结、任务和学习按原设置继续/).waitFor();
+  await dialog.getByText(/代理停止起草和发送回复。记忆提炼、任务和学习按原设置继续/).waitFor();
   await click('由我回复');
   await button('恢复代理回复').waitFor();
   assert.equal(await button('由我回复').count(),0);
@@ -1656,8 +1656,10 @@ try {
   await inline.fill('请把链接发来。');
   assert.equal(sends.length,1);
   await page.screenshot({path:join(work,'inbox.png')});
-  await click('总结会话');
+  await click('提炼记忆');
   await dialog.getByText('已选 3 条').waitFor();
+  await dialog.getByRole('heading',{name:'提炼记忆',exact:true}).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/离线预览|不调用模型|不保存数据/);
   const priorLearningCalls=commands.filter(c=>c==='agent.learnNow').length;
   const summaryTabs=dialog.getByRole('group',{name:'消息范围'});
   assert.deepEqual(await summaryTabs.getByRole('button').allTextContents(),['当前对话','查找消息']);
@@ -1669,7 +1671,7 @@ try {
   await click('查找');
   const found=dialog.getByLabel('本机查找结果');
   await found.getByText('适用范围').waitFor();
-  assert.equal(await button('生成总结').count(),0);
+  assert.equal(await button('生成记忆建议').count(),0);
   assert.deepEqual(summaryReads.at(-1),{mode:'search',query:'文档 适用范围'});
   await screenshot('history-search');
   await found.getByRole('button',{name:/查看对话/}).click();
@@ -1696,7 +1698,7 @@ try {
   assert.deepEqual(summaryReads.at(-1),{mode:'range',...period});
   await dialog.getByLabel('查找本会话历史消息').fill('文档 适用范围');
   assert.equal(await dialog.getByRole('checkbox').count(),0);
-  assert.equal(await button('生成总结').count(),0);
+  assert.equal(await button('生成记忆建议').count(),0);
   await dialog.getByLabel('查找本会话历史消息').press('Enter');
   await found.waitFor();
   assert.deepEqual(summaryReads.at(-1),{mode:'search',query:'文档 适用范围',...period});
@@ -1712,14 +1714,14 @@ try {
   await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   // A per-chat opt-out must also take effect while previewing a selection.
-  await click('总结会话');
+  await click('提炼记忆');
   await dialog.getByText('已选 3 条').waitFor();
   const restricted=structuredClone(nativeView(service.snapshot()));
   Object.assign(restricted.agent.policies.find(p=>p.chatId==='oc_group'),{enabled:false,revoked:true,inherited:false});
   await page.evaluate(s=>globalThis.pushState(s),restricted);
   await dialog.waitFor({state:'hidden'});
-  assert.ok(await button('总结会话').isDisabled());
-  assert.match(await button('总结会话').getAttribute('title'),/已单独停用处理/);
+  assert.ok(await button('提炼记忆').isDisabled());
+  assert.match(await button('提炼记忆').getAttribute('title'),/已单独停用处理/);
   assert.equal(recap,undefined);
   await page.evaluate(s=>globalThis.pushState(s),nativeView(service.snapshot()));
   await page.locator('.history .bubble').filter({hasText:'能帮我看一下文档吗？'}).last().click({button:'right'});
@@ -1730,7 +1732,7 @@ try {
   await dialog.getByText('已选 2 条').waitFor();
   assert.equal(await dialog.locator('.summary-rows strong.message-run').innerText(),'适用范围');
   await screenshot('conversation-summary');
-  await click('生成总结');
+  await click('生成记忆建议');
   const recapTabs=dialog.getByRole('group',{name:'待核对建议'});
   const recapKnowledge=recapTabs.getByRole('button',{name:'1 · 知识库'});
   const recapPreference=recapTabs.getByRole('button',{name:'2 · 个人偏好'});
@@ -1739,6 +1741,12 @@ try {
   assert.equal(await recapPreference.getAttribute('aria-pressed'),'false');
   assert.equal(await editRecap.inputValue(),'分享文档前核对适用范围。');
   const recapType=dialog.getByRole('combobox',{name:'记忆类型'});
+  const insets=await dialog.locator('.summary-caption :is(button.choose,button.memory-scope)').evaluateAll(buttons=>
+    buttons.map(button=>button.getBoundingClientRect().right-button.querySelector('svg:last-child').getBoundingClientRect().right));
+  assert.equal(insets.length,2);
+  assert.ok(insets.every(pixels=>pixels>=12),'both memory pickers need space after the chevron');
+  const kindWidth=await recapType.evaluate(button=>button.offsetWidth);
+  assert.doesNotMatch(await dialog.innerText(),/离线预览|不调用模型|不保存数据/);
   assert.equal(await recapType.innerText(),'知识库');
   assert.equal(await picker(dialog).innerText(),'仅此会话');
   assert.doesNotMatch(await dialog.innerText(),hiddenMetadata);
@@ -1746,6 +1754,8 @@ try {
   assert.deepEqual(await dialog.getByRole('option').allInnerTexts(),['知识库','个人偏好']);
   await dialog.getByRole('option',{name:'个人偏好',exact:true}).click();
   assert.equal(await recapType.innerText(),'个人偏好');
+  assert.equal(await recapType.evaluate(button=>button.offsetWidth),kindWidth,'changing memory type must not shift the scope picker');
+  assert.ok(await recapType.locator('span').evaluate(label=>label.scrollWidth<=label.clientWidth),'show the full four-character memory type');
   await chooseGlobal(dialog);
   await recapType.click();
   await dialog.getByRole('option',{name:'知识库',exact:true}).click();
@@ -1792,10 +1802,10 @@ try {
   assert.deepEqual(recapSaved[1],{memoryId:'tmp-pref',action:'confirm',category:'preference',text:'回复先说结论，接着说明理由。',scope:'global',allowedChatIds:[]});
   assert.deepEqual(recapReads,['tmp-summary','tmp-pref','tmp-pref']);
   assert.equal(commands.filter(c=>c==='agent.learnNow').length,priorLearningCalls+1);
-  await click('总结会话');
+  await click('提炼记忆');
   await dialog.getByText('已选 3 条').waitFor();
   await dialog.getByRole('checkbox').nth(1).uncheck();
-  await click('生成总结');
+  await click('生成记忆建议');
   await dialog.getByRole('status').filter({hasText:'已有相似记忆，或这段来源已被忽略或删除。'}).waitFor();
   assert.equal(await editRecap.count(),0);
   assert.equal(await dialog.getByRole('button',{name:'确认写入'}).count(),0);
@@ -1857,7 +1867,7 @@ try {
     await broadcastCard.getByText('青雀会先起草，等你确认后再发送。').waitFor();
     assert.deepEqual(await broadcastCard.getByRole('button').allInnerTexts(),['无需理会','交给青雀']);
     assert.equal(await broadcastCard.getByRole('textbox').count(),0);
-    await page.getByText('@我时自动回复，@所有人由你决定',{exact:true}).waitFor();
+    await page.getByText('@我 时自动回复，@所有人 由你决定',{exact:true}).waitFor();
     await page.locator('.history .at').filter({hasText:'@所有人'}).waitFor();
     if(version===1) await page.screenshot({path:join(work,'broadcast-choice.png'),animations:'disabled'});
     await click(label);
@@ -2803,6 +2813,33 @@ try {
   assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 144']);
   await click('撤销');
   await chat('历史会话 143').waitFor();
+  assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 143']);
+  // A diagonal trackpad gesture can cross into the next row. It still
+  // belongs to the first row and must not close or select either on its own.
+  const handledBefore=commands.filter(m=>m==='tasks.handled').length;
+  const swiped=page.locator('[data-swipe-key="oc_archive_44"]');
+  assert.ok(await swiped.evaluate(row=>{
+    const start=row.querySelector('[data-swipe-handle]');
+    const next=row.nextElementSibling.querySelector('[data-swipe-handle]');
+    return [[start,12,4],[next,23,10],[next,32,8],[next,0,6]].every(([target,deltaX,deltaY])=>
+      !target.dispatchEvent(new WheelEvent('wheel',{deltaX,deltaY,bubbles:true,cancelable:true})));
+  }));
+  await page.locator('[data-swipe-key="oc_archive_44"][data-swipe-state=open]').waitFor();
+  assert.equal(commands.filter(m=>m==='tasks.handled').length,handledBefore);
+  assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 143']);
+  // Use the visible button at its current coordinates. Locator.click retries
+  // during the width transition can scroll the row before pointerdown.
+  const actionPoint=await swiped.locator('[data-swipe-action]').evaluate(button=>{
+    const rect=button.getBoundingClientRect(), x=rect.x+rect.width/2, y=rect.y+rect.height/2;
+    return button.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
+  });
+  assert.ok(actionPoint,'the open tray must already be clickable without scrolling');
+  await page.mouse.click(actionPoint.x,actionPoint.y);
+  await swiped.waitFor({state:'detached'});
+  assert.equal(await chat('历史会话 145').count(),1);
+  assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 143']);
+  await click('撤销');
+  await swiped.waitFor();
   assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 143']);
   // Navigation while the close is pending also takes priority over undo.
   handledDelay=deferred();

@@ -39,7 +39,7 @@
 #vesivo-ui .vc .icon {color:var(--secondary);width:32px;height:32px;flex:0 0 32px}
 #vesivo-ui .vc .icon svg {height:18px;width:18px}
 
-#vesivo-ui .vc .vc-list {border-right:1px solid var(--line);background:var(--paper)}
+#vesivo-ui .vc .vc-list {position:relative;border-right:1px solid var(--line);background:var(--paper)}
 #vesivo-ui .vc .list-title {display:flex;align-items:center;justify-content:space-between;min-height:76px;padding:4px 14px 0 22px}
 #vesivo-ui .vc h1 {font-size:23px;letter-spacing:-.5px;font-weight:650;color:var(--ink)}
 #vesivo-ui .vc .plain {color:var(--secondary);font-size:13px;padding:7px 9px;font-weight:500;gap:6px}
@@ -92,6 +92,33 @@
 #vesivo-ui .vc .row-summary b {color:var(--strong);font-weight:550}
 #vesivo-ui .vc .row.chosen .row-name,#vesivo-ui .vc .row.chosen time {color:var(--strong)}
 #vesivo-ui .vc .row.chosen .row-summary {color:var(--strong)}
+#vesivo-ui .vc .vc-rows:has(.vc-swipe) {overflow-x:hidden;overflow-anchor:none;overscroll-behavior-x:contain}
+#vesivo-ui .vc .vc-swipe {
+  --swipe-pull:0px;position:relative;display:flex;width:100%;overflow:hidden;border-radius:10px;
+  touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;
+}
+#vesivo-ui .vc .vc-swipe .row {width:calc(100% - var(--swipe-pull));min-width:0;overflow:hidden;touch-action:pan-y pinch-zoom}
+#vesivo-ui .vc .vc-swipe[data-swipe-state] .row:not(.chosen) {background:var(--soft)}
+#vesivo-ui .vc .vc-swipe[data-swipe-state] .tag,#vesivo-ui .vc .vc-swipe[data-swipe-state=armed] time {display:none}
+#vesivo-ui .vc .vc-swipe .avatar-wrap {flex:none;margin-inline-start:calc(-1 * clamp(0px,1.2 * (var(--swipe-pull) - 94px),54px))}
+#vesivo-ui .vc .vc-swipe[data-swipe-state=armed] .avatar-wrap {visibility:hidden}
+#vesivo-ui .vc .vc-swipe button:focus-visible {outline-offset:-3px}
+#vesivo-ui .vc .vc-swipe [data-swipe-action] {
+  position:absolute;inset:1px 0 1px auto;width:max(0px,calc(var(--swipe-pull) - 6px));overflow:hidden;
+  display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;border-radius:10px;
+  font-size:13px;font-weight:520;line-height:18px;white-space:nowrap;color:white;background:#cb4545;
+  visibility:hidden;pointer-events:none;
+}
+#vesivo-ui .vc .vc-swipe[data-swipe-state] [data-swipe-action] {visibility:visible}
+#vesivo-ui .vc .vc-swipe[data-swipe-state=open] [data-swipe-action] {pointer-events:auto}
+#vesivo-ui .vc .vc-swipe [data-swipe-action] svg {width:20px;height:20px;stroke-width:2}
+#vesivo-ui .vc .vc-swipe [data-swipe-action]:is(:hover,:focus-visible) {background:#b83b3d}
+#vesivo-ui .vc .vc-swipe[data-swipe-state=armed] [data-swipe-action] {flex-direction:row;gap:7px;background:#bb363c}
+#vesivo-ui .vc .vc-swipe:not([data-swipe-state=armed]) .release,
+#vesivo-ui .vc .vc-swipe[data-swipe-state=armed] [data-swipe-action] span:not(.release) {display:none}
+@media(prefers-reduced-motion:no-preference) {
+  #vesivo-ui .vc .vc-swipe:not([data-swipe-state=moving],[data-swipe-state=armed]) button {transition:width 190ms var(--ease-out),background-color 150ms}
+}
 #vesivo-ui .vc .focus-groups {padding-top:8px}
 #vesivo-ui .vc .focus-groups .vs-nav-count {display:inline-block;flex:none;margin-left:auto;font-variant-numeric:tabular-nums}
 #vesivo-ui .vc .row.focus-all {min-height:53px;padding-block:9px}
@@ -121,8 +148,10 @@
 #vesivo-ui .vc .topic-link:hover:enabled {background:var(--highlight)}
 #vesivo-ui .vc-thread {container:thread/inline-size}
 @container thread (width < 570px) {
-  #vesivo-ui .vc .detail-title .vc-summary-action span {display:none}
   #vesivo-ui .vc .detail-title {gap:6px}
+}
+@container thread (width < 480px) {
+  #vesivo-ui .vc .detail-title .vc-summary-action span {display:none}
 }
 
 #vesivo-ui .vc-capture .vs-field-help {font-size:12px;overflow-wrap:anywhere}
@@ -168,7 +197,7 @@
 #vesivo-ui .summary-panel p {font-size:12px;line-height:1.65}
 #vesivo-ui .summary-panel .warning {color:var(--vs-amber)}
 #vesivo-ui .summary-panel .summary-caption {flex-wrap:wrap}
-#vesivo-ui .summary-panel .summary-caption .choose {width:104px;padding-inline:11px}
+#vesivo-ui .summary-panel .summary-caption .choose {min-width:calc(4em + 60px)}
 #vesivo-ui .summary-panel textarea {min-height:180px;height:28dvh;padding:14px 16px;resize:vertical;font-size:14px;line-height:1.85}
 #vesivo-ui .summary-panel summary {color:var(--blue)}
 #vesivo-ui .summary-panel details[open] summary {margin-bottom:8px}
@@ -176,6 +205,8 @@
 #vesivo-ui .summary-wait .ic {color:var(--blue);width:30px;height:30px}
 #vesivo-ui .summary-panel footer {border-top:1px solid var(--line);padding-top:16px;color:var(--secondary)}
 #vesivo-ui .summary-panel footer :is(.choose,.vs-button,.memory-scope) {width:auto;height:35px;font-size:13px;padding-inline:14px;border-radius:8px}
+#vesivo-ui .summary-panel .summary-caption :is(button.choose,button.memory-scope) {gap:10px;padding-inline:14px 16px}
+#vesivo-ui .summary-panel .summary-caption :is(button.choose,button.memory-scope)>.ic:last-child {flex:none;width:15px;height:15px}
 
 #vesivo-ui .vc .history {flex:1;padding:0 var(--g) 20px;display:flex;flex-direction:column;gap:22px}
 #vesivo-ui .vc .date {text-align:center;font-size:12px;color:var(--muted);font-weight:400;display:flex;align-items:center;justify-content:center;gap:12px;margin-top:23px}
@@ -259,6 +290,14 @@
 #vesivo-ui .vc-undo svg {color:var(--green);width:17px;height:17px;flex:none}
 #vesivo-ui .vc-undo span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #vesivo-ui .vc-undo button {flex:none;margin-left:10px;color:var(--blue);font-weight:600;cursor:pointer}
+#vesivo-ui .vc .vc-list:has(.vc-undo.inline) .list-foot {visibility:hidden}
+#vesivo-ui .vc .vc-undo.inline {
+  position:absolute;inset:auto 11px 6px;transform:none;z-index:2;height:41px;gap:7px;padding:0 9px 0 12px;
+  border:0;border-radius:9px;background:var(--soft);font-size:13px;box-shadow:none;animation:none;
+}
+#vesivo-ui .vc .vc-undo.inline button {display:flex;align-items:center;gap:4px;margin-left:auto;padding:0 6px;border-radius:6px;min-height:30px}
+#vesivo-ui .vc .vc-undo.inline button:hover {background:var(--tint)}
+#vesivo-ui .vc .vc-undo.inline button svg {color:inherit;width:15px;height:15px}
 #vesivo-ui .vc .done .result {overflow-wrap:anywhere;max-height:5.8em;overflow:auto}
 #vesivo-ui .vc .empty-detail {max-width:34em;line-height:1.75;text-wrap:pretty}
 #vesivo-ui .vc .empty-detail p {margin:0}

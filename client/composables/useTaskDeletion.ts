@@ -56,9 +56,9 @@ export function useTaskDeletion(
     deletion.value=undefined;
     deleting.value=false;
   }
-  function askDelete(mode:'single'|'batch'|'all', row?:TaskRow) {
+  function askDelete(mode:'single'|'batch'|'all', taskId?:string) {
     if (blocked.value || version.value==null || deletion.value || (mode==='all' && search.value.trim())) return;
-    const targets=mode==='all' ? rows.value : mode==='batch' ? picked.value : rows.value.filter(r=>r.task.taskId===row?.task.taskId);
+    const targets=mode==='all' ? rows.value : mode==='batch' ? picked.value : rows.value.filter(r=>r.task.taskId===taskId);
     if (!targets.length) return;
     failure.value='';
     deletion.value={rows:targets,all:mode==='all',workVersion:version.value,login:client.reviewKey('')};

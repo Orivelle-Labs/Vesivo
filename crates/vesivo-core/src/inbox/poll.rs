@@ -222,7 +222,12 @@ impl Window<'_> {
                 let Some(q) = self.fetch_quote(service, &old, since)? else {
                     return fail("permission", "飞书未返回当前读取范围内的引用原文。");
                 };
-                service.current_store()?.cache_quote(self.chat, &q)?;
+                let store = service.current_store()?;
+                let tx = store.db.unchecked_transaction()?;
+                if store.cache_quote(self.chat, &q)? {
+                    store.count_additions(service.now(), 0, 1)?;
+                }
+                tx.commit()?;
                 service.db.execute(
                     "UPDATE runs SET status='complete',completed_ms=? WHERE run_id=?",
                     params![service.now(), self.id],
@@ -255,17 +260,23 @@ impl Window<'_> {
         if display::missing_details(m) {
             return fail("unsupported", "飞书未返回可展示的消息内容。");
         }
+        let had_body = data::has_body(&old);
         for field in ["richText", "mentionRefs", "imageKeys", "cloudLinks"] {
             if let Some(value) = m.get(field) {
                 old[field] = value.clone();
             }
         }
         let store = service.current_store()?;
+        let tx = store.db.unchecked_transaction()?;
         if store.db.execute("UPDATE messages SET message_json=? WHERE account_key=? AND chat_id=? AND message_id=?
             AND NOT coalesce(json_extract(message_json,'$.bodyDeleted'),0) AND NOT coalesce(json_extract(message_json,'$.deleted'),0)",
             params![old.to_string(),self.account,self.chat,s(&old["messageId"])])? != 1 {
             return Err(safe_error("storage"));
         }
+        if !had_body && data::has_body(&old) {
+            store.count_additions(service.now(), 0, 1)?;
+        }
+        tx.commit()?;
         service.db.execute(
             "UPDATE runs SET status='complete',messages=1,completed_ms=? WHERE run_id=?",
             params![service.now(), self.id],

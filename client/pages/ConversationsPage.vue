@@ -9,6 +9,7 @@ import ConversationReview from '../components/ConversationReview.vue';
 import TopicMark from '../components/TopicMark.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
+import ConversationListRow from '../components/ConversationListRow.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
@@ -18,6 +19,7 @@ import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
+import { useRowSwipe } from '../composables/useRowSwipe';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import TopicIndex from '../components/TopicIndex.vue';
 import { useTopicDirectory } from '../composables/useTopicDirectory';
@@ -52,6 +54,10 @@ const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
 const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords,change:applyHandled} = useHandledHistory(computed(() => tab.value==='已处理'));
 const clearing = ref(false);
+const closingRow = ref('');
+const animateRows = computed(() => inbox.value ||
+  tab.value==='已处理' && !!closingRow.value && !done.value.some(r=>r.chatId===closingRow.value));
+const swipe = useRowSwipe(computed(() => tab.value==='已处理' ? list.value : undefined),closeFromList);
 let navigation = 0;
 const undo = ref<{changeId:string;message:string;key:string;top:number;navigation:number}>();
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
@@ -63,7 +69,7 @@ async function changeHandled(params:MethodMap['tasks.handled']) {
   if(client.busyFor('handled') || params.action==='clear' && (!clearing.value || keyword.value || recordsFailed.value || loadingRecords.value)) return;
   const key = active.value?.key ?? '';
   const visit = navigation, top = list.value?.scrollTop ?? 0;
-  const name = chat.value?.name;
+  const name = params.action==='close' ? names.value.get(params.chatId)?.name : undefined;
   const restore = undo.value;
   // Removing the last row can clamp the scroll offset to the new bottom.
   const atRemoval = params.action==='undo' && restore && list.value &&
@@ -84,8 +90,18 @@ async function changeHandled(params:MethodMap['tasks.handled']) {
   }
   dismissUndo();
   undo.value={changeId,key,top,navigation:visit,
-    message:params.action==='clear'?'已清理全部会话':name?'已关闭会话「'+name+'」':'已关闭会话'};
+    message:params.action==='clear'?'已清理全部会话':name?'已关闭「'+name+'」':'已关闭会话'};
   undoTimer=setTimeout(dismissUndo,8000);
+}
+async function closeFromList(chatId:string) {
+  if (tab.value!=='已处理' || closingRow.value || client.busyFor('handled') || !rows.value.some(r=>r.chatId===chatId)) return;
+  closingRow.value=chatId;
+  try {
+    await changeHandled({action:'close',chatId});
+    await nextTick();
+  } finally {
+    closingRow.value='';
+  }
 }
 const counts = computed<Record<ConversationTab,number>>(() => ({
   '待处理':client.queue.count, '关注':focus.value?.count ?? 0, '已处理':0,
@@ -98,6 +114,7 @@ const tabHint: Partial<Record<ConversationTab,string>> = {
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
 watch([() => client.snapshot?.connection.accountAlias,() => client.snapshot?.connection.sessionId], () => {
+  swipe.reset();
   dismissUndo(); clearing.value=false;
   query.value='';
   focusGroup.value=''; configure.value=undefined;
@@ -237,9 +254,9 @@ const subtitle = computed(() => {
   if (reviewing.value && task.value?.humanHandling) return '本轮不会自动发送';
   const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
   if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
-  if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
-  if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
-  return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
+  if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我 时自动回复，@所有人 由你决定';
+  if (client.replies.delivery === 'auto') return group.value ? '@我 或 @所有人 时自动回复' : '自动发送';
+  return group.value ? '@我 或 @所有人 时起草' : '发送前逐条确认';
 });
 const collectingAllowed = computed(() => !!client.globalRead);
 const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : loadingRecords.value ? '正在加载处理记录…' : recordsFailed.value ? '处理记录未加载完整' : keyword.value ? '未找到会话'
@@ -298,18 +315,20 @@ function openRow(key:string) {
   });
 }
 function leaveActivity(element: Element) {
-  if (!inbox.value) return;
-  const row = element as HTMLButtonElement;
+  if (!animateRows.value) return;
+  const row = element as HTMLElement;
   // Preserve the outgoing row's position as the other rows move up. It is
   // no longer a target for clicks, accessibility or arrow-key navigation.
   row.style.setProperty('--row-top', row.offsetTop + 'px');
   row.inert = true;
   row.classList.remove('chosen');
+  row.querySelector('.chosen')?.classList.remove('chosen');
 }
 watch(() => client.queue.count, (count, old) => {
   if (count && !old && !manualTab && !keyword.value && !opened.value) tab.value = '待处理';
 });
 watch([tab, keyword], () => {
+  swipe.reset();
   navigation++;
   if (!inbox.value || !chat.value?.muted) opened.value = '';
   limit.value = 40;
@@ -374,7 +393,7 @@ const summaryAnchor = computed(() => summaryCandidate(source.value) ? source.val
 const summaryBlock = computed(() => {
   const c = chat.value, state = client.snapshot;
   if (!state || !client.feishuReady) return '请先核对飞书连接';
-  if (!client.modelReady) return '请先连接总结使用的模型';
+  if (!client.modelReady) return '请先连接提炼记忆使用的模型';
   if (state.runtime.paused || state.runtime.sleeping) return '请先恢复活动';
   if (c?.paused) return '请先恢复此会话';
   if (!c?.selected || c.decision !== 'allowed' || c.readMode === 'off' || !c.actions.read_context
@@ -383,7 +402,7 @@ const summaryBlock = computed(() => {
   const rule = state.agent.policies.find(p => p.chatId === c.chatId);
   if (rule && !rule.inherited && (rule.revoked || !rule.enabled || !rule.modelConsent || rule.readBlocked))
     return '此会话已单独停用处理，请先在会话设置中核对';
-  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的消息';
+  if (thread.value && !summaryAnchor.value) return '当前话题暂无可用于提炼记忆的消息';
   return '';
 });
 const canSummarize = computed(() => !summaryBlock.value);
@@ -465,9 +484,11 @@ async function saveTask() {
             <Icon v-if="section.icon" :name="section.icon"/>{{section.title}}<span class="digit">{{section.rows.length}}</span>
             <button v-if="tab==='已处理'&&!keyword" class="plain manage clear" :disabled="client.busyFor('handled')||loadingRecords||recordsFailed" @click="clearing=true">清理全部</button>
           </h3>
-          <TransitionGroup v-if="!section.collapsible || !collapsed" tag="div" :name="inbox?'vc-activity':'vc-static'" :css="inbox" class="vc-items"
+          <TransitionGroup v-if="!section.collapsible || !collapsed" tag="div" :name="animateRows?'vc-activity':'vc-static'" :css="animateRows" class="vc-items"
             :role="section.title ? undefined : 'group'" :aria-label="section.title ? undefined : '待处理会话 '+section.rows.length" @before-leave="leaveActivity">
-            <button v-for="r in section.rows.slice(0,visibleLimit)" :key="r.key" class="row" :class="{chosen:r.key===activeRow?.key}" :aria-pressed="r.key===activeRow?.key" @click="openRow(r.key)">
+            <ConversationListRow v-for="r in section.rows.slice(0,visibleLimit)" :key="r.key"
+              :handled-chat-id="tab==='已处理'?r.chatId:undefined" :name="names.get(r.chatId)?.name"
+              :chosen="r.key===activeRow?.key" :busy="client.busyFor('handled')" @open="openRow(r.key)" @close="closeFromList(r.chatId)">
               <span class="avatar-wrap">
                 <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
                 <Transition name="vc-badge">
@@ -483,7 +504,7 @@ async function saveTask() {
                 </span>
                 <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview single-line :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
               </span>
-            </button>
+            </ConversationListRow>
           </TransitionGroup>
           <button v-if="section.rows.length>visibleLimit && (!section.collapsible || !collapsed)" class="plain" @click="limit=visibleLimit+40">显示更多</button>
         </template>
@@ -497,6 +518,12 @@ async function saveTask() {
         </button>
       </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
+      <div v-if="undo" class="vc-undo" :class="{inline:tab==='已处理'}" role="status">
+        <Icon name="check"/><span :title="undo.message">{{undo.message}}</span>
+        <button :disabled="client.busyFor('handled')" @click="changeHandled({action:'undo',changeId:undo.changeId})">
+          <Icon v-if="tab==='已处理'" name="undo"/>撤销
+        </button>
+      </div>
     </section>
     <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply"
       @delegate="x=>delegate({source:{chatId:x.chatId,focusItemId:x.itemId},context:x.title})"/>
@@ -509,7 +536,7 @@ async function saveTask() {
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
-            :title="summaryBlock || '从会话中提炼记忆'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
+            :title="summaryBlock || '从会话中提炼记忆'" aria-label="提炼记忆" @click="summarize()"><Icon name="wand"/><span>提炼记忆</span></button>
           <button v-if="group && chat.selected" class="plain group-action" :title="focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'" @click="configure=chat.chatId"><Icon name="follow"/><span>{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</span></button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/><span>加入任务</span></button>
           <button v-else-if="onTarget && task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/><span>加入任务</span></button>
@@ -554,7 +581,7 @@ async function saveTask() {
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
                   <span v-if="m.mentionBackfill" class="caught" title="通过 @我专项收信补入，已按消息去重"><Icon name="inbox"/>专项补收</span>
                   <span v-if="m.baseline" class="tag">历史消息</span>
-                  <button v-if="canSummarize && summaryCandidate(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
+                  <button v-if="canSummarize && summaryCandidate(m)" class="vc-bookmark" title="从这条消息和上下文提炼记忆" aria-label="从此消息提炼记忆" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="activeBusy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <button v-if="directory.available && !thread && m.threadId" type="button" class="topic-link" :disabled="activeBusy"
@@ -618,10 +645,6 @@ async function saveTask() {
         <button v-if="tab==='待处理' && client.feishuReady && !collectingAllowed" class="primary" @click="client.conversationPanel={kind:'inbox'}">开启自动收信</button>
       </div>
     </section>
-  </div>
-  <div v-if="undo" class="vc-undo" role="status">
-    <Icon name="check"/><span>{{undo.message}}</span>
-    <button :disabled="client.busyFor('handled')" @click="changeHandled({action:'undo',changeId:undo.changeId})">撤销</button>
   </div>
   <Modal surface :open="clearing" title="清理全部已处理会话？" @update:open="clearing=$event">
     <header class="dlg-title"><h2 aria-hidden="true">清理全部已处理会话？</h2>

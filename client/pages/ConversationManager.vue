@@ -295,7 +295,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
                     <button :class="{selected:process}" :aria-pressed="process" @click="process=true">起草</button>
                     <button :class="{selected:!process}" :aria-pressed="!process" @click="process=false">仅收集</button>
                   </div>
-                  <b v-else>{{ configured ? selectedChat.chatType==='group' ? '@我或 @所有人时起草' : '收到私聊后起草' : '仅收集' }}</b>
+                  <b v-else>{{ configured ? selectedChat.chatType==='group' ? '@我 或 @所有人 时起草' : '收到私聊后起草' : '仅收集' }}</b>
                 </div>
                 <div v-if="configured" class="line"><span>发送</span><b>{{ client.replies.delivery === 'auto' ? '自动发送' : '逐条确认' }}</b></div>
               </template>
@@ -371,7 +371,7 @@ async function readWindow(grant: ReadGrant, chatId: string) {
         </div>
         </template>
       <div v-if="selectedChat.selected && selectedPolicy" class="vs-detail-footer">
-        <span class="vs-field-help"><Icon name="hand" />接管后，代理停止起草和发送回复。{{selectedChat.chatType==='group'?'关注、':''}}总结、任务和学习按原设置继续。</span>
+        <span class="vs-field-help"><Icon name="hand" />接管后，代理停止起草和发送回复。{{selectedChat.chatType==='group'?'关注、':''}}记忆提炼、任务和学习按原设置继续。</span>
         <div class="vs-inline-actions">
           <button v-if="!ownerReplies" class="vs-button" type="button" :disabled="busy" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: true })"><Icon name="hand" />由我回复</button>
           <button v-if="ownerReplies" class="vs-button" type="button" :disabled="busy || !client.canRunAgent" @click="client.call('agent.takeover', { chatId: selectedChat.chatId, takenOver: false })"><Icon name="play" />恢复代理回复</button>

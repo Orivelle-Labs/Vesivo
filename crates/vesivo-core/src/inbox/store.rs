@@ -125,6 +125,7 @@ impl Store {
         if tx.exists("SELECT 1 FROM message_quotes WHERE account_key<>?", [key])? {
             return Err(invalid_store());
         }
+        Self::init_counters(&tx, key, now)?;
         if backfill {
             Self::count_incoming(&tx, key, s(&binding["userOpenId"]), i64::MIN)?;
         } else if tx.exists("SELECT 1 FROM inbox_traffic WHERE account_key<>?", [key])? {
@@ -184,6 +185,7 @@ impl Store {
             return fail("conflict", "消息读取窗口与当前基线不一致。");
         }
         let mut inserted = HashSet::new();
+        let mut new_bodies = 0;
         let mut duplicate_count = n(&summary["duplicateCount"]);
         let mut latencies = Vec::new();
         let mut first_row = None;
@@ -281,6 +283,14 @@ impl Store {
                     return Err(safe_error("protocol"));
                 }
                 let row = removed.unwrap_or(message);
+                // A reply can first arrive as a quote. Promoting it to
+                // ordinary history must not count the same saved body twice.
+                if !yes(&message["deleted"])
+                    && data::has_body(row)
+                    && !cached.as_ref().is_some_and(data::has_body)
+                {
+                    new_bodies += 1;
+                }
                 save.execute(params![
                     self.key,
                     mid,
@@ -305,8 +315,9 @@ impl Store {
             }
         }
         for quote in quotes {
-            self.cache_quote(id, quote)?;
+            new_bodies += i64::from(self.cache_quote(id, quote)?);
         }
+        self.count_additions(now, inserted.len() as i64, new_bodies)?;
         // A full window may contain only duplicates. Release deferred mentions
         // with its transaction, never on a partial page or an invisible thread.
         if !baseline && chat["chatType"] == "group" && !yes(&summary["mentionBackfill"]) {

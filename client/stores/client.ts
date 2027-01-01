@@ -368,7 +368,7 @@ export const useClientStore = defineStore('client', () => {
       ? {...params,memoryVersion:before.data.memoryVersion} : params;
     const listSection = method === 'memory.list' && 'section' in params ? params.section : undefined;
     const listVersion = method === 'memory.list' ? memoryListVersion(before, listSection) : undefined;
-    const accountBound = communication || /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
+    const accountBound = communication || method === 'data.resetCounts' || /^(reading\.|chats\.|agent\.|tasks\.|memory\.|approvals\.|documents\.)/.test(method);
     // These queries rerun on every collector revision. They have their own
     // loading state and must not disable a dialog or clear a save error.
     const background = (readsOnly && (method !== 'snapshot' || !!before)) || method === 'chats.markRead' || !!discovery;
