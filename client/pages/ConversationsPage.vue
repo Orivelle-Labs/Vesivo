@@ -50,9 +50,10 @@ const inbox = computed(() => tab.value === '待处理' && !keyword.value);
 const collapsed = ref(false), issueKey = ref('');
 const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
-const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords} = useHandledHistory(computed(() => tab.value==='已处理'));
+const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords,change:applyHandled} = useHandledHistory(computed(() => tab.value==='已处理'));
 const clearing = ref(false);
-const undo = ref<{changeId:string;message:string;key:string}>();
+let navigation = 0;
+const undo = ref<{changeId:string;message:string;key:string;top:number;navigation:number}>();
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
 function dismissUndo() { clearTimeout(undoTimer); undo.value=undefined; }
 onBeforeUnmount(dismissUndo);
@@ -60,21 +61,30 @@ const handledList = computed(()=>done.value.map(r=>[r.chatId,r.task?.taskId,r.ti
 watch([handledList,tab,keyword,loadingRecords],()=>{ clearing.value=false; });
 async function changeHandled(params:MethodMap['tasks.handled']) {
   if(client.busyFor('handled') || params.action==='clear' && (!clearing.value || keyword.value || recordsFailed.value || loadingRecords.value)) return;
-  const account = client.snapshot?.connection.accountAlias;
-  const before = client.snapshot?.agent.handledRevision;
   const key = active.value?.key ?? '';
+  const visit = navigation, top = list.value?.scrollTop ?? 0;
   const name = chat.value?.name;
-  const result = await client.call('tasks.handled',params);
-  const changeId = client.snapshot?.agent.handledRevision;
-  if(!result || !account || client.snapshot?.connection.accountAlias!==account || !changeId || changeId===before) return;
+  const restore = undo.value;
+  // Removing the last row can clamp the scroll offset to the new bottom.
+  const atRemoval = params.action==='undo' && restore && list.value &&
+    Math.abs(top - Math.min(restore.top,list.value.scrollHeight - list.value.clientHeight)) < 1;
+  const changeId = await applyHandled(params);
+  if(!changeId) return;
   clearing.value=false;
   if(params.action==='undo') {
-    chosen.value=undo.value?.key ?? '';
+    // An explicit move during either request always wins over undo.
+    if (atRemoval && restore && restore.navigation===navigation && list.value
+        && (list.value.scrollTop===top || list.value.scrollTop===restore.top)
+        && rows.value.some(r=>r.key===restore.key)) {
+      chosen.value=restore.key;
+      list.value.scrollTop=restore.top;
+    }
     dismissUndo();
     return;
   }
   dismissUndo();
-  undo.value={changeId,key,message:params.action==='clear'?'已清理全部会话':name?'已关闭会话「'+name+'」':'已关闭会话'};
+  undo.value={changeId,key,top,navigation:visit,
+    message:params.action==='clear'?'已清理全部会话':name?'已关闭会话「'+name+'」':'已关闭会话'};
   undoTimer=setTimeout(dismissUndo,8000);
 }
 const counts = computed<Record<ConversationTab,number>>(() => ({
@@ -114,6 +124,13 @@ const visibleLimit = computed(() => inbox.value && chosen.value
   ? Math.max(limit.value, ...groups.value.map(section=>section.rows.findIndex(r=>r.key===chosen.value)+1))
   : limit.value);
 const rows = computed(() => groups.value.flatMap(group => group.collapsible && collapsed.value ? [] : group.rows.slice(0,visibleLimit.value)));
+// Choose the row sliding into the vacated slot before the detail view can
+// fall back to the first chat. The last row has only a previous neighbour.
+watch([() => tab.value==='已处理' ? rows.value : undefined, keyword], ([next,term],[previous,oldTerm]) => {
+  if (!previous || !next?.length || term!==oldTerm || !chosen.value || next.some(r=>r.key===chosen.value)) return;
+  const index = previous.findIndex(r=>r.key===chosen.value);
+  if (index>=0) chosen.value=next[Math.min(index,next.length-1)].key;
+}, {flush:'sync'});
 // Only an explicit click can keep a muted search result open. Resolve it
 // from the live selection so removing the group also removes its details.
 const activeRow = computed(() => {
@@ -267,6 +284,7 @@ watch(() => client.conversationTarget, target => {
   }
 }, { immediate: true });
 function openRow(key:string) {
+  navigation++;
   directory.close();
   opened.value = chosen.value = key;
   nextTick(() => {
@@ -292,6 +310,7 @@ watch(() => client.queue.count, (count, old) => {
   if (count && !old && !manualTab && !keyword.value && !opened.value) tab.value = '待处理';
 });
 watch([tab, keyword], () => {
+  navigation++;
   if (!inbox.value || !chat.value?.muted) opened.value = '';
   limit.value = 40;
   if (list.value) list.value.scrollTop = 0;
@@ -301,6 +320,8 @@ watch(() => activeRow.value?.key, key => {
   showRecords.value = false;
   if (key !== opened.value) opened.value = '';
   chosen.value = key || '';
+  // Only explicit clicks and keyboard navigation should reveal a handled row.
+  if (tab.value==='已处理' && key!==opened.value) return;
   nextTick(() => list.value?.querySelector('.chosen')?.scrollIntoView({block:'nearest'}));
 }, {immediate:true});
 

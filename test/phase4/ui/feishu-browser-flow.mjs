@@ -99,7 +99,7 @@ let events = Promise.resolve();
 const fixtureModel = { protocol: 'openai-responses', ready: true, keyConfigured: true, model: 'fixture', fingerprint: 'a'.repeat(64) };
 // The historical JS service is sealed. Simulate the native display projection.
 // Rust store tests cover persistence, account binding and pagination.
-let handledRevision;
+let handledRevision, handledDelay;
 let reviewVersions;
 let weeklySettings;
 let organizationCase;
@@ -457,6 +457,7 @@ try {
     }
     if (request.method==='tasks.handled') {
       const {action,changeId,chatId}=request.params;
+      if (handledDelay) await handledDelay.promise;
       assert.equal(request.expectedRevision,service.revision);
       if(action==='undo') assert.equal(changeId,handledRevision);
       handledRevision=randomUUID();
@@ -2773,6 +2774,9 @@ try {
   assert.equal(service.globalRead(),null);assert.deepEqual(faults, []);
   // Even with an unrelated full page of newer tasks, the older handled
   // conversations and their per-turn detail remain accessible.
+  for(let n=0;n<52;n++)service.agent.storage.saveTask({...turns[0],taskId:'archive-'+n,
+    chatId:'oc_archive_'+n,businessKey:'inbox:archive-'+n,status:'completed',updatedAtMs:clock-86_400_000-n,
+    incoming:'历史会话 '+(100+n)});
   for(let n=0;n<101;n++)service.agent.storage.saveTask({...turns[0],taskId:'work-'+n,
     localOnly:true,status:'completed',businessKey:'local:work-'+n});
   service.changed();await events;
@@ -2785,6 +2789,49 @@ try {
   assert.equal(await dialog.locator('.vc-records button').count(),turns.length);
   await dialog.getByRole('button',{name:'关闭'}).click();await dialog.waitFor({state:'hidden'});
   assert.equal(commands.filter(m=>m==='tasks.list').length,2);
+  await click('显示更多');
+  const locationOfChat = () => page.locator('.vc-rows').evaluate(list => {
+    const row=list.querySelector('.chosen');
+    return [list.scrollTop,row?.getBoundingClientRect().top,row?.querySelector('.row-summary')?.textContent];
+  });
+  await chat('历史会话 143').evaluate(row=>row.scrollIntoView({block:'center'}));
+  await chat('历史会话 143').click();
+  const [scroll,top]=await locationOfChat();
+  assert.ok(scroll>2000);
+  await click('关闭会话');
+  await chat('历史会话 143').waitFor({state:'detached'});
+  assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 144']);
+  await click('撤销');
+  await chat('历史会话 143').waitFor();
+  assert.deepEqual(await locationOfChat(),[scroll,top,'历史会话 143']);
+  // Navigation while the close is pending also takes priority over undo.
+  handledDelay=deferred();
+  await click('关闭会话');
+  await chat('历史会话 142').click();
+  const userPosition=await locationOfChat();
+  handledDelay.resolve();handledDelay=undefined;
+  await chat('历史会话 143').waitFor({state:'detached'});
+  await click('撤销');
+  await chat('历史会话 143').waitFor();
+  assert.deepEqual(await locationOfChat(),userPosition);
+  await chat('历史会话 143').click();
+  // Browsing elsewhere in the list does not change the chat in the detail pane.
+  await page.locator('.vc-rows').evaluate(list=>{list.scrollTop=400;});
+  await click('关闭会话');
+  await chat('历史会话 143').waitFor({state:'detached'});
+  assert.equal((await locationOfChat())[0],400);
+  await click('撤销');
+  await chat('历史会话 143').waitFor();
+  assert.equal((await locationOfChat())[0],400);
+  await chat('历史会话 151').click();
+  await click('关闭会话');
+  await chat('历史会话 151').waitFor({state:'detached'});
+  assert.equal((await locationOfChat())[2],'历史会话 150');
+  await click('撤销');
+  await chat('历史会话 151').waitFor();
+  assert.equal((await locationOfChat())[2],'历史会话 151');
+  assert.equal(commands.filter(m=>m==='tasks.list').length,2,'close and undo reuse the loaded archive');
+  await chat('林悦').click();
   await click('清理全部');
   await dialog.getByText(/聊天消息、处理记录和待处理事项都会保留/).waitFor();
   await screenshot('clear-handled');
