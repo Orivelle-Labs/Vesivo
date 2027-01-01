@@ -1110,6 +1110,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
         }
+        "data.resetCounts" => {
+            let p: Confirm = decode(&r.params)?;
+            ensure(p.confirm == "RESET_DATA_COUNTS")?;
+        }
         "data.clearConfiguration" | "data.eraseAll" => {
             let p: Confirm = decode(&r.params)?;
             ensure(
@@ -1447,6 +1451,20 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn counter_reset_requires_confirmation_and_revision() {
+        let mut r = request("data.resetCounts", json!({"confirm":"RESET_DATA_COUNTS"}));
+        assert!(validate_request(&r).is_ok());
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+        for params in [
+            json!({}),
+            json!({"confirm":"ERASE_ALL_LOCAL_DATA"}),
+            json!({"confirm":"RESET_DATA_COUNTS","account":"other"}),
+        ] {
+            assert!(validate_request(&request("data.resetCounts", params)).is_err());
         }
     }
     #[test]

@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS operations (
   platform_message_id TEXT, last_result_json TEXT, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
   PRIMARY KEY(account_key, operation_id), UNIQUE(account_key, approval_id), UNIQUE(account_key, uuid));
 CREATE INDEX IF NOT EXISTS operations_platform_id ON operations(account_key,platform_message_id);
+-- The settings counters are independent of retained records and send receipts.
+CREATE TABLE IF NOT EXISTS data_counters (
+  account_key TEXT PRIMARY KEY, reset_at_ms INTEGER, prior_operations INTEGER NOT NULL,
+  messages INTEGER NOT NULL, bodies INTEGER NOT NULL, month_ms INTEGER NOT NULL,
+  month_messages INTEGER NOT NULL, month_bodies INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, account_key TEXT NOT NULL, chat_id TEXT NOT NULL,
   summary_json TEXT NOT NULL);

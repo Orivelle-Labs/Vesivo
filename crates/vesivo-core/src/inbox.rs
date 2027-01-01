@@ -153,6 +153,12 @@ impl Service {
             "data.messages" => return self.message_page(p),
             "data.topics" => return self.topic_page(p),
             "data.operations" => return self.operation_page(p),
+            "data.resetCounts" => {
+                if p["confirm"] != "RESET_DATA_COUNTS" {
+                    return fail("permission", "请明确确认重置当前账号的所有数据计数。");
+                }
+                self.reset_data_counts()?;
+            }
             "data.deleteBodies" => self.cleanup_data(false, false)?,
             "data.clearConfiguration" | "data.eraseAll" => {
                 let erase = method == "data.eraseAll";

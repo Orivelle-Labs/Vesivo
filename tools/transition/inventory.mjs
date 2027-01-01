@@ -17,7 +17,7 @@ const core='crates/vesivo-core/src/',worker='crates/vesivo-worker/src/';
 const groups=[
   ['协议','contracts.js client/schema.mjs','lib.rs request.rs contract.json','regression::'],
   ['进程','client/worker.mjs client/native-credentials.mjs client/native-model.mjs','@main.rs ^worker.rs ^external_runtime.rs','worker::tests, transition_tests'],
-  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs inbox/retention.rs agent/storage.rs agent/retention.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests'],
+  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs inbox/retention.rs inbox/data/counts.rs agent/storage.rs agent/retention.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, inbox::tests::counts, updates::install::cleanup::tests'],
   ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
   ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
   ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs inbox/data/topics.rs inbox/data/visible.sql inbox/data/directory.sql inbox/data/thread.sql','regression::, inbox::tests, inbox::tests::topic_pages'],
@@ -52,6 +52,7 @@ const rustFields={...b.contract.fields,
   'reading.mentions':['enabled'],
   'data.messages':[...b.contract.fields['data.messages'],'summary','threadId','query','hitIndex','anchorMessageId'],
   'data.topics':['chatId','filter','query','offset','limit','threadId'],
+  'data.resetCounts':['confirm'],
   'agent.learnNow':[...b.contract.fields['agent.learnNow'],'selection'],
   'agent.learning':[...b.contract.fields['agent.learning'],'weekly','weeklyHour','includeImages'],
   'agent.replies':[...b.contract.fields['agent.replies'],'cloudDocuments'],
@@ -79,7 +80,7 @@ for(const path of [...b.modules,'config/phase3-assets.json']) {
 }
 for(const g of groups)for(const path of g.implementation)assert(read(path).length>0);
 const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/.test(p)&&!p.includes('tests')&&!p.includes('regression')).map(p=>read(core+p)).join('\n');
-const currentTables=[...b.tables,'inbox_unread','inbox_traffic','message_quotes'].sort();
+const currentTables=[...b.tables,'inbox_unread','inbox_traffic','message_quotes','data_counters'].sort();
 assert.deepEqual(tableNames(code),currentTables);
 for(const m of Object.keys(rustFields))assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
@@ -140,6 +141,7 @@ line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专�
 line(label('communication.get')+' 和 '+label('communication.suggestions')+' 只读查看沟通偏好与称呼建议。'+label('communication.save')+' 和 '+label('communication.resolve')+' 按目标版本或建议依据写入，不授予发送权限。');
 line('委托使用 '+label('tasks.delegate')+' 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。');
 line(label('tasks.deleteCompleted')+' 只删除本人确认的已完成任务，按任务列表版本和所选编号整批核对。');
+line(label('data.resetCounts')+' 要求当前版本与明确确认，仅重置当前账号的总数和本期新增，不删除消息、正文或发送记录，也不更改待核对状态。');
 line('');
 line('本地任务和记忆工具为 '+localTools.map(label).join('、')+'。');
 line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复核身份、权限、额度和操作记录。');
