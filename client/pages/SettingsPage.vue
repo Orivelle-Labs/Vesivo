@@ -2,6 +2,7 @@
 import ChoiceMenu from '../components/ChoiceMenu.vue';
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import type { Appearance, CloseBehavior } from '../../shared/ipc';
+import DialogHeader from '../components/DialogHeader.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import ModelSettings from '../components/ModelSettings.vue';
@@ -184,10 +185,7 @@ async function confirm() {
   </div>
   <Modal surface :open="dialog !== null" :title="dialogInfo.title" @update:open="closeDialog">
     <div class="settings-dialog data-dialog">
-      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-        <h2 aria-hidden="true">{{ dialogInfo.title }}</h2>
-        <button class="cross" aria-label="关闭" :disabled="resetting" @click="closeDialog(false)"><Icon name="x"/></button>
-      </header>
+      <DialogHeader :title="dialogInfo.title" :disabled="resetting" @close="closeDialog(false)"/>
       <div v-if="dialogKind === 'manage'" class="inside risk">
         <p>本机聊天记录保留 7 天。学习、待处理事项或未完成任务仍需使用的消息，会在处理结束后自动清理。</p>
         <p v-if="cleanupBlocked" class="warning" role="status">{{repairHint}}</p>

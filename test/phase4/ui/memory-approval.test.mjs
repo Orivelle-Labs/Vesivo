@@ -51,6 +51,7 @@ function setup(t, name, props, client, emit) {
     '../composables/useMemorySource': { useMemorySource: () => ({}) },
     './MemoryScopePicker.vue': stub, './ConversationAvatar.vue': stub, './MemoryExchange.vue': stub,
     './Icon.vue': stub, './ChoiceMenu.vue': stub, './Modal.vue': stub, './MemoryTypeTag.vue': stub,
+    './DialogHeader.vue': stub, './SuggestionPager.vue': stub,
   });
   return scope.run(() => component.setup(props, { expose() {}, emit }));
 }

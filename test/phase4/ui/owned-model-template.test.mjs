@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as Vue from 'vue';
+import { surface } from './surface-fixture.mjs';
 import { menuStubs } from './component-script-fixture.mjs';
 import { parse } from 'vue/compiler-sfc';
 import { renderToString } from '@vue/server-renderer';
@@ -31,10 +32,11 @@ function fixture(t, saved = null) {
     refresh: async () => {}, notify: () => {}, rememberApiCatalog: () => {},
   });
   const Modal = { props: ['open'], setup: (props,{slots}) => () => props.open ? Vue.h('div', slots.default?.()) : null }, Icon = { setup: () => () => Vue.h('span') };
-  const modules = { '../model-login':{createModelLoginFlow}, vue: { ...Vue, onBeforeUnmount: callback => disposers.push(callback) }, './Modal.vue': { default: Modal }, 'reka-ui':menuStubs, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, '../stores/client': { useClientStore: () => client }, '../agent': { dateLabel: () => '合成到期' }, '../model-state': model };
+  const DialogHeader = surface('DialogHeader', Icon);
+  const modules = { '../model-login':{createModelLoginFlow}, vue: { ...Vue, onBeforeUnmount: callback => disposers.push(callback) }, './Modal.vue': { default: Modal }, 'reka-ui':menuStubs, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, './DialogHeader.vue': { default: DialogHeader }, '../stores/client': { useClientStore: () => client }, '../agent': { dateLabel: () => '合成到期' }, '../model-state': model };
   const component = componentScript(descriptor, modules);
   const ui = scope.run(() => component.setup({}, { expose() {} }));
-  const html = () => renderToString(Vue.createSSRApp({ components: { Icon, Modal, ChoiceMenu: Icon, ...menuStubs }, setup: () => ({ ...ui }), render: Vue.compile(descriptor.template.content) }));
+  const html = () => renderToString(Vue.createSSRApp({ components: { Icon, Modal, DialogHeader, ChoiceMenu: Icon, ...menuStubs }, setup: () => ({ ...ui }), render: Vue.compile(descriptor.template.content) }));
   t.after(() => { for (const dispose of disposers) dispose(); scope.stop(); });
   return { client, calls, ui, html };
 }

@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import type { ModelRoutes, MethodMap } from '../../shared/ipc';
 import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from 'reka-ui';
 import Modal from './Modal.vue';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 import { useClientStore } from '../stores/client';
 import { dateLabel } from '../agent';
@@ -352,10 +353,7 @@ async function confirmDialog() {
   <Modal surface :open="editing" :title="connectionTitle" @update:open="!$event && cancelEditor()">
     <Transition :css="false" @leave="leaveEditorForm">
       <form v-if="editing" class="settings-dialog" autocomplete="off" @submit.prevent="saveApi">
-        <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-          <h2 aria-hidden="true">{{ connectionTitle }}</h2>
-          <button type="button" class="cross" aria-label="关闭" :disabled="savingModel" @click="cancelEditor"><Icon name="x"/></button>
-        </header>
+        <DialogHeader :title="connectionTitle" :disabled="savingModel" @close="cancelEditor"/>
         <div class="inside">
           <div v-if="showModels" class="assign">
             <div class="summary">
@@ -433,10 +431,7 @@ async function confirmDialog() {
 
   <Modal surface :open="dialog !== null" :title="dialog === 'test' ? '发送测试文本' : '删除模型配置'" @update:open="closeDialog">
     <div class="settings-dialog">
-      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-        <h2 aria-hidden="true">{{ dialog === 'test' ? '发送测试文本' : '删除模型配置' }}</h2>
-        <button class="cross" aria-label="关闭" @click="closeDialog(false)"><Icon name="x"/></button>
-      </header>
+      <DialogHeader :title="dialog === 'test' ? '发送测试文本' : '删除模型配置'" @close="closeDialog(false)"/>
       <div class="inside">
         <p>{{ dialog === 'test' ? testDescription : '删除模型配置和本机模型凭据，保留任务与操作记录。' }}</p>
         <template v-if="dialog === 'test'">

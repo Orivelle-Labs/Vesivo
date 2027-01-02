@@ -56,7 +56,7 @@ async function fixture(t) {
     const stub={default:()=>null};
     const component=componentScript(descriptor,{
       vue:{...Vue,onBeforeUnmount:Vue.onScopeDispose}, '../stores/client':{useClientStore:()=>client},'../communication':communication,
-      './ConversationAvatar.vue':stub,'./ChoiceMenu.vue':stub,'./Icon.vue':stub,'./Modal.vue':stub,
+      './ConversationAvatar.vue':stub,'./ChoiceMenu.vue':stub,'./Icon.vue':stub,'./SuggestionPager.vue':stub,'./Modal.vue':stub,
     });
     const scope=Vue.effectScope();
     scopes.push(scope);

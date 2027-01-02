@@ -10,6 +10,7 @@ import TopicMark from '../components/TopicMark.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
 import ConversationListRow from '../components/ConversationListRow.vue';
+import DialogHeader from '../components/DialogHeader.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
@@ -647,9 +648,7 @@ async function saveTask() {
     </section>
   </div>
   <Modal surface :open="clearing" title="清理全部已处理会话？" @update:open="clearing=$event">
-    <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion"><h2 aria-hidden="true">清理全部已处理会话？</h2>
-      <button class="cross" aria-label="关闭" @click="clearing=false"><Icon name="x"/></button>
-    </header>
+    <DialogHeader title="清理全部已处理会话？" @close="clearing=false"/>
     <div class="vc-clear-info">
       <p>将 {{done.length}} 个会话从「已处理」列表移除。聊天消息、处理记录和待处理事项都会保留。</p>
       <p>有新的处理结果时，对应会话会再次出现。</p>

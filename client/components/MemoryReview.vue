@@ -9,6 +9,8 @@ import { sourceDate, useMemorySource } from '../composables/useMemorySource';
 import ConversationAvatar from './ConversationAvatar.vue';
 import MemoryExchange from './MemoryExchange.vue';
 import MemoryTypeTag from './MemoryTypeTag.vue';
+import DialogHeader from './DialogHeader.vue';
+import SuggestionPager from './SuggestionPager.vue';
 import Icon from './Icon.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import Modal from './Modal.vue';
@@ -83,11 +85,7 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
         <b>{{title}}</b><i>·</i><time>{{time ? sourceDate(time) : sourceDate(current.updatedAtMs)+' 总结'}}</time>
       </button>
       <strong v-if="current.conflict && !current.relatedMemory">有冲突</strong>
-      <div v-if="items.length>1" class="pages">
-        <button aria-label="上一条" :disabled="index===0||busy" @click="index--"><Icon name="back"/></button>
-        {{index+1}} / {{items.length}}
-        <button aria-label="下一条" :disabled="index+1===items.length||busy" @click="index++"><Icon name="right"/></button>
-      </div>
+      <SuggestionPager v-if="items.length>1" class="pages" :index="index" :count="items.length" :busy="busy" @select="index=$event"/>
     </div>
     <div :key="current.memoryId" class="content" aria-live="polite">
       <div class="summarytitle">
@@ -116,10 +114,7 @@ async function decide(memoryId:string,action:'confirm'|'dismiss') {
        when the other card owns the later stacking context. -->
   <Teleport defer to="#vesivo-ui">
     <Modal v-if="current && messages.length" v-model:open="sourceOpen" title="相关依据" surface>
-      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-        <h2 aria-hidden="true">相关依据 · {{messages.length}} 条</h2>
-        <button class="cross" aria-label="关闭" @click="sourceOpen=false"><Icon name="x"/></button>
-      </header>
+      <DialogHeader :title="`相关依据 · ${messages.length} 条`" @close="sourceOpen=false"/>
       <div class="memory-source-dialog">
         <div class="who">
           <ConversationAvatar :seed="current.chatId" :group="chat?.chatType==='group'" :size="30"/>

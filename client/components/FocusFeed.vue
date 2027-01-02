@@ -12,6 +12,7 @@ import ChoiceMenu from './ChoiceMenu.vue';
 import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 
 const props=defineProps<{chatId:string}>();
@@ -236,10 +237,7 @@ async function capture(x:FocusItem){
     </div>
     <Modal v-if="deleting" surface :open="true" title="删除这条动态？"
       @update:open="open=>{if(!open&&!busy)deleting=undefined;}">
-      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-        <h2 aria-hidden="true">删除这条动态？</h2>
-        <button type="button" class="cross" aria-label="关闭" :disabled="busy" @click="deleting=undefined"><Icon name="x"/></button>
-      </header>
+      <DialogHeader title="删除这条动态？" :disabled="busy" @close="deleting=undefined"/>
       <div class="focus-delete">
         <div class="focus-delete-title">
           <small>{{names.get(deleting.chatId)}} · {{timeLabel(deleting.at,true)}}</small>

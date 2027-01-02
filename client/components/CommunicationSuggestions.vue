@@ -4,6 +4,7 @@ import type { ClientSnapshot, CommunicationSuggestion, MethodMap } from '../../s
 import { validAddress } from '../communication';
 import { useClientStore } from '../stores/client';
 import ConversationAvatar from './ConversationAvatar.vue';
+import SuggestionPager from './SuggestionPager.vue';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 
@@ -153,11 +154,8 @@ async function resolve(request:MethodMap['communication.resolve']) {
           <div v-if="chat && (current || last)" class="contact-review-person">
             <ConversationAvatar :seed="chat.chatId" :size="43"/>
             <div><b>{{client.contactNames.get(chat.chatId) || chat.name}}</b><small>飞书 · 私聊</small></div>
-            <div v-if="!last && rows.length>1" class="contact-pages">
-              <button aria-label="上一条称呼建议" :disabled="busy || index===0" @click="choose(rows[index-1])"><Icon name="back"/></button>
-              {{index+1}} / {{rows.length}}
-              <button aria-label="下一条称呼建议" :disabled="busy || index===rows.length-1" @click="choose(rows[index+1])"><Icon name="right"/></button>
-            </div>
+            <SuggestionPager v-if="!last && rows.length>1" class="contact-pages" subject="称呼建议"
+              :index="index" :count="rows.length" :busy="busy" @select="choose(rows[$event])"/>
           </div>
           <p v-if="last" role="status">{{last.message}}</p>
           <template v-else-if="current && chat">
