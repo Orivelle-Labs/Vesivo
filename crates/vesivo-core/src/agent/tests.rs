@@ -2705,6 +2705,8 @@ mod salutation_learning_tests;
 mod cloud_tests;
 #[path = "focus_tests.rs"]
 mod focus_tests;
+#[path = "history_compatibility.rs"]
+mod history_compatibility;
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
 #[path = "owner_decision_tests.rs"]

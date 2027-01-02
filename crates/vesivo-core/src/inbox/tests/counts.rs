@@ -172,6 +172,75 @@ fn earlier_database_is_imported_once_and_retention_does_not_reverse_additions() 
 }
 
 #[test]
+fn legacy_counter_import_uses_the_latest_quote_then_rolls_over_on_first_addition() {
+    let root = Scratch::new();
+    let h = Mock::fixture();
+    let v = connected(&root, &h);
+    let store = v.current_store().unwrap();
+    let jan = Local
+        .with_ymd_and_hms(2027, 1, 1, 0, 0, 0)
+        .earliest()
+        .unwrap()
+        .timestamp_millis();
+    add(store, jan - 1, &[peer("om_dec", jan - 1 - BASE)], &[]);
+    add(store, jan + 1, &[], &[peer("om_jan_quote", jan - BASE)]);
+    store.db.execute_batch("DROP TABLE data_counters").unwrap();
+    drop(v);
+
+    h.at.store(jan + 1, SeqCst);
+    let v = Service::open(&root.0, h.clone()).unwrap();
+    let stats = &v.data_counts().unwrap()["counts"];
+    check(&stats["total"], [1, 2, 0, 0]);
+    check(&stats["period"], [0, 1, 0, 0]);
+    assert_eq!(stats["periodStartMs"], jan);
+    h.advance(35 * 86_400_000);
+    check(&v.data_counts().unwrap()["counts"]["period"], [0; 4]);
+    let feb = h.now();
+    add(
+        v.current_store().unwrap(),
+        feb,
+        &[peer("om_feb", feb - BASE)],
+        &[],
+    );
+    let stats = &v.data_counts().unwrap()["counts"];
+    check(&stats["total"], [2, 3, 0, 0]);
+    check(&stats["period"], [1, 1, 0, 0]);
+}
+
+#[test]
+fn legacy_counter_import_accepts_empty_stores_and_undated_or_future_quotes() {
+    for (body, total, period) in [
+        (None, 0, 0),
+        (Some(json!({"text":"缺少日期"})), 1, 0),
+        (
+            Some(json!({"text":"设备时间异常","createTimeMs":i64::MAX})),
+            1,
+            1,
+        ),
+    ] {
+        let root = Scratch::new();
+        let h = Mock::fixture();
+        let v = connected(&root, &h);
+        let store = v.current_store().unwrap();
+        if let Some(quote) = body {
+            store
+                .db
+                .execute(
+                    "INSERT INTO message_quotes VALUES (?,?, 'om_ref',?)",
+                    params![store.key, CHAT, quote.to_string()],
+                )
+                .unwrap();
+        }
+        store.db.execute_batch("DROP TABLE data_counters").unwrap();
+        drop(v);
+        let v = Service::open(&root.0, h).unwrap();
+        let stats = &v.data_counts().unwrap()["counts"];
+        check(&stats["total"], [0, total, 0, 0]);
+        check(&stats["period"], [0, period, 0, 0]);
+    }
+}
+
+#[test]
 fn reset_requires_current_owner_exact_revision_and_explicit_confirmation() {
     let root = Scratch::new();
     let h = Mock::fixture();

@@ -2,6 +2,7 @@ use super::*;
 use serde_json::json;
 use std::os::unix::fs::{DirBuilderExt, symlink};
 mod accounts;
+mod history;
 
 fn scratch() -> files::Work {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.local");
@@ -699,8 +700,25 @@ fn mixed_database_restart_and_restore_are_idempotent() {
     backup(data, tx);
     let boot = local_begin(data, BRIDGE, Some(tx)).unwrap();
     let mut log = boot.journal().unwrap();
-    // Messages committed and the client transaction rolled back.
-    rw(data,&key).execute_batch("BEGIN; UPDATE operations SET status='unknown',updated_at_ms=456; PRAGMA user_version=1; COMMIT;").unwrap();
+    // Leave the complete account transaction (including counter import) in
+    // place, as if the client transaction had rolled back immediately after.
+    catalog::trial(data).unwrap();
+    rw(data, "client")
+        .restore(
+            "main",
+            log.path_for_backup(data).join("client.sqlite"),
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+        .unwrap();
+    assert_eq!(
+        catalog::seal(&rw(data, "client"), "client").unwrap(),
+        log.files["client"].backup.clone().unwrap()
+    );
+    assert!(
+        log.files[&key]
+            .migrated
+            .equivalent(&catalog::seal(&rw(data, &key), &key).unwrap())
+    );
     let resume = local_begin(data, BRIDGE, Some(tx)).unwrap();
     assert_eq!(resume.migration, boot.migration);
     catalog::trial(data).unwrap();
@@ -818,6 +836,16 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         let seal = catalog::seal(&db, &key).unwrap();
         assert_eq!(seal.counts["inbox_traffic"], 1);
         assert_eq!(seal.counts["message_quotes"], 0);
+        assert_eq!(seal.counts["data_counters"], 1);
+        assert!(
+            db.query_row(
+                "SELECT reset_at_ms IS NULL AND prior_operations=0 AND messages=2 AND bodies=2
+                 FROM data_counters WHERE account_key=?",
+                [&key],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+        );
         assert_eq!(
             db.query_row(
                 "SELECT partial FROM pragma_index_list('messages') WHERE name='mentions_by_thread'",
@@ -836,7 +864,7 @@ fn frozen_js_service_database_has_same_keys_grants_messages_and_unspent_authorit
         // Compare the full original schema, indexes and every old row.
         let tx = db.unchecked_transaction().unwrap();
         tx.execute_batch(
-            "DROP TABLE inbox_traffic; DROP TABLE message_quotes;
+            "DROP TABLE inbox_traffic; DROP TABLE message_quotes; DROP TABLE data_counters;
             DROP INDEX messages_by_thread; DROP INDEX mentions_by_thread; DROP INDEX thread_scans",
         )
         .unwrap();

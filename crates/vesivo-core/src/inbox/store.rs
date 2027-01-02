@@ -121,11 +121,12 @@ impl Store {
         db.execute_batch("PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let backfill = !tx.table_exists(None, "inbox_traffic")?;
+        let import_counters = !tx.table_exists(None, "data_counters")?;
         tx.execute_batch(SCHEMA)?;
         if tx.exists("SELECT 1 FROM message_quotes WHERE account_key<>?", [key])? {
             return Err(invalid_store());
         }
-        Self::init_counters(&tx, key, now)?;
+        Self::init_counters(&tx, key, now, import_counters)?;
         if backfill {
             Self::count_incoming(&tx, key, s(&binding["userOpenId"]), i64::MIN)?;
         } else if tx.exists("SELECT 1 FROM inbox_traffic WHERE account_key<>?", [key])? {

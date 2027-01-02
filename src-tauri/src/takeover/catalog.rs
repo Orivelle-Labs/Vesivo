@@ -205,6 +205,12 @@ const MESSAGES: &[(&str, &str, &str, &[&str])] = &[
         &[],
     ),
     (
+        "data_counters",
+        "account_key,reset_at_ms,prior_operations,messages,bodies,month_ms,month_messages,month_bodies",
+        "account_key",
+        &[],
+    ),
+    (
         "sync_runs",
         "id,account_key,chat_id,summary_json",
         "id",
@@ -259,10 +265,11 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
     for &(name, fields, primary, unique) in expected {
         if !tables.contains(name) {
             // Older builds of the same app version can predate these
-            // indexes. Their owners create them after this read-only check.
+            // tables. Their owners create them after this read-only check.
             if id == "native" && name == "model_display_names"
                 || id == "client" && name == "inbox_unread"
-                || files::account_id(id) && matches!(name, "inbox_traffic" | "message_quotes")
+                || files::account_id(id)
+                    && matches!(name, "inbox_traffic" | "message_quotes" | "data_counters")
             {
                 continue;
             }
@@ -310,6 +317,10 @@ pub(super) fn schema(db: &Connection, id: &str, current: bool) -> NativeResult<(
                     | "requests"
                     | "messages"
                     | "mentions"
+                    | "prior_operations"
+                    | "bodies"
+                    | "month_messages"
+                    | "month_bodies"
                     | "policy_version"
                     | "reserved_tokens"
                     | "deleted"
