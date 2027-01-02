@@ -375,7 +375,7 @@ impl Host for Channel {
                     return Err(safe_error("process"));
                 }
                 if !stable_id(&arg["callId"])
-                    || !(1..=60000).contains(&timeout)
+                    || !(1..=vesivo_core::agent_limits::MODEL_TIMEOUT_MS).contains(&timeout)
                     || !arg["messages"].is_array()
                     || !arg["tools"].is_array()
                 {

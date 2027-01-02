@@ -304,7 +304,7 @@ impl Service {
             {"role":"system","content":TASK_EXTRACTION_PROMPT},
             {"role":"user","content":input.body.to_string()}
         ]);
-        if json!({"messages":messages,"tools":[]}).to_string().len() > MODEL_BYTES {
+        if !input_fits(&messages, &[], MODEL_BYTES) {
             return Ok(());
         }
         let chat = &batch["policy"]["chatId"];

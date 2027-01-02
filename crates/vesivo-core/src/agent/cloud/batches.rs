@@ -110,7 +110,7 @@ impl Batches {
             if service
                 .agent
                 .deadline
-                .is_some_and(|d| d - service.now() < 15_000)
+                .is_some_and(|d| d - service.now() < CLOUD_BATCH_RESERVE_MS)
             {
                 return Ok(Some(service.now() + 100));
             }

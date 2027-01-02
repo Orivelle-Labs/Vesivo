@@ -758,7 +758,7 @@ fn draft_context(
         data["messages"] = V::Array(parts);
         let input =
             json!([{"role":"system","content":prompt},{"role":"user","content":data.to_string()}]);
-        if json!({"messages":input,"tools":tool}).to_string().len() <= MODEL_BYTES {
+        if input_fits(&input, &tool, MODEL_BYTES) {
             return Ok(input);
         }
         allow(!minimal, BUDGET_MESSAGE)?;

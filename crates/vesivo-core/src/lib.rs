@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 mod agent;
+pub use agent::limits as agent_limits;
 pub use agent::{
     MAX_REPLY_CHARS, MEMORY_ORGANIZATION_PROMPT, OWNER_DECISION_PROMPT, OWNER_FACT_REVIEW_PROMPT,
     REPLY_REVIEW_BYTES, REPLY_REVIEW_PROMPT, TASK_EXTRACTION_PROMPT, is_delegation_prompt,

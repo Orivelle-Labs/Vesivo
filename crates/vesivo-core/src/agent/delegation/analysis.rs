@@ -91,7 +91,7 @@ impl Service {
         let messages = json!([{"role":"system","content":prompt},
                               {"role":"user","content":body.to_string()}]);
         valid(
-            json!({"messages":messages,"tools":[]}).to_string().len() <= MODEL_BYTES,
+            input_fits(&messages, &[], MODEL_BYTES),
             "必要上下文已达到本次模型传输上限，请缩小任务范围。",
         )?;
         let job = self.agent_tx(|| {

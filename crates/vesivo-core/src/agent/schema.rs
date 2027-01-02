@@ -18,7 +18,6 @@ pub(super) const EXTERNAL: &[&str] = &[
     "calendar_create",
 ];
 pub(super) const WRITE: &[&str] = &["messages_reply", "messages_react", "calendar_create"];
-pub(super) const MODEL_BYTES: usize = 24_000;
 pub(super) static TOOLS: LazyLock<Vec<V>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tools.json")).expect("embedded tool schemas")
 });

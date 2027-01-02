@@ -323,7 +323,7 @@ pub(crate) fn valid_tool_arguments(name: &str, args: &Value) -> bool {
 }
 impl ModelRequest {
     pub fn validate(&self) -> NativeResult<()> {
-        use vesivo_core::vision;
+        use vesivo_core::{agent_limits, vision};
         if !vision::fits(
             self.images
                 .iter()
@@ -357,7 +357,8 @@ impl ModelRequest {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
             || self.policy_version == 0
-            || !(1000..=60000).contains(&self.timeout_ms)
+            || !(agent_limits::MIN_MODEL_TIMEOUT_MS as u64..=agent_limits::MODEL_TIMEOUT_MS as u64)
+                .contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
             || matches!(
@@ -397,7 +398,7 @@ impl ModelRequest {
         {
             vesivo_core::REPLY_REVIEW_BYTES
         } else {
-            24_000
+            agent_limits::MODEL_BYTES
         };
         let mut bytes = 0;
         let mut pending = HashSet::new();
@@ -455,7 +456,7 @@ impl ModelRequest {
         self.chat_id == "memory"
             && self.policy_id == "memory.organize"
             && self.policy_version == 1
-            && self.timeout_ms == 60000
+            && self.timeout_ms == vesivo_core::agent_limits::MODEL_TIMEOUT_MS as u64
             && self.images.is_empty()
             && self.is_analysis(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
     }

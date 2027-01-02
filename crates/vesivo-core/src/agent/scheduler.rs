@@ -707,7 +707,7 @@ impl Service {
     }
     pub(super) fn run_task(&mut self, t: V) -> Result<()> {
         self.agent.automatic_reply = None;
-        self.agent.deadline = Some(self.now() + 120000);
+        self.agent.deadline = Some(self.now() + TASK_TIMEOUT_MS);
         let result = if !t["learning"].is_null() || !t["review"].is_null() {
             self.analysis_only(|service| service.run_steps(&t))
         } else {
@@ -829,14 +829,17 @@ impl Service {
         // Partial images and observations live only in this task's memory.
         let mut images = self.image_job(&t, &p);
         let mut tool_count = 0;
-        for _ in 0..8 {
-            if tool_count >= 16 {
+        for _ in 0..MAX_ROUNDS {
+            if tool_count >= MAX_TOOLS_PER_RUN {
                 break;
             }
             self.agent_base(&t, Some(&p), false)?;
             let pending = t["pendingCalls"].clone();
             for call in items(&pending) {
-                allow(tool_count < 16, "本次任务的工具次数已达上限。")?;
+                allow(
+                    tool_count < MAX_TOOLS_PER_RUN,
+                    "本次任务的工具次数已达上限。",
+                )?;
                 if self.execute_tool(&mut t, &p, call)? {
                     return Ok(());
                 }
@@ -892,10 +895,10 @@ impl Service {
                     && message
                         .get("content")
                         .is_some_and(|v| v.is_null() || v.is_string())
-                    && message.to_string().len() <= 32768
+                    && message.to_string().len() <= ASSISTANT_MESSAGE_BYTES
                     && message
                         .get("toolCalls")
-                        .is_none_or(|v| v.is_array() && items(v).len() <= 4),
+                        .is_none_or(|v| v.is_array() && items(v).len() <= MAX_CALLS_PER_TURN),
                 "protocol",
                 "模型响应不符合工具调用协议。",
             )?;

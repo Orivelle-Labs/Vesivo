@@ -52,7 +52,7 @@ pub(super) fn answered(t: &V) -> bool {
 // A writer can still discover a different missing fact. Reconsider its
 // question once in the original turn, without suggestions or new authority.
 pub(super) fn recheck_question(messages: &V, response: &V) -> Result<Option<V>> {
-    if owner_decision::control(response).is_none() || response.to_string().len() > 32768 {
+    if owner_decision::control(response).is_none() || response.to_string().len() > ASSISTANT_MESSAGE_BYTES {
         return Ok(None);
     }
     let choice = reply_choice(response)?;
@@ -137,7 +137,7 @@ pub(super) fn candidates(message: &V, draft: bool) -> Result<Vec<(String, bool)>
     }
     let calls = items(&message["toolCalls"]);
     check(
-        calls.len() <= 4 && message.to_string().len() <= 32768,
+        calls.len() <= MAX_CALLS_PER_TURN && message.to_string().len() <= ASSISTANT_MESSAGE_BYTES,
         "protocol",
         "模型响应过长。",
     )?;

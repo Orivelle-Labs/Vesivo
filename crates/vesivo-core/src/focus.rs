@@ -487,7 +487,7 @@ impl Service {
         let due = if fast {
             now
         } else {
-            now.max((now + 300000).min(end.saturating_sub(65000)))
+            now.max((now + 300000).min(end.saturating_sub(agent_limits::FOCUS_TIMEOUT_MS)))
         };
         self.db.execute(
             "INSERT OR IGNORE INTO focus_pending VALUES(?,?,?,?,?,'pending')",

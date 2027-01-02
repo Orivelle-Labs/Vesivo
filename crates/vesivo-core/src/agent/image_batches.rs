@@ -165,7 +165,7 @@ pub(super) fn with_context(mut input: V, mut data: V, tools: &[V]) -> Result<V> 
     let mut width = 2048;
     loop {
         input[1]["content"] = json!(data.to_string());
-        if json!({"messages":input,"tools":tools}).to_string().len() <= MODEL_BYTES {
+        if input_fits(&input, tools, MODEL_BYTES) {
             return Ok(input);
         }
         allow(width >= 32, BUDGET_MESSAGE)?;
@@ -327,7 +327,7 @@ impl Service {
             // Give the next request a fresh scheduler slice instead of
             // starting a model call near the end of the worker deadline.
             if self.now() - started > 20_000
-                && self.agent.deadline.is_some_and(|d| d - self.now() < 40_000)
+                && self.agent.deadline.is_some_and(|d| d - self.now() < IMAGE_BATCH_RESERVE_MS)
             {
                 return Ok(ImageStep::Wait(self.now()));
             }
