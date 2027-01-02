@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import type { AgentTask } from '../../shared/agent';
 import { dateLabel, isTerminal, needsAttention, stepLabels, taskActivity, tokenUsageLabels, toolLabels } from '../agent';
 import { matchingTopic, replyDirections, threadName } from '../conversations';
-import { participationLabel, participationReview, taskDate, taskSourcePreview, taskSources, taskTitle, waitingForProgress } from '../tasks';
+import { fromOwnerReply, participationLabel, participationReview, taskDate, taskSourcePreview, taskSources, taskTitle, waitingForProgress } from '../tasks';
 import { useClientStore } from '../stores/client';
 import Icon from './Icon.vue';
 import ApprovalCard from './ApprovalCard.vue';
@@ -201,7 +201,7 @@ watch(()=>[props.selected.taskId,props.selected.localVersion,props.selected.upda
     <Modal :open="sourceOpen" :title="room" description="与这项任务关联的本机记录" wide @update:open="sourceOpen=$event">
       <div class="vt-source">
         <TaskMessages :rows="rows" :today="today"/>
-        <p>{{ selected.localOnly ? (selected.businessKey.startsWith('local:') ? '来自本人回复' : '从会话添加') : selected.source.type === 'owner_gui' ? ('ownerApprovalId' in selected.source && typeof selected.source.ownerApprovalId === 'string' && selected.source.ownerApprovalId.trim().length > 0 ? '本人确认的会话事项' : '你在客户端下达') : '来源于获准会话' }}</p>
+        <p>{{ selected.localOnly ? (fromOwnerReply(selected) ? '来自本人回复' : '从会话添加') : selected.source.type === 'owner_gui' ? ('ownerApprovalId' in selected.source && typeof selected.source.ownerApprovalId === 'string' && selected.source.ownerApprovalId.trim().length > 0 ? '本人确认的会话事项' : '你在客户端下达') : '来源于获准会话' }}</p>
         <p>创建于 {{dateLabel(selected.createdAtMs)}} · 最后更新 {{dateLabel(selected.updatedAtMs)}}</p>
         <details v-if="selected.source.messageIds.length" class="vs-field-help"><summary>原会话消息标识</summary><p class="vs-break-anywhere">{{selected.source.messageIds.join('、')}}</p></details>
       </div>

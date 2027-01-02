@@ -11,7 +11,7 @@ fn tracking(t: &V, generation: &V) -> bool {
         && !yes(&t["bodyDeleted"])
         && t["extractionGeneration"] == *generation
         && stable_id(generation)
-        && s(&t["businessKey"]).starts_with("local:")
+        && TaskKind::of(t) == TaskKind::Local
         && t["source"]["type"] == "owner_gui"
         && !items(&t["source"]["messageIds"]).is_empty()
 }

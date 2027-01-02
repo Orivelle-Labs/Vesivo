@@ -102,6 +102,7 @@
       "offset",
       "limit"
     ],
+    "data.resetCounts": ["confirm"],
     "data.deleteBodies": [],
     "data.clearConfiguration": [
       "confirm"

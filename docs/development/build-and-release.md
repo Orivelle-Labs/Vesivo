@@ -69,6 +69,7 @@ v5 正式版保留五项文件。DMG 用于安装，`.app.tar.gz` 和 `.app.tar.
 
 - [latest.json](https://github.com/Orivelle-Labs/Vesivo/releases/latest/download/latest.json) 必须与 [1.1.0 正式回执](../../tools/github/transition-receipt.json)中的清单逐字节一致，让 1.0.0 用户先完成数据接管。
 - 从 1.1.0 起，[选版逻辑](../../src-tauri/src/update_manifest.rs)优先取当前次版本的最新补丁。已是最新补丁时，再取同一主版本中下一个次版本的最新补丁。v5 目标从该标签的 `release.json` 获取归档和签名。另见[双平台兼容顺序](windows.md#共用更新清单)。
+- 同一主版本仍有更高版本但缺少相邻次版本，或缺少整个下一主版本时，提示缺少中间版本并停止。核对历史失败和连接失败分别提示。仅剩下一主版本可选时，macOS 客户端提示该主版本下最高的正式版本，用户确认后才打开 Vesivo 官方仓库中对应标签的说明。此路径不读取新主版本的清单、归档或缓存，不启动安装和迁移。
 
 [发布脚本](../../tools/github/release.mjs)核对稳定标签及 `main` 历史，要求正式版本递增。读取 GitHub Latest 的标签、提交和五项文件摘要。演练已发布标签时选择其前一正式版。首次 v5 升级另核对 [1.2.0 正式回执](../../tools/github/first-v5-receipt.json)。
 

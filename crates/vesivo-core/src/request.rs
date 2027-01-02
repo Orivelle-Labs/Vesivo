@@ -108,6 +108,7 @@ fn admission(method: &str, params: &V) -> Option<Admission> {
         | "reading.inbox"
         | "reading.grant"
         | "reading.run"
+        | "data.resetCounts"
         | "data.deleteBodies"
         | "data.clearConfiguration"
         | "data.eraseAll"

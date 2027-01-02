@@ -195,14 +195,7 @@ pub struct ModelRoutes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learning: Option<String>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelPurpose {
-    Default,
-    Reply,
-    Task,
-    Review,
-    Learning,
-}
+pub use vesivo_core::ModelPurpose;
 impl ModelRoutes {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         [&self.reply, &self.task, &self.review, &self.learning]
@@ -857,7 +850,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
             );
         }
-        "update.download" | "update.install" => {
+        "update.download" | "update.install" | "update.openNotes" => {
             fields(&r.params, &["version", "confirm"])?;
             return ensure(
                 uuid::Uuid::parse_str(&r.request_id).is_ok()
@@ -1109,6 +1102,10 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                 p.limit.is_none_or(|v| (1..=100).contains(&v))
                     && p.offset.is_none_or(|v| v <= 10000000),
             )?;
+        }
+        "data.resetCounts" => {
+            let p: Confirm = decode(&r.params)?;
+            ensure(p.confirm == "RESET_DATA_COUNTS")?;
         }
         "data.clearConfiguration" | "data.eraseAll" => {
             let p: Confirm = decode(&r.params)?;
@@ -1447,6 +1444,20 @@ mod tests {
             method: method.into(),
             params,
             expected_revision: Some(1),
+        }
+    }
+    #[test]
+    fn counter_reset_requires_confirmation_and_revision() {
+        let mut r = request("data.resetCounts", json!({"confirm":"RESET_DATA_COUNTS"}));
+        assert!(validate_request(&r).is_ok());
+        r.expected_revision = None;
+        assert!(validate_request(&r).is_err());
+        for params in [
+            json!({}),
+            json!({"confirm":"ERASE_ALL_LOCAL_DATA"}),
+            json!({"confirm":"RESET_DATA_COUNTS","account":"other"}),
+        ] {
+            assert!(validate_request(&request("data.resetCounts", params)).is_err());
         }
     }
     #[test]

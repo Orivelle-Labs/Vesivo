@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn automatic(t: &V, generation: &V) -> bool {
     t["extractionGeneration"] == *generation
-        && s(&t["businessKey"]).starts_with("local:")
+        && TaskKind::of(t) == TaskKind::Local
         && yes(&t["localOnly"])
         && t["source"]["type"] == "owner_gui"
         && !items(&t["source"]["messageIds"]).is_empty()

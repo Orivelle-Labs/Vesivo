@@ -1,3 +1,5 @@
+import toolCatalog from '../crates/vesivo-core/src/agent/tools.json' with { type: 'json' };
+
 /** Phase 3 product contract. IDs and decisions originate in trusted local runtime. */
 export type AgentAction = 'reply'|'search_documents'|'create_tasks'|'follow_up'|'calendar_read'|'calendar_create'|'calendar_invite';
 export type TaskStatus = 'queued'|'running'|'waiting_information'|'waiting_owner'|'paused'|'unknown'|'completed'|'failed'|'cancelled';
@@ -115,10 +117,12 @@ export interface AgentSnapshot {
   delegationSuggestions?:DelegationSuggestion[];
   delegationAlert?:{taskId:string;kind:'progress'|'attention'|'done';feedback?:boolean};
   memoryOrganization?:MemoryOrganizationRun;memorySuggestions?:MemorySuggestion[];workVersion?:number;taskExtraction?:{generation:string;grantId:string;modelFingerprint:string;afterMs:number;warning?:string};broadcastNeedsDecision?:boolean;handledRevision?:string;focus?:{rules:FocusRule[];version:string;count:number};replySettings:ReplySettings;overview?:AgentOverview;learning?:LearningConfig;defaultPolicy?:Omit<AgentPolicy,'chatId'|'takenOver'|'usage'>|null;enabled:boolean;status:string;modelFingerprint:string|null;policies:AgentPolicy[];tasks:AgentTask[];extraDecisions?:ConversationTask[];memories:AgentMemory[];approvals:AgentApproval[]}
-export interface ModelToolCall {id:string;name:string;arguments:Record<string,unknown>}
+/** Only the provider-facing names. Internal actions and receipts remain private. */
+export type ModelToolName = keyof typeof toolCatalog.model;
+export const AGENT_TOOL_NAMES = Object.freeze(Object.keys(toolCatalog.model) as ModelToolName[]);
+export interface ModelToolCall {id:string;name:ModelToolName;arguments:Record<string,unknown>}
 export interface ModelMessage {role:'system'|'user'|'assistant'|'tool';content:string|null;toolCalls?:ModelToolCall[];toolCallId?:string}
-export interface ModelTool {name:string;description:string;parameters:Record<string,unknown>}
+export interface ModelTool {name:ModelToolName;description:string;parameters:Record<string,unknown>}
 /** Private worker -> native. Endpoint/model/key cannot be overridden by this payload. */
 export interface AgentModelRequest {callId:string;taskId:string;accountKey:string;chatId:string;policyId:string;policyVersion:number;modelFingerprint:string;messages:ModelMessage[];tools:ModelTool[];timeoutMs:number}
 export type AgentModelReply = {callId:string;ok:true;modelFingerprint:string;message:ModelMessage;usage:{promptTokens?:number;completionTokens?:number;totalTokens?:number}}|{callId:string;ok:false;error:{kind:string;message:string}};
-export const AGENT_TOOL_NAMES = ['documents_search','documents_read','messages_reply','tasks_create','tasks_update','tasks_wait','memory_search','memory_remember','calendar_free_busy','calendar_create'] as const;

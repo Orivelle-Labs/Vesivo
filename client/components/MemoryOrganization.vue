@@ -5,6 +5,7 @@ import type { MethodMap } from '../../shared/ipc';
 import { dateLabel, withinTextLimit } from '../agent';
 import { knowledgeText, memoryText, memorySourceLabel, scopeLabel, suggestionKind, suggestionKinds, type SuggestionPair } from '../memory';
 import { useClientStore } from '../stores/client';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 import MemoryTypeTag from './MemoryTypeTag.vue';
@@ -174,11 +175,9 @@ function close() {
 <template>
   <Modal open surface title="记忆整理建议" @update:open="close">
     <section ref="panel" class="memory-organization">
-      <header class="dlg-title">
-        <h2 aria-hidden="true">记忆整理建议</h2>
+      <DialogHeader title="记忆整理建议" close-label="关闭整理建议" :disabled="writing" @close="close">
         <span v-if="ready && list.length" aria-live="polite">{{list.length}} 组待处理</span>
-        <button class="cross" aria-label="关闭整理建议" :disabled="writing" @click="close"><Icon name="x"/></button>
-      </header>
+      </DialogHeader>
       <div v-if="done" class="organization-complete" role="status">
         <span><Icon name="check"/></span>
         <h3>整理建议已全部处理</h3>

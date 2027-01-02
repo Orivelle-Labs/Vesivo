@@ -9,15 +9,18 @@ import ConversationReview from '../components/ConversationReview.vue';
 import TopicMark from '../components/TopicMark.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import ConversationAvatar from '../components/ConversationAvatar.vue';
+import ConversationListRow from '../components/ConversationListRow.vue';
+import DialogHeader from '../components/DialogHeader.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MessageText from '../components/MessageText.vue';
 import { messageBody, plainMessageText } from '../message-text';
-import { activityRow, chatKind, inboxSections, issueThread, nextIssueKey, reviewLabel, threadName, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
+import { activityRow, chatKind, inboxSections, issueThread, nextIssueKey, replyKind, reviewLabel, threadName, turnSize, type ConversationGroup, type ConversationTab } from '../conversations';
 import { dateLabel } from '../agent';
 import { day, outgoing, sender, timeLabel, useConversationHistory, useHandledHistory } from '../conversation-history';
 import { useClientStore } from '../stores/client';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
+import { useRowSwipe } from '../composables/useRowSwipe';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
 import TopicIndex from '../components/TopicIndex.vue';
 import { useTopicDirectory } from '../composables/useTopicDirectory';
@@ -50,9 +53,14 @@ const inbox = computed(() => tab.value === '待处理' && !keyword.value);
 const collapsed = ref(false), issueKey = ref('');
 const focusGroup = ref(''), configure = ref<string>();
 const focus = computed(() => client.snapshot?.agent.focus);
-const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords} = useHandledHistory(computed(() => tab.value==='已处理'));
+const {rows:done,loading:loadingRecords,failed:recordsFailed,load:reloadRecords,change:applyHandled} = useHandledHistory(computed(() => tab.value==='已处理'));
 const clearing = ref(false);
-const undo = ref<{changeId:string;message:string;key:string}>();
+const closingRow = ref('');
+const animateRows = computed(() => inbox.value ||
+  tab.value==='已处理' && !!closingRow.value && !done.value.some(r=>r.chatId===closingRow.value));
+const swipe = useRowSwipe(computed(() => tab.value==='已处理' ? list.value : undefined),closeFromList);
+let navigation = 0;
+const undo = ref<{changeId:string;message:string;key:string;top:number;navigation:number}>();
 let undoTimer: ReturnType<typeof setTimeout> | undefined;
 function dismissUndo() { clearTimeout(undoTimer); undo.value=undefined; }
 onBeforeUnmount(dismissUndo);
@@ -60,22 +68,41 @@ const handledList = computed(()=>done.value.map(r=>[r.chatId,r.task?.taskId,r.ti
 watch([handledList,tab,keyword,loadingRecords],()=>{ clearing.value=false; });
 async function changeHandled(params:MethodMap['tasks.handled']) {
   if(client.busyFor('handled') || params.action==='clear' && (!clearing.value || keyword.value || recordsFailed.value || loadingRecords.value)) return;
-  const account = client.snapshot?.connection.accountAlias;
-  const before = client.snapshot?.agent.handledRevision;
   const key = active.value?.key ?? '';
-  const name = chat.value?.name;
-  const result = await client.call('tasks.handled',params);
-  const changeId = client.snapshot?.agent.handledRevision;
-  if(!result || !account || client.snapshot?.connection.accountAlias!==account || !changeId || changeId===before) return;
+  const visit = navigation, top = list.value?.scrollTop ?? 0;
+  const name = params.action==='close' ? names.value.get(params.chatId)?.name : undefined;
+  const restore = undo.value;
+  // Removing the last row can clamp the scroll offset to the new bottom.
+  const atRemoval = params.action==='undo' && restore && list.value &&
+    Math.abs(top - Math.min(restore.top,list.value.scrollHeight - list.value.clientHeight)) < 1;
+  const changeId = await applyHandled(params);
+  if(!changeId) return;
   clearing.value=false;
   if(params.action==='undo') {
-    chosen.value=undo.value?.key ?? '';
+    // An explicit move during either request always wins over undo.
+    if (atRemoval && restore && restore.navigation===navigation && list.value
+        && (list.value.scrollTop===top || list.value.scrollTop===restore.top)
+        && rows.value.some(r=>r.key===restore.key)) {
+      chosen.value=restore.key;
+      list.value.scrollTop=restore.top;
+    }
     dismissUndo();
     return;
   }
   dismissUndo();
-  undo.value={changeId,key,message:params.action==='clear'?'已清理全部会话':name?'已关闭会话「'+name+'」':'已关闭会话'};
+  undo.value={changeId,key,top,navigation:visit,
+    message:params.action==='clear'?'已清理全部会话':name?'已关闭「'+name+'」':'已关闭会话'};
   undoTimer=setTimeout(dismissUndo,8000);
+}
+async function closeFromList(chatId:string) {
+  if (tab.value!=='已处理' || closingRow.value || client.busyFor('handled') || !rows.value.some(r=>r.chatId===chatId)) return;
+  closingRow.value=chatId;
+  try {
+    await changeHandled({action:'close',chatId});
+    await nextTick();
+  } finally {
+    closingRow.value='';
+  }
 }
 const counts = computed<Record<ConversationTab,number>>(() => ({
   '待处理':client.queue.count, '关注':focus.value?.count ?? 0, '已处理':0,
@@ -88,6 +115,7 @@ const tabHint: Partial<Record<ConversationTab,string>> = {
 const watched = computed(() => (focus.value?.rules ?? []).filter(r => names.value.get(r.chatId)?.name.toLocaleLowerCase().includes(keyword.value))
   .sort((a,b) => b.count-a.count || b.since-a.since));
 watch([() => client.snapshot?.connection.accountAlias,() => client.snapshot?.connection.sessionId], () => {
+  swipe.reset();
   dismissUndo(); clearing.value=false;
   query.value='';
   focusGroup.value=''; configure.value=undefined;
@@ -114,6 +142,13 @@ const visibleLimit = computed(() => inbox.value && chosen.value
   ? Math.max(limit.value, ...groups.value.map(section=>section.rows.findIndex(r=>r.key===chosen.value)+1))
   : limit.value);
 const rows = computed(() => groups.value.flatMap(group => group.collapsible && collapsed.value ? [] : group.rows.slice(0,visibleLimit.value)));
+// Choose the row sliding into the vacated slot before the detail view can
+// fall back to the first chat. The last row has only a previous neighbour.
+watch([() => tab.value==='已处理' ? rows.value : undefined, keyword], ([next,term],[previous,oldTerm]) => {
+  if (!previous || !next?.length || term!==oldTerm || !chosen.value || next.some(r=>r.key===chosen.value)) return;
+  const index = previous.findIndex(r=>r.key===chosen.value);
+  if (index>=0) chosen.value=next[Math.min(index,next.length-1)].key;
+}, {flush:'sync'});
 // Only an explicit click can keep a muted search result open. Resolve it
 // from the live selection so removing the group also removes its details.
 const activeRow = computed(() => {
@@ -220,9 +255,9 @@ const subtitle = computed(() => {
   if (reviewing.value && task.value?.humanHandling) return '本轮不会自动发送';
   const quietUntil = thread.value ? policy.value.topicQuietUntil?.[thread.value] : policy.value.autoUntil;
   if ((quietUntil ?? 0) > client.now) return thread.value ? '此话题的新回复发送前由你确认' : '新来信先起草，发送前由你确认';
-  if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我时自动回复，@所有人由你决定';
-  if (client.replies.delivery === 'auto') return group.value ? '@我或 @所有人时自动回复' : '自动发送';
-  return group.value ? '@我或 @所有人时起草' : '发送前逐条确认';
+  if (group.value && client.snapshot?.agent.broadcastNeedsDecision) return '@我 时自动回复，@所有人 由你决定';
+  if (client.replies.delivery === 'auto') return group.value ? '@我 或 @所有人 时自动回复' : '自动发送';
+  return group.value ? '@我 或 @所有人 时起草' : '发送前逐条确认';
 });
 const collectingAllowed = computed(() => !!client.globalRead);
 const empty = computed(() => !client.feishuReady ? '连接飞书后收取消息' : loadingRecords.value ? '正在加载处理记录…' : recordsFailed.value ? '处理记录未加载完整' : keyword.value ? '未找到会话'
@@ -267,6 +302,7 @@ watch(() => client.conversationTarget, target => {
   }
 }, { immediate: true });
 function openRow(key:string) {
+  navigation++;
   directory.close();
   opened.value = chosen.value = key;
   nextTick(() => {
@@ -280,18 +316,21 @@ function openRow(key:string) {
   });
 }
 function leaveActivity(element: Element) {
-  if (!inbox.value) return;
-  const row = element as HTMLButtonElement;
+  if (!animateRows.value) return;
+  const row = element as HTMLElement;
   // Preserve the outgoing row's position as the other rows move up. It is
   // no longer a target for clicks, accessibility or arrow-key navigation.
   row.style.setProperty('--row-top', row.offsetTop + 'px');
   row.inert = true;
   row.classList.remove('chosen');
+  row.querySelector('.chosen')?.classList.remove('chosen');
 }
 watch(() => client.queue.count, (count, old) => {
   if (count && !old && !manualTab && !keyword.value && !opened.value) tab.value = '待处理';
 });
 watch([tab, keyword], () => {
+  swipe.reset();
+  navigation++;
   if (!inbox.value || !chat.value?.muted) opened.value = '';
   limit.value = 40;
   if (list.value) list.value.scrollTop = 0;
@@ -301,6 +340,8 @@ watch(() => activeRow.value?.key, key => {
   showRecords.value = false;
   if (key !== opened.value) opened.value = '';
   chosen.value = key || '';
+  // Only explicit clicks and keyboard navigation should reveal a handled row.
+  if (tab.value==='已处理' && key!==opened.value) return;
   nextTick(() => list.value?.querySelector('.chosen')?.scrollIntoView({block:'nearest'}));
 }, {immediate:true});
 
@@ -353,7 +394,7 @@ const summaryAnchor = computed(() => summaryCandidate(source.value) ? source.val
 const summaryBlock = computed(() => {
   const c = chat.value, state = client.snapshot;
   if (!state || !client.feishuReady) return '请先核对飞书连接';
-  if (!client.modelReady) return '请先连接总结使用的模型';
+  if (!client.modelReady) return '请先连接提炼记忆使用的模型';
   if (state.runtime.paused || state.runtime.sleeping) return '请先恢复活动';
   if (c?.paused) return '请先恢复此会话';
   if (!c?.selected || c.decision !== 'allowed' || c.readMode === 'off' || !c.actions.read_context
@@ -362,7 +403,7 @@ const summaryBlock = computed(() => {
   const rule = state.agent.policies.find(p => p.chatId === c.chatId);
   if (rule && !rule.inherited && (rule.revoked || !rule.enabled || !rule.modelConsent || rule.readBlocked))
     return '此会话已单独停用处理，请先在会话设置中核对';
-  if (thread.value && !summaryAnchor.value) return '当前话题暂无可总结的消息';
+  if (thread.value && !summaryAnchor.value) return '当前话题暂无可用于提炼记忆的消息';
   return '';
 });
 const canSummarize = computed(() => !summaryBlock.value);
@@ -401,7 +442,7 @@ async function saveTask() {
 <template>
   <div class="vc vc-workspace">
     <section class="vc-list">
-      <div class="list-title" data-tauri-drag-region>
+      <div class="list-title" :data-tauri-drag-region="client.macDragRegion ?? ''">
         <h1 data-tauri-drag-region>会话</h1>
       </div>
       <label class="searchbar">
@@ -444,9 +485,11 @@ async function saveTask() {
             <Icon v-if="section.icon" :name="section.icon"/>{{section.title}}<span class="digit">{{section.rows.length}}</span>
             <button v-if="tab==='已处理'&&!keyword" class="plain manage clear" :disabled="client.busyFor('handled')||loadingRecords||recordsFailed" @click="clearing=true">清理全部</button>
           </h3>
-          <TransitionGroup v-if="!section.collapsible || !collapsed" tag="div" :name="inbox?'vc-activity':'vc-static'" :css="inbox" class="vc-items"
+          <TransitionGroup v-if="!section.collapsible || !collapsed" tag="div" :name="animateRows?'vc-activity':'vc-static'" :css="animateRows" class="vc-items"
             :role="section.title ? undefined : 'group'" :aria-label="section.title ? undefined : '待处理会话 '+section.rows.length" @before-leave="leaveActivity">
-            <button v-for="r in section.rows.slice(0,visibleLimit)" :key="r.key" class="row" :class="{chosen:r.key===activeRow?.key}" :aria-pressed="r.key===activeRow?.key" @click="openRow(r.key)">
+            <ConversationListRow v-for="r in section.rows.slice(0,visibleLimit)" :key="r.key"
+              :handled-chat-id="tab==='已处理'?r.chatId:undefined" :name="names.get(r.chatId)?.name"
+              :chosen="r.key===activeRow?.key" :busy="client.busyFor('handled')" @open="openRow(r.key)" @close="closeFromList(r.chatId)">
               <span class="avatar-wrap">
                 <ConversationAvatar :seed="r.chatId" :group="names.get(r.chatId)?.chatType==='group'" :size="42"/>
                 <Transition name="vc-badge">
@@ -460,9 +503,9 @@ async function saveTask() {
                   <span v-if="r.issues" class="tag">{{ r.issues.length>1 ? r.issues.length+' 项' : reviewLabel(r) }}</span>
                   <time v-if="r.time">{{timeLabel(r.time,true)}}</time>
                 </span>
-                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview single-line :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:'))"/></span>
+                <span v-if="r.summary" class="row-summary ellipsis"><template v-if="r.senderName">{{r.senderName}}：</template><MessageText :text="r.summary" preview single-line :mentions-all="r.mentionsAll || r.task?.mentionsAll" :mentioned-me="r.mentionedMe || (r.approval?.toolName==='messages_reply' && names.get(r.chatId)?.chatType==='group' && replyKind(r.task)==='inbox')"/></span>
               </span>
-            </button>
+            </ConversationListRow>
           </TransitionGroup>
           <button v-if="section.rows.length>visibleLimit && (!section.collapsible || !collapsed)" class="plain" @click="limit=visibleLimit+40">显示更多</button>
         </template>
@@ -476,22 +519,28 @@ async function saveTask() {
         </button>
       </div>
       <div v-else class="list-foot"><kbd>↑</kbd><kbd>↓</kbd>切换会话<template v-if="reviewPanel?.editorHint"><i class="divider"></i><kbd>↵</kbd>{{reviewPanel.editorHint}}</template></div>
+      <div v-if="undo" class="vc-undo" :class="{inline:tab==='已处理'}" role="status">
+        <Icon name="check"/><span :title="undo.message">{{undo.message}}</span>
+        <button :disabled="client.busyFor('handled')" @click="changeHandled({action:'undo',changeId:undo.changeId})">
+          <Icon v-if="tab==='已处理'" name="undo"/>撤销
+        </button>
+      </div>
     </section>
     <FocusFeed v-if="tab==='关注'" :chat-id="focusGroup" @configure="configure=$event" @pending="openFocusReply"
       @delegate="x=>delegate({source:{chatId:x.chatId,focusItemId:x.itemId},context:x.title})"/>
     <section v-else class="vc-thread">
       <template v-if="active && chat">
-        <header class="detail-title" data-tauri-drag-region>
+        <header class="detail-title" :data-tauri-drag-region="client.macDragRegion ?? ''">
           <ConversationAvatar :seed="chat.chatId" :group="group" :size="41"/>
-          <div :key="chat.chatId" class="identity" data-tauri-drag-region>
-            <div class="name" data-tauri-drag-region><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
+          <div :key="chat.chatId" class="identity" :data-tauri-drag-region="client.macDragRegion ?? ''">
+            <div class="name" :data-tauri-drag-region="client.macDragRegion ?? ''"><h2 class="ellipsis">{{chat.name}}</h2><span class="tag">{{chatKind(chat)}}</span></div>
             <small class="ellipsis">{{subtitle}}</small>
           </div>
           <button v-if="chat.selected" class="plain vc-summary-action" :disabled="!canSummarize"
-            :title="summaryBlock || '从会话中提炼记忆'" aria-label="总结会话" @click="summarize()"><Icon name="wand"/><span>总结</span></button>
+            :title="summaryBlock || '从会话中提炼记忆'" aria-label="提炼记忆" @click="summarize()"><Icon name="wand"/><span>提炼记忆</span></button>
           <button v-if="group && chat.selected" class="plain group-action" :title="focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'" @click="configure=chat.chatId"><Icon name="follow"/><span>{{focus?.rules.some(r=>r.chatId===chat?.chatId)?'已关注':'关注群'}}</span></button>
           <button v-if="source?.text && !source.bodyDeleted && !source.deleted && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="add(source)"><Icon name="addTask"/><span>加入任务</span></button>
-          <button v-else-if="onTarget && task?.businessKey.startsWith('inbox:') && task.status!=='unknown' && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/><span>加入任务</span></button>
+          <button v-else-if="onTarget && task && replyKind(task)==='inbox' && task.status!=='unknown' && chat.selected" class="plain group-action" aria-label="加入任务" title="保存为本机待办，保留当前回复机会" :disabled="activeBusy || !client.feishuReady" @click="saveDecision"><Icon name="addTask"/><span>加入任务</span></button>
           <i class="separator"></i>
           <button class="icon" title="会话设置" aria-label="会话设置" @click="client.conversationPanel={kind:'directory',chatId:chat.chatId}"><Icon name="settings"/></button>
         </header>
@@ -533,7 +582,7 @@ async function saveTask() {
                   <time class="time">{{timeLabel(m.createTimeMs)}}</time>
                   <span v-if="m.mentionBackfill" class="caught" title="通过 @我专项收信补入，已按消息去重"><Icon name="inbox"/>专项补收</span>
                   <span v-if="m.baseline" class="tag">历史消息</span>
-                  <button v-if="canSummarize && summaryCandidate(m)" class="vc-bookmark" title="总结这条消息和上下文" aria-label="从此消息总结" @click="summarize(m)"><Icon name="wand"/></button>
+                  <button v-if="canSummarize && summaryCandidate(m)" class="vc-bookmark" title="从这条消息和上下文提炼记忆" aria-label="从此消息提炼记忆" @click="summarize(m)"><Icon name="wand"/></button>
                   <button v-if="m.text && !m.bodyDeleted && !m.deleted && chat.selected" class="vc-bookmark" title="加入任务" aria-label="从此消息加入任务" :disabled="activeBusy || !client.feishuReady" @click="add(m)"><Icon name="addTask"/></button>
                 </div>
                 <button v-if="directory.available && !thread && m.threadId" type="button" class="topic-link" :disabled="activeBusy"
@@ -598,14 +647,8 @@ async function saveTask() {
       </div>
     </section>
   </div>
-  <div v-if="undo" class="vc-undo" role="status">
-    <Icon name="check"/><span>{{undo.message}}</span>
-    <button :disabled="client.busyFor('handled')" @click="changeHandled({action:'undo',changeId:undo.changeId})">撤销</button>
-  </div>
   <Modal surface :open="clearing" title="清理全部已处理会话？" @update:open="clearing=$event">
-    <header class="dlg-title"><h2 aria-hidden="true">清理全部已处理会话？</h2>
-      <button class="cross" aria-label="关闭" @click="clearing=false"><Icon name="x"/></button>
-    </header>
+    <DialogHeader title="清理全部已处理会话？" @close="clearing=false"/>
     <div class="vc-clear-info">
       <p>将 {{done.length}} 个会话从「已处理」列表移除。聊天消息、处理记录和待处理事项都会保留。</p>
       <p>有新的处理结果时，对应会话会再次出现。</p>

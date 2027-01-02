@@ -7,11 +7,23 @@ import type { ProductReply, ProductRequest } from '../../shared/ipc';
 
 declare const __VESIVO_VERSION__: string;
 
-type Status = 'idle' | 'disabled' | 'current' | 'available' | 'verified';
-type Action = 'check' | 'download' | 'install';
+type Status = 'idle' | 'disabled' | 'current' | 'available' | 'verified' | 'major';
+type Action = 'check' | 'download' | 'install' | 'openNotes';
 type Progress = { requestId: string; downloaded: number; total: number | null };
 type InstallProgress = { requestId: string; phase: 'installing' };
 const interval = 2 * 60 * 60 * 1000;
+
+// An unexpected IPC result must never start a download or expose an install button.
+function validTarget(status: Status, current: string, target: string) {
+  const stable = /^(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9})){2}$/;
+  if (typeof current !== 'string' || typeof target !== 'string' || !stable.test(current) || !stable.test(target)) return false;
+  // A tagged build knows its own version independently of the IPC reply.
+  if (__VESIVO_VERSION__.startsWith('v') && __VESIVO_VERSION__ !== 'v' + current) return false;
+  const [major, minor, patch] = current.split('.').map(Number);
+  const [nextMajor, nextMinor, nextPatch] = target.split('.').map(Number);
+  if (status === 'major') return nextMajor === major + 1;
+  return nextMajor === major && (nextMinor === minor + 1 || nextMinor === minor && nextPatch > patch);
+}
 
 export const useUpdates = defineStore('updates', () => {
   const client = useClientStore();
@@ -31,7 +43,7 @@ export const useUpdates = defineStore('updates', () => {
   let stop: UnlistenFn | undefined;
   let unwatch: (() => void) | undefined;
   const ready = computed(() => status.value === 'verified');
-  const offered = computed(() => status.value === 'available' || ready.value);
+  const offered = computed(() => status.value === 'available' || ready.value || status.value === 'major');
   const percent = computed(() => progress.value?.total
     ? Math.min(100, Math.floor(100 * progress.value.downloaded / progress.value.total)) : undefined);
   const progressLabel = computed(() => {
@@ -45,10 +57,17 @@ export const useUpdates = defineStore('updates', () => {
 
   async function perform(action: Action, background = false) {
     if (operation.value || status.value === 'disabled') return;
-    if (action === 'download' && status.value !== 'available' || action === 'install' && !ready.value) return;
+    if (action === 'download' && status.value !== 'available'
+      || action === 'install' && (!ready.value || background)
+      || action === 'openNotes' && (status.value !== 'major' || background)) return;
     const requestId = crypto.randomUUID();
     active = requestId;
     operation.value = action;
+    if (action === 'check') {
+      // Native rechecks revoke the last offer, including on network failure.
+      status.value = 'idle';
+      target.value = '';
+    }
     if (action === 'install') {
       client.installingUpdate = true;
       waitingForIdle.value = true;
@@ -57,7 +76,7 @@ export const useUpdates = defineStore('updates', () => {
     error.value = '';
     const request: ProductRequest = action === 'check'
       ? { requestId, method: 'update.check', params: {} }
-      : { requestId, method: action === 'download' ? 'update.download' : 'update.install',
+      : { requestId, method: `update.${action}`,
           params: { version: target.value, confirm: true } };
     try {
       const reply = await invoke<ProductReply>('vesivo_call', { request });
@@ -67,10 +86,13 @@ export const useUpdates = defineStore('updates', () => {
         if (!cancelling.value || reply.error.message !== '下载已取消。') error.value = reply.error.message;
         return;
       }
-      const result = reply.data as {status: Status; version?: string};
-      if (!['disabled','current','available','verified'].includes(result.status)) throw Error();
-      if (['available','verified'].includes(result.status) && !/^\d+\.\d+\.\d+$/.test(result.version ?? '')) throw Error();
-      target.value = result.version ?? '';
+      const result = reply.data as {status: Status; currentVersion: string; version: string};
+      if (!['disabled','current','available','verified','major'].includes(result.status)) throw Error();
+      const hasTarget = ['available','verified','major'].includes(result.status);
+      if (hasTarget && !validTarget(result.status, result.currentVersion, result.version)) throw Error();
+      if (action !== 'check' && (result.version !== target.value ||
+          result.status !== (action === 'openNotes' ? 'major' : 'verified'))) throw Error();
+      target.value = hasTarget ? result.version : '';
       status.value = result.status;
     } catch {
       error.value = '更新服务不可用，请稍后重试。';

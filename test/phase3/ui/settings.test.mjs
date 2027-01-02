@@ -20,10 +20,10 @@ test('a legacy settings snapshot still shows its data and update status without 
   const client={busy:false,busyFor:()=>false,snapshot:{agent:{budget:{maxModelCalls:1}},connection:{},preferences:{appearance:'system'},data:{messageCount:42}}};
   const Stub=()=>null;
   const shared={vue,'../stores/client':{useClientStore:()=>client}};
-  const panel=compile('components/UpdatePanel.vue',{...shared,'./Toggle.vue':{default:Stub},
+  const panel=compile('components/UpdatePanel.vue',{...shared,'./Toggle.vue':{default:Stub},'./Modal.vue':{default:Stub},
     '../stores/updates':{useUpdates:()=>({status:'current',version:'v1.0.0',automatic:true,ready:false,offered:false})}});
   const modules={...shared,'../components/UpdatePanel.vue':{default:panel}};
-  for (const name of ['ChoiceMenu','Icon','Toggle','Modal','ModelSettings']) modules['../components/'+name+'.vue']={default:Stub};
+  for (const name of ['ChoiceMenu','DialogHeader','Icon','Toggle','Modal','ModelSettings']) modules['../components/'+name+'.vue']={default:Stub};
   const html=await renderToString(vue.createSSRApp(compile('pages/SettingsPage.vue',modules)));
   assert.match(html,/当前版本 v1\.0\.0/);
   assert.match(html,/管理数据/);

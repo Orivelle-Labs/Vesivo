@@ -283,10 +283,10 @@ function formatCredentialTime(value: string | null | undefined) {
 <template>
   <Modal :open="client.connectionOpen" surface :title="identityDone?'飞书账号':pending?'确认飞书账号':heading" @update:open="close">
     <div v-if="!identityDone || activeFlow" class="connect" :class="[stage, { 'app-selection': replacing || bearerRecovery }]">
-      <ConnectionArt :state="stage"/>
+      <ConnectionArt :state="stage" :data-tauri-drag-region="client.macDragRegion"/>
       <button type="button" class="cross" aria-label="关闭" @click="close(false)"><Icon name="x"/></button>
       <div class="cbody">
-        <h2>{{heading}}</h2><p :role="dpopFailure?'alert':undefined">{{note}}</p>
+        <h2 :data-tauri-drag-region="client.macDragRegion">{{heading}}</h2><p :role="dpopFailure?'alert':undefined">{{note}}</p>
         <p v-if="client.error" class="vs-inline-notice" role="alert">{{client.error}}</p>
         <p v-else-if="connection?.reason && !activeFlow && !pending && !canRestoreLogin && !dpopFailure && connection.oauthState!=='expired'" class="vs-inline-notice" role="status">{{connection.reason}}</p>
         <p v-else-if="!activeFlow&&!pending&&!canRestoreLogin&&connection&&['organization_blocked','network_error','security_confirmation_required','capability_limited'].includes(connection.oauthState)" role="status">{{oauthLabels[connection.oauthState]}}</p>
@@ -347,7 +347,7 @@ function formatCredentialTime(value: string | null | undefined) {
       </div>
     </div>
     <div v-else class="account">
-      <header class="dlg-title">
+      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
         <button v-if="panel!=='main'" class="back" aria-label="返回" @click="back"><Icon name="back"/></button>
         <h2>{{({main:'飞书账号',read:'收信授权',tools:'扩展权限',expiry:'授权详情'})[panel]}}</h2>
         <button class="cross" aria-label="关闭" @click="close(false)"><Icon name="x"/></button>

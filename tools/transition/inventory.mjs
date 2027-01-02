@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT, hash } from '../phase4/integrity.mjs';
+import { AGENT_TOOL_NAMES } from '../../shared/agent.ts';
 
 const git=(...args)=>execFileSync('git',args,{cwd:ROOT,encoding:'utf8'}).trimEnd();
 const read=name=>readFileSync(join(ROOT,name),'utf8');
@@ -17,14 +18,14 @@ const core='crates/vesivo-core/src/',worker='crates/vesivo-worker/src/';
 const groups=[
   ['协议','contracts.js client/schema.mjs','lib.rs request.rs contract.json','regression::'],
   ['进程','client/worker.mjs client/native-credentials.mjs client/native-model.mjs','@main.rs ^worker.rs ^external_runtime.rs','worker::tests, transition_tests'],
-  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs inbox/retention.rs agent/storage.rs agent/retention.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, updates::install::cleanup::tests'],
+  ['存储','client/database.mjs state/store.js agent/database.mjs','storage.rs inbox/store.rs inbox/accounts.rs inbox/retention.rs inbox/data/counts.rs agent/storage.rs agent/retention.rs ^data_directory.rs ^takeover.rs ^update_cleanup.rs','takeover::tests, regression::, storage::owner_tests, inbox::tests::accounts, inbox::tests::retention, inbox::tests::counts, agent::tests::history_compatibility, updates::install::cleanup::tests'],
   ['CLI','cli/adapter.js cli/agent-adapter.mjs','@adapter.rs @adapter/build.rs @adapter/parse.rs','adapter::tests'],
   ['连接','client/connection.mjs client/provisioning.mjs','feishu/connection.rs feishu/preparation.rs','feishu::tests'],
   ['客户端','client/service.mjs','service.rs request.rs inbox/chats.rs inbox/grants.rs inbox/data.rs inbox/data/topics.rs inbox/data/visible.sql inbox/data/directory.sql inbox/data/thread.sql','regression::, inbox::tests, inbox::tests::topic_pages'],
   ['收信','client/inbox.mjs messages/poller.js','inbox/monitor.rs inbox/poll.rs inbox/poll/threads.rs inbox/mention_settings.rs inbox/poll/mentions.rs inbox/display.rs inbox/paragraphs.rs topic.rs','inbox::tests'],
   ['动作','messages/send-service.js client/agent-tools.mjs','inbox/send.rs feishu/tools.rs feishu/calendar.rs','feishu::tests, inbox::tests, agent::tests'],
-  ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/requests.rs agent/local_tasks.rs agent/completed_tasks.rs agent/scheduler.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs agent/delegation.rs agent/delegation/actions.rs agent/delegation/planning.rs agent/delegation/progress.rs agent/delegation/delivery.rs agent/delegation/discovery.rs agent/delegation/feedback.rs','agent::tests'],
-  ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/inbox_queue.rs agent/owner_decision.rs agent/owner_facts.rs agent/human_handling.rs','agent::tests'],
+  ['任务','agent/schema.mjs agent/runtime.mjs','agent/schema.rs agent/catalog.rs agent/tools.json agent/task_kind.rs agent/limits.rs agent/requests.rs agent/local_tasks.rs agent/completed_tasks.rs agent/scheduler.rs agent/scheduler/task.rs agent/scheduler/turns.rs agent/scheduler/maintenance.rs agent/scheduler/snapshot.rs agent/scheduler/recovery.rs agent/execution.rs agent/approvals.rs agent/inference.rs agent/extraction.rs agent/delegation.rs agent/delegation/actions.rs agent/delegation/planning.rs agent/delegation/progress.rs agent/delegation/delivery.rs agent/delegation/discovery.rs agent/delegation/feedback.rs','agent::tests, agent::catalog::tests, agent::schema::tests, agent::task_kind::tests, agent_model::tests'],
+  ['回复','agent/commitments.mjs agent/reply.mjs','agent/reply.rs agent/context.rs agent/context/conversation.rs agent/context/memory.rs agent/context/draft.rs agent/context/task.rs agent/prompts.rs agent/image_batches.rs agent/inbox_queue.rs agent/owner_decision.rs agent/owner_facts.rs agent/human_handling.rs','agent::tests'],
   ['学习','agent/learning.mjs','learning.rs learning/batches.rs learning/conversation.rs learning/knowledge.rs learning/handling.rs learning/events.rs learning/images.rs learning/experience.rs learning/review.rs learning/dedup.rs agent/learning_jobs.rs agent/memory_migration.rs agent/organization.rs agent/organization/model.rs agent/organization/jobs.rs ^worker/organization.rs','agent::tests::learning_tests, agent::organization, worker::organization::tests, worker::model_tests, agent::tests'],
   ['群关注','agent/focus.mjs','focus.rs ^focus_notification.rs','agent::tests::focus_tests, agent::tests'],
 ].map(([name,old,implementation,tests])=>({name,old:old.split(' ').map(n=>'src/'+n),
@@ -52,6 +53,7 @@ const rustFields={...b.contract.fields,
   'reading.mentions':['enabled'],
   'data.messages':[...b.contract.fields['data.messages'],'summary','threadId','query','hitIndex','anchorMessageId'],
   'data.topics':['chatId','filter','query','offset','limit','threadId'],
+  'data.resetCounts':['confirm'],
   'agent.learnNow':[...b.contract.fields['agent.learnNow'],'selection'],
   'agent.learning':[...b.contract.fields['agent.learning'],'weekly','weeklyHour','includeImages'],
   'agent.replies':[...b.contract.fields['agent.replies'],'cloudDocuments'],
@@ -79,7 +81,7 @@ for(const path of [...b.modules,'config/phase3-assets.json']) {
 }
 for(const g of groups)for(const path of g.implementation)assert(read(path).length>0);
 const code=readdirSync(join(ROOT,core),{recursive:true}).filter(p=>/\.(rs|sql)$/.test(p)&&!p.includes('tests')&&!p.includes('regression')).map(p=>read(core+p)).join('\n');
-const currentTables=[...b.tables,'inbox_unread','inbox_traffic','message_quotes'].sort();
+const currentTables=[...b.tables,'inbox_unread','inbox_traffic','message_quotes','data_counters'].sort();
 assert.deepEqual(tableNames(code),currentTables);
 for(const m of Object.keys(rustFields))assert(code.includes('"'+m+'"'),m);
 for(const m of minus(a.methods,b.methods))assert(!code.includes('"'+m+'"'),m);
@@ -94,10 +96,37 @@ const remember=tools.find(t=>t.name==='memory_remember').parameters;
 assert.deepEqual(remember.properties.kind,{type:'string',enum:['fact','relationship']});
 delete remember.properties.kind;
 remember.required=remember.required.filter(field=>field!=='kind');
-assert.deepEqual(JSON.parse(read(core+'agent/tools.json')),tools);
+// Keep the model projection and ordered fields byte-compatible. Private actions
+// and readbacks are deliberately absent from the sealed provider contract.
+const catalog=JSON.parse(read(core+'agent/tools.json'));
+const modelTools=Object.entries(catalog.model);
+const internalTools=Object.entries(catalog.internal);
+const allTools=[...modelTools,...internalTools];
+const projected=modelTools.map(([name,{description,parameters}])=>({name,description,parameters}));
+assert.deepEqual(projected,tools);
+assert.equal(JSON.stringify(projected),JSON.stringify(tools));
+assert.deepEqual(AGENT_TOOL_NAMES,legacyAgent.TOOL_NAMES);
+assert.deepEqual(Object.keys(catalog.internal),['messages_react']);
+assert.equal(catalog.internal.messages_react.action,'reply');
+assert.deepEqual(catalog.internal.messages_react.parameters.required,['chatId','parentMessageId','emojiType']);
 assert.deepEqual([...legacyAgent.EXTERNAL_TOOLS],b.externalTools);
-const localTools=minus(legacyAgent.TOOL_NAMES,b.externalTools);
-for(const p of legacyAgent.TOOL_NAMES)assert(code.includes('"'+p+'"'),p);
+assert.deepEqual(modelTools.filter(([,t])=>t.effect.startsWith('external_')).map(([name])=>name),b.externalTools);
+assert.deepEqual(modelTools.filter(([,t])=>t.effect==='external_write').map(([name])=>name),[...legacyAgent.WRITE_TOOLS]);
+assert.deepEqual(allTools.filter(([,t])=>t.effect==='local_read').map(([name])=>name),['memory_search']);
+assert.deepEqual(Object.fromEntries(modelTools.filter(([,t])=>t.action!==null).map(([name,t])=>[name,t.action])),legacyAgent.TOOL_ACTION);
+assert.deepEqual(Object.fromEntries(allTools.filter(([,t])=>t.readback).map(([name,t])=>[name,t.readback])),{
+  messages_reply:'messages_reconcile',messages_react:'messages_react_reconcile',calendar_create:'calendar_reconcile'
+});
+const effects={local_read:'本机读取',local_write:'本机写入',external_read:'外部读取',external_write:'外部写入'};
+for(const [name,t] of allTools){
+  assert(code.includes('"'+name+'"'),name);
+  assert.equal(t.module,name.split('_')[0],name);
+  assert(Object.hasOwn(effects,t.effect),name);
+  assert.equal(t.effect==='external_write',Object.hasOwn(t,'readback'),name);
+  assert.equal(t.parameters.additionalProperties,false,name);
+  assert.deepEqual(t.parameters.required,Object.keys(t.parameters.properties),name);
+  assert(t.authorization && t.verification,name);
+}
 const archive=JSON.parse(read('config/transition-v4.json'));
 assert.equal(archive.source,baseline);
 for(const p of [...b.modules,'config/phase3-assets.json','config/cli-lock.json','config/runtime-lock.json'])assert.equal(archive.files[p],hash(readFileSync(join(ROOT,p))),p);
@@ -140,16 +169,28 @@ line('当前 Rust 另提供 '+label('reading.mentions')+' 单独开关群聊专�
 line(label('communication.get')+' 和 '+label('communication.suggestions')+' 只读查看沟通偏好与称呼建议。'+label('communication.save')+' 和 '+label('communication.resolve')+' 按目标版本或建议依据写入，不授予发送权限。');
 line('委托使用 '+label('tasks.delegate')+' 按动作校验字段、版本和确认，首条与新增对象的消息均须本人审阅。');
 line(label('tasks.deleteCompleted')+' 只删除本人确认的已完成任务，按任务列表版本和所选编号整批核对。');
+line(label('data.resetCounts')+' 要求当前版本与明确确认，仅重置当前账号的总数和本期新增，不删除消息、正文或发送记录，也不更改待核对状态。');
 line('');
-line('本地任务和记忆工具为 '+localTools.map(label).join('、')+'。');
-line('外部工具为 '+b.externalTools.map(label).join('、')+'。调用前复核身份、权限、额度和操作记录。');
+line('## 静态工具目录');
+line('');
+line('[目录](../../crates/vesivo-core/src/agent/tools.json)中的模型工具按声明顺序提供名称、描述和参数。原生层[独立核对工具白名单](../../src-tauri/src/agent_model.rs)，核心逐次检查身份、策略、权限、额度和参数。表中的动作指策略项，例外仍需单次审批。');
+line('表情仅由核心提出逐条审批。外部写入的核验命令仅用于回读原操作，模型不能调用。回复话题由核心按原消息绑定。');
+line('');
+line('| 模块 | 工具和参数 | 模型可见 | 副作用 | 授权要求 | 核验方式 |');
+line('| --- | --- | --- | --- | --- | --- |');
+for(const [name,t] of allTools){
+  const parameters=t.parameters.required.map(label).join('、');
+  const action=t.action ? label(t.action)+'<br>' : '';
+  const receipt=t.readback ? '<br>'+label(t.readback) : '';
+  line('| '+[label(t.module),label(name)+'<br>'+parameters,Object.hasOwn(catalog.model,name)?'是':'否',effects[t.effect],action+t.authorization,t.verification+receipt].join(' | ')+' |');
+}
 line('');
 line('## 宿主请求与窗口');
 line('');
 const nativeGroups=[
   ['API 与路由','model.save model.saveChatGPT model.delete model.test model.list','model::tests、agent_model::tests、worker::model_tests'],
   ['登录','model.login.start model.login.status model.login.open model.login.cancel','model_login::tests、lifecycle::tests'],
-  ['更新','update.check update.download update.cancel update.install','updates::tests、updates::handoff::、updates::install::、takeover::tests'],
+  ['更新','update.check update.download update.cancel update.install update.openNotes','updates::tests、updates::handoff::、updates::install::、takeover::tests'],
 ];
 const native=read('src-tauri/src/protocol.rs').split('pub fn validate_request(')[1].split('#[cfg(test)]')[0];
 const methods=[...new Set([...native.matchAll(/"((?:model|update)\.[\w.]+)"/g)].map(x=>x[1]))].sort();

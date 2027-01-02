@@ -24,7 +24,7 @@ const hook = registerHooks({ resolve(specifier, context, next) {
 } });
 const { useClientStore } = await import('../../../client/stores/client.ts');
 const { useLocalPage } = await import('../../../client/composables/useLocalPage.ts');
-const { useConversationHistory } = await import('../../../client/conversation-history.ts');
+const { useConversationHistory, useHandledHistory } = await import('../../../client/conversation-history.ts');
 const { useTopicDirectory } = await import('../../../client/composables/useTopicDirectory.ts');
 hook.deregister();
 
@@ -42,6 +42,57 @@ function reviewFixture(t) {
 
 const readScopes=['im:chat:read','im:message','im:message.p2p_msg:get_as_user','im:message.group_msg:get_as_user'];
 const readableGroup={chatType:'group',chatMode:'group',selected:true,selectable:true,decision:'allowed',readMode:'inherit',actions:{read_context:true}};
+
+test('handled history waits for the matching receipt and never restores another close batch or login',async t=>{
+  const client=reviewFixture(t), reads=[], writes=[];
+  const turns=['a','b','b','c'].map((chatId,i)=>({chatId,taskId:'t'+i,updatedAtMs:10-i,
+    businessKey:'inbox:'+i,status:'completed',source:{messageIds:[]},incoming:'turn '+i,
+    ...(i===3?{handledClosed:'earlier'}:{})}));
+  client.snapshot={...client.snapshot,data:{...client.snapshot.data,taskCount:turns.length},
+    agent:{...client.snapshot.agent,tasks:turns.slice(0,1),handledRevision:'earlier'}};
+  client.call=(method,params)=>new Promise(finish=>(method==='tasks.list'?reads:writes).push({params,finish}));
+  let history;
+  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}});
+  const app=renderer.createApp({setup(){history=useHandledHistory(Vue.ref(true));return ()=>null;}});
+  app.mount({});t.after(()=>app.unmount());
+  const ids=()=>history.rows.value.map(row=>row.chatId);
+  const push=async id=>{
+    client.snapshot={...client.snapshot,revision:client.snapshot.revision+1,agent:{...client.snapshot.agent,handledRevision:id}};
+    await Vue.nextTick();
+  };
+  reads[0].finish({tasks:turns});await Vue.nextTick();
+  assert.deepEqual(ids(),['a','b']);
+  const close=history.change({action:'close',chatId:'b'});
+  await push('close-b');
+  assert.deepEqual(ids(),['a','b'],'the event alone cannot identify the closed archive rows');
+  writes[0].finish(client.snapshot);
+  assert.equal(await close,'close-b');
+  assert.deepEqual(ids(),['a']);
+  const undo=history.change({action:'undo',changeId:'close-b'});
+  await push('undo-b');
+  writes[1].finish(client.snapshot);
+  assert.equal(await undo,'undo-b');
+  assert.deepEqual(ids(),['a','b']);
+  assert.equal(history.rows.value[1].records.length,2);
+  assert.equal(reads.length,1);
+  const stale=history.change({action:'close',chatId:'b'});
+  await push('newer');
+  writes[2].finish(undefined);
+  assert.equal(await stale,undefined);
+  await Vue.nextTick();
+  assert.equal(reads.length,2,'an unrelated revision must reload even after a failed write');
+  client.snapshot={...client.snapshot,connection:{...client.snapshot.connection,sessionId:'second'}};
+  await Vue.nextTick();
+  reads[1].finish({tasks:turns});await Vue.nextTick();
+  assert.deepEqual(ids(),['a'],'a late page from a previous session is ignored');
+  reads[2].finish({tasks:turns});await Vue.nextTick();
+  assert.deepEqual(ids(),['a','b']);
+  const expiring=history.change({action:'close',chatId:'a'});
+  client.snapshot={...client.snapshot,data:{...client.snapshot.data,bodyCount:0}};
+  await Vue.nextTick();
+  assert.deepEqual(ids(),['a'],'expired archive entries must disappear immediately');
+  writes[3].finish(undefined);await expiring;
+});
 
 test('topic paging discards stale and misrouted rows and never acknowledges the whole chat',async t=>{
   // Unmount before the shared fixture restores window.

@@ -18,7 +18,7 @@ impl Service {
             let mut job=self.new_task(&json!({"chatId":next["chatId"],"businessKey":next["key"],"title":if manual{"手动总结"}else{"定期总结"},"instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;
             job["learning"] = next["learning"].clone();
             if let Some(selected) = next["learning"].get("selection") {
-                job["title"] = json!("会话总结");
+                job["title"] = json!("提炼记忆");
                 job["source"]["messageIds"] = json!(items(&selected["samples"]).iter().map(|r|&r["id"]).collect::<Vec<_>>());
             }
             self.save_task(&job)?;
@@ -502,7 +502,7 @@ impl Service {
         let chat = s(&rule["chatId"]);
         let mut job = V::Null;
         self.agent.deadline =
-            Some((self.now() + 65000).min(rule["until"].as_i64().unwrap_or(i64::MAX)));
+            Some((self.now() + FOCUS_TIMEOUT_MS).min(rule["until"].as_i64().unwrap_or(i64::MAX)));
         let result = (|| -> Result<Option<Code>> {
             job = self.agent_tx(|| {
                 let mut j=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-analysis:{}",self.id()),"title":"群动态分析","instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;

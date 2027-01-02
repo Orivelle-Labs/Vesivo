@@ -4,6 +4,7 @@ import type { AgentMemory } from '../../shared/agent';
 import { dateLabel } from '../agent';
 import { memoryDisabled, memorySourceLabel, memoryText, scopeLabel } from '../memory';
 import { useClientStore } from '../stores/client';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
 import MemoryTypeTag from './MemoryTypeTag.vue';
@@ -46,11 +47,9 @@ async function manage(action: 'disable'|'enable'|'global'|'chat') {
 <template>
   <Modal open surface title="记忆详情" @update:open="emit('close')">
     <section class="memory-detail">
-      <header class="dlg-title">
-        <h2 aria-hidden="true">记忆详情</h2>
+      <DialogHeader title="记忆详情" @close="emit('close')">
         <MemoryTypeTag :type="memory.category"/>
-        <button aria-label="关闭" class="cross" @click="emit('close')"><Icon name="x"/></button>
-      </header>
+      </DialogHeader>
       <p class="vs-preserve-text memory-body">{{memoryText(memory)}}</p>
       <section class="memory-info">
         <div class="memory-setting">

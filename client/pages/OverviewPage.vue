@@ -4,7 +4,7 @@ import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
-import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
+import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, replyKind, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
 import { participationLabel, participationReview } from '../tasks';
@@ -129,10 +129,10 @@ async function complete() {
 </script>
 <template>
   <div class="vo" :class="{ 'vo-landing': landing }">
-    <header data-tauri-drag-region>
+    <header :data-tauri-drag-region="client.macDragRegion ?? ''">
       <div class="scene" aria-hidden="true"><LakeBirds /></div>
       <div class="hello">
-        <div class="greeting" data-tauri-drag-region>
+        <div class="greeting" :data-tauri-drag-region="client.macDragRegion ?? ''">
           <h1 data-tauri-drag-region><template v-if="name"><span data-tauri-drag-region :title="name">{{name}}</span>，</template>{{greeting}}</h1>
           <div class="date">{{date.getMonth()+1}} 月 {{date.getDate()}} 日<span>星期{{'日一二三四五六'[date.getDay()]}}</span></div>
         </div>
@@ -157,7 +157,7 @@ async function complete() {
               <ConversationAvatar :seed="r.chatId" :group="chats.get(r.chatId)?.chatType==='group'" :size="38"/>
               <span class="copy">
                 <strong><span>{{reviewName(r)}}</span>
-                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
+                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task && replyKind(r.task)==='inbox'" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
                 <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview single-line/></span>
               </span>

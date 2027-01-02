@@ -40,7 +40,10 @@ export interface MentionInbox {
   enabled:boolean;granted:boolean;chatIds:string[];lastCheckMs:number|null;
   status:'off'|'needs_authorization'|'paused'|'empty'|'ready'|'collecting'|'error';error?:string|null;
 }
-export interface ClientSnapshot {communicationAvailable?:boolean;communicationChange?:{changeId:string};schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{mentionInbox?:MentionInbox;inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:{traffic?:IncomingTraffic;messageCount:number;bodyCount:number;operationCount:number;unknownCount:number;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun;taskChange?:{deletedTaskIds?:string[];taskId?:string;existing?:boolean;changeId?:string}}
+export interface DataCounts<T = number> { messageCount:T; bodyCount:T; operationCount:T; unknownCount:T }
+// Settings counters may outlive stored records. Preserve exact values above Number.MAX_SAFE_INTEGER.
+export interface DataStatistics { total:DataCounts<number|string>; period:DataCounts<number|string>; periodStartMs:number; resetAtMs?:number }
+export interface ClientSnapshot {communicationAvailable?:boolean;communicationChange?:{changeId:string};schemaVersion:2;revision:number;phase:3;autonomousEnabled:boolean;writesEnabled:boolean;runtime:{mentionInbox?:MentionInbox;inbox?:{nextPageToken?:string;lastReadMs:number|null;lastDiscoveryMs:number|null;error:string|null;recentIds:string[]};status:string;paused:boolean;sleeping:boolean;activeReads:number;engine:"rust";cliVersion:string;externalProfile:ExternalProfileStatus};connection:Connection;chats:Chat[];readGrants:ReadGrant[];preferences:Preferences;data:DataCounts & {counts?:DataStatistics;traffic?:IncomingTraffic;taskCount:number;workCount?:number;memoryCount:number;proposalCount?:number;memoryVersion?:string;proposalVersion?:string};model:ModelConfig|null;agent:AgentSnapshot;memoryOrganization?:MemoryOrganizationRun;taskChange?:{deletedTaskIds?:string[];taskId?:string;existing?:boolean;changeId?:string}}
 export type DelegationRequest =
   | {action:'plan'; instruction:string; chatId?:string;messageId?:string;focusItemId?:string;sourceTaskId?:string;suggestionId?:string;taskId?:string;version?:number}
   | {action:'confirm';taskId:string;version:number;text?:string}
@@ -89,6 +92,7 @@ export interface DiagnosticMethods {
 }
 export interface MethodMap {
   'update.check': Record<string,never>;
+  'update.openNotes': {version:string; confirm:true};
   'update.download': {version:string; confirm:true};
   'update.cancel': {downloadId:string};
   'update.install': {version:string; confirm:true};
@@ -121,6 +125,7 @@ export interface MethodMap {
     | {chatId:string;threadId:string;anchorMessageId:string;limit?:number}
     | {chatId:string;summary:SummaryFilter};
   'data.operations': {offset?:number;limit?:number};
+  'data.resetCounts': {confirm:'RESET_DATA_COUNTS'};
   'data.deleteBodies': Record<string,never>;
   'data.clearConfiguration': {confirm:'CLEAR_LOCAL_CONFIGURATION'};
   'data.eraseAll': {confirm:'ERASE_ALL_LOCAL_DATA'};

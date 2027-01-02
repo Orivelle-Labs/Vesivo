@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { createPinia, setActivePinia } from 'pinia';
 import * as Vue from 'vue';
+import { surface } from './surface-fixture.mjs';
 import { menuStubs } from './component-script-fixture.mjs';
 import { parse } from 'vue/compiler-sfc';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
@@ -58,7 +59,8 @@ function fixture(t, saved = api()) {
   };
   const initial = structuredClone(client.snapshot), Icon = { setup: () => () => Vue.h('span') };
   const Modal = { props: ['open'], setup: (props, { slots }) => () => props.open ? Vue.h('div', slots.default?.()) : null };
-  const component = componentScript(descriptor, { vue: Vue, 'reka-ui':menuStubs, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, './Modal.vue': { default: Modal },
+  const DialogHeader = surface('DialogHeader', Icon);
+  const component = componentScript(descriptor, { vue: Vue, 'reka-ui':menuStubs, '../components/ChoiceMenu.vue':{default:Icon}, './Icon.vue': { default: Icon }, './DialogHeader.vue': { default: DialogHeader }, './Modal.vue': { default: Modal },
     '../agent': { dateLabel: () => '合成日期' }, '../model-state': model, '../model-login': { createModelLoginFlow }, '../stores/client': { useClientStore: () => client } });
   let ui;
   const root = node('root'), renderer = Vue.createRenderer({
@@ -72,7 +74,7 @@ function fixture(t, saved = api()) {
     remove(child) { const index = child.parent?.children.indexOf(child) ?? -1; if (index >= 0) child.parent.children.splice(index, 1); child.parent = null; },
     parentNode: target => target.parent, nextSibling: target => target.parent?.children[target.parent.children.indexOf(target) + 1] ?? null,
   });
-  const app = renderer.createApp({ components: { Icon, Modal, ChoiceMenu: Icon, ...menuStubs }, setup(props, context) { ui = component.setup(props, context); return { ...ui }; }, render });
+  const app = renderer.createApp({ components: { Icon, Modal, DialogHeader, ChoiceMenu: Icon, ...menuStubs }, setup(props, context) { ui = component.setup(props, context); return { ...ui }; }, render });
   app.config.warnHandler = message => warnings.push(message); app.mount(root);
   const find = predicate => { const target = descendants(root).find(predicate); assert.ok(target, 'rendered control exists'); return target; };
   const button = label => find(target => target.kind === 'button' && text(target) === label);

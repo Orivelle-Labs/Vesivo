@@ -19,7 +19,7 @@ use evidence::record_peer;
 use state::*;
 
 pub(super) fn managed(t: &V) -> bool {
-    t["delegation"].is_object() && s(&t["businessKey"]).starts_with("delegate:")
+    t["delegation"].is_object() && TaskKind::of(t) == TaskKind::Delegation
 }
 
 impl Service {

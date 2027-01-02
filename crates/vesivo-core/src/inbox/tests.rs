@@ -190,6 +190,7 @@ fn call(service: &mut Service, method: &str, p: V) -> V {
     r["data"].clone()
 }
 mod accounts;
+mod counts;
 mod mention_schedule;
 mod mentions;
 mod pagination;
@@ -729,6 +730,8 @@ fn restore_requires_a_live_grant_and_exact_existing_message_and_never_replays_ac
     assert_eq!(snap["readGrants"][0]["usage"][0]["requestsUsed"], 3);
     assert_eq!(snap["data"]["messageCount"], 3);
     assert_eq!(snap["data"]["bodyCount"], 2);
+    assert_eq!(snap["data"]["counts"]["total"]["bodyCount"], 2);
+    assert_eq!(snap["data"]["counts"]["period"]["bodyCount"], 2);
     assert_eq!(snap["data"]["taskCount"], 0);
     assert!(
         items(&snap["chats"])

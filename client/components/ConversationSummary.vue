@@ -96,7 +96,7 @@ async function load(filter:SummaryFilter){
   if(!data || data.chatId!==chatId || data.modelFingerprint!==fingerprint || !Array.isArray(data.messages)
     || !data.messages.every(m=>(m.imageCount===undefined || m.imageCount===0) && m.imageHash===undefined
       || Number.isSafeInteger(m.imageCount) && (m.imageCount??0)>0 && typeof m.imageHash==='string' && /^[a-f0-9]{64}$/i.test(m.imageHash))){
-    error.value='未能读取可总结的原文，请核对读取授权、模型和消息状态。';return;
+    error.value='未能读取可用于提炼记忆的原文，请核对读取授权、模型和消息状态。';return;
   }
   preview.value=data;
   if(filter.mode!=='search'){
@@ -141,7 +141,7 @@ async function generate(){
   error.value='';phase.value='running';
   const ok=await client.call('agent.learnNow',{modelFingerprint:p.modelFingerprint,selection});
   if(closed || !available.value)return;
-  if(!ok){phase.value='select';error.value='未能开始总结，请重新核对所选原文和授权。';return;}
+  if(!ok){phase.value='select';error.value='未能开始提炼记忆，请重新核对所选原文和授权。';return;}
   pending.value={id,messages};
 }
 
@@ -169,7 +169,7 @@ watch([pending,()=>learning.value?.running],async ([run,running])=>{
   const result=learning.value?.conversation;
   if(result?.id!==run.id || result.chatId!==chatId || result.status!=='completed' || !validProposals(result.proposals,run.messages.length)){
     phase.value='stopped';
-    error.value=result?.id===run.id && result.chatId===chatId && result.reason || '本次总结已停止，请重新核对原文和授权。';
+    error.value=result?.id===run.id && result.chatId===chatId && result.reason || '本次记忆提炼已停止，请重新核对原文和授权。';
     return;
   }
   if(!result.proposals.length){
@@ -237,7 +237,7 @@ async function decide(action:'confirm'|'dismiss'){
 </script>
 
 <template>
-  <Modal :open="true" wide :title="phase==='review'?'核对记忆':'总结会话'" :description="chat.name+' · '+chatKind(chat)" @update:open="!$event && emit('close')">
+  <Modal :open="true" wide :title="phase==='review'?'核对记忆':'提炼记忆'" :description="chat.name+' · '+chatKind(chat)" @update:open="!$event && emit('close')">
     <section class="summary-panel">
       <template v-if="phase==='select'">
         <div class="summary-tools">
@@ -260,10 +260,10 @@ async function decide(action:'confirm'|'dismiss'){
           </div>
         </form>
         <div v-if="!showingHits && topics.length>1" class="summary-scope">
-          <small>一次只总结一个话题或普通消息。</small>
-          <ChoiceMenu label="选择总结范围" :model-value="thread" :options="topics" :disabled="busy || loading" @update:model-value="chooseThread"/>
+          <small>每次可选一个话题或普通消息。</small>
+          <ChoiceMenu label="选择提炼范围" :model-value="thread" :options="topics" :disabled="busy || loading" @update:model-value="chooseThread"/>
         </div>
-        <small v-else-if="!showingHits && thread && rows.length">仅总结话题「{{topics[0]?.label}}」内的消息</small>
+        <small v-else-if="!showingHits && thread && rows.length">仅从话题「{{topics[0]?.label}}」内的消息提炼记忆</small>
         <div v-if="showingHits && rows.length" class="summary-rows" aria-label="本机查找结果">
           <button v-for="m of [...rows].reverse()" :key="m.messageId" class="summary-match" @click="search(m.messageId)">
             <span><small>{{m.senderName}} · {{sourceDate(m.createTimeMs)}}<template v-if="m.threadId"> · {{threadName(m.threadId,m.threadTitle)}}</template></small><MessageText :text="m.text"/></span>
@@ -281,14 +281,14 @@ async function decide(action:'confirm'|'dismiss'){
         <p v-else-if="finding && !preview && !error">在本会话的本机消息中，按关键词、时间范围或两者一起查找。</p>
         <p v-else-if="preview && !rows.length">{{finding?'没有找到匹配的消息，试试其他关键词或时间范围。':'当前没有可用的消息，可通过「查找消息」选择其他对话。'}}</p>
         <p v-else-if="preview && preview.total>allRows.length">共 {{preview.total}} 条，已加载 {{allRows.length}} 条。可缩小时间范围。</p>
-        <p v-else-if="showingHits && rows.length">找到 {{rows.length}} 条消息，点「查看对话」选择要总结的原文。</p>
+        <p v-else-if="showingHits && rows.length">找到 {{rows.length}} 条消息，点「查看对话」选择用于提炼记忆的原文。</p>
         <p v-if="tooManyImages" class="warning" role="alert">本次读取许可最多支持 {{preview?.maxImages}} 张图片，请减少勾选。</p>
         <p v-else-if="large" class="warning">所选文字较多，请减少勾选后再生成。</p>
-        <p v-else-if="learning?.running">当前有总结正在进行，请稍候。</p>
-        <p v-else-if="canSelect" aria-live="polite"><template v-if="hasImages && !imageCount">图片默认不选，勾选后会一并交给模型。</template>本次只将勾选的文字、<template v-if="imageCount"><strong>{{imageCount}} 张图片、</strong></template>发言角色和时间交给 {{modelName}} 总结，确认后才写入记忆。</p>
+        <p v-else-if="learning?.running">正在生成记忆建议，请稍候。</p>
+        <p v-else-if="canSelect" aria-live="polite"><template v-if="hasImages && !imageCount">图片默认不选，勾选后会一并交给模型。</template>仅将勾选的文字、<template v-if="imageCount"><strong>{{imageCount}} 张图片、</strong></template>发言角色和时间交给 {{modelName}}。生成的记忆建议需逐条确认后才会写入。</p>
       </template>
       <div v-if="phase==='running'" class="summary-wait" role="status"><Icon name="wand"/>
-        <strong>正在总结 {{selected.length}} 条消息…</strong><p>可以先关闭窗口，稍后在「记忆」里核对建议。</p>
+        <strong>正在从 {{selected.length}} 条消息中提炼记忆…</strong><p>可以先关闭窗口，稍后在「记忆」里核对建议。</p>
       </div>
       <p v-if="phase==='empty'" role="status">{{emptyReason}}</p>
       <template v-if="phase==='review' && current">
@@ -320,7 +320,7 @@ async function decide(action:'confirm'|'dismiss'){
       <footer v-else-if="phase==='stopped' || phase==='empty' || phase==='select' && (canSelect || !finding)">
         <span v-if="phase==='select'">已选 {{selected.length}} 条<template v-if="imageCount">，含 {{imageCount}} 张图片</template></span>
         <button class="vs-button push" @click="emit('close')">{{phase==='select'?'取消':'完成'}}</button>
-        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || tooManyImages || loading || busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成总结</button>
+        <button v-if="phase==='select'" class="vs-button vs-primary" :disabled="!selected.length || large || tooManyImages || loading || busy || learning?.running || !available" @click="generate"><Icon name="wand"/>生成记忆建议</button>
       </footer>
     </section>
   </Modal>

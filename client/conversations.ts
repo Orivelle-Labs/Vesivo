@@ -131,8 +131,15 @@ function handledReason(task: ConversationTask) {
   return task.status === 'cancelled' ? '已取消' : '已完成';
 }
 
+// The key identifies a row for presentation. Eligibility also depends on the
+// current task, its turn, the chat policy and the native authorization checks.
+export function replyKind(task?: Pick<ConversationTask, 'businessKey'>) {
+  if (task?.businessKey?.startsWith('inbox:')) return 'inbox';
+  if (task?.businessKey?.startsWith('focus-reply:')) return 'focus-reply';
+}
+
 function conversationTask(task: ConversationTask) {
-  return !task.bodyDeleted && !task.mergedInto && (task.businessKey?.startsWith('inbox:') || task.businessKey?.startsWith('focus-reply:'));
+  return !task.bodyDeleted && !task.mergedInto && !!replyKind(task);
 }
 
 // Do not retain tool calls, unrelated tasks or full results from older pages.
@@ -217,12 +224,12 @@ export function progressLabel(t?: ConversationTask) {
 export function canRequestDraft(t?: ConversationTask, policy?: AgentPolicy) {
   if (!t || !conversationTask(t) || t.humanReplied || !['waiting_owner','waiting_information','failed'].includes(t.status) && t.pauseSource!=='reply_declined'
     || t.pendingCalls?.some(call=>!replyTool((call as {name?:string})?.name))) return false;
-  return !!policy?.draftOnly || t.businessKey.startsWith('focus-reply:')
+  return !!policy?.draftOnly || replyKind(t)==='focus-reply'
     || !!policy?.actions?.includes('reply');
 }
 
 export function turnSize(t?: ConversationTask) {
-  return t?.businessKey.startsWith('inbox:') ? t.source?.messageIds.length ?? 0 : 0;
+  return t && replyKind(t)==='inbox' ? t.source?.messageIds.length ?? 0 : 0;
 }
 
 // A generic pending item can also be an aged message or an unfinished draft.
@@ -368,7 +375,7 @@ function boundReply(a:AgentApproval, t:ConversationTask, chat:Chat | undefined, 
   const call = t.pendingCalls?.[0] as {id?:string; name?:string; arguments?:Record<string,unknown>} | undefined;
   if (a.toolName === 'messages_react') {
     const args = a.arguments;
-    if (!t.businessKey?.startsWith('inbox:') || !policy.actions?.includes('reply') || t.source.messageIds.length!==1
+    if (replyKind(t)!=='inbox' || !policy.actions?.includes('reply') || t.source.messageIds.length!==1
       || !target || args.parentMessageId!==target || !(a.incoming || t.incoming)?.trim()
       || Object.keys(args).length!==3 || typeof args.emojiType!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(args.emojiType)) return false;
     if (call?.arguments && (call.arguments.chatId!==args.chatId || call.arguments.parentMessageId!==target

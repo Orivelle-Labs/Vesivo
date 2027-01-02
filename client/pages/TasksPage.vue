@@ -6,10 +6,12 @@ import type { AgentTask, DelegationSuggestion } from '../../shared/agent';
 import type { DelegationRequest, LocalTaskChange, PersonalTaskFields, ReviewDecision } from '../../shared/ipc';
 import { useClientStore } from '../stores/client';
 import { useLocalPage } from '../composables/useLocalPage';
+import { useRowSwipe } from '../composables/useRowSwipe';
 import { useTaskDeletion } from '../composables/useTaskDeletion';
 import { useTaskExit } from '../composables/useTaskExit';
 import { useSelectionIndicator } from '../composables/useSelectionIndicator';
-import { localDay, participationLabel, participationReview, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskTab } from '../tasks';
+import { localDay, participationLabel, participationReview, taskGroups, taskLists, taskTab, taskTabs, taskTitle, type TaskRow, type TaskTab } from '../tasks';
+import { isTerminal } from '../agent';
 import { completedFeedback, delegationArchived, delegationLabels, feedbackAttention, type DelegationSeed } from '../delegation';
 import { contactLabels } from '../communication';
 import Icon from '../components/Icon.vue';
@@ -42,6 +44,10 @@ const staleSeed=computed(()=>{
 });
 const tabbar = useSelectionIndicator(tab);
 const searchBox = ref<HTMLInputElement>(), feed = ref<HTMLElement>();
+// Swiping only reveals an action. Confirmation always goes through the same
+// version-checked dialogs as the detail pane, even after a full-width drag.
+const swipe = useRowSwipe(feed);
+watch([tab, search], swipe.reset);
 const today = computed(()=>localDay(client.now));
 const names = computed(()=>new Map(client.snapshot?.chats.map(c=>[c.chatId,c.name])));
 const labels = computed(()=>new Map(client.snapshot?.chats.filter(c=>c.communication).map(c=>[c.chatId,contactLabels(c)])));
@@ -53,16 +59,17 @@ const groups = computed(()=>taskGroups(lists.value[tab.value],tab.value,today.va
 const selected = computed(()=>lists.value[tab.value].find(r=>r.task.taskId===activeId.value) ?? groups.value[0]?.rows[0]);
 const locked = computed(()=>!loaded.value || loading.value || client.busyFor('taskList'));
 const completed = computed(()=>tab.value==='done' ? groups.value.flatMap(g=>g.rows).filter(r=>r.task.status==='completed') : []);
-const {prepareExit,leaveRow}=useTaskExit(feed);
+const {prepareExit,leaveRow,pinVisibleRow}=useTaskExit(feed);
 const {picking,checked,picked,allChecked,toggle,toggleAll,stopPicking,deletion,deleting,
   deleteError,stale,blocked,askDelete,deleteCompleted}=useTaskDeletion(tasks,completed,search,locked,latestItems,afterDeletion);
-function afterDeletion(ids:Set<string>,all:boolean,animate:boolean) {
-  const rows=completed.value;
-  // Keep the reader's place, including a filtered list and its last row.
+function nearest(rows:TaskRow[], keep:(id:string)=>boolean) {
   const index=rows.findIndex(r=>r.task.taskId===activeId.value);
-  const next=rows.find((r,i)=>i>=index && !ids.has(r.task.taskId)) ?? rows.slice(0,index).reverse().find(r=>!ids.has(r.task.taskId));
+  const next=rows.find((r,i)=>i>=index && keep(r.task.taskId)) ?? rows.slice(0,index).reverse().find(r=>keep(r.task.taskId));
+  return next?.task.taskId;
+}
+function afterDeletion(ids:Set<string>,all:boolean,animate:boolean) {
   if (animate) prepareExit();
-  activeId.value=next?.task.taskId ?? '';
+  activeId.value=nearest(completed.value,id=>!ids.has(id)) ?? '';
   mobile.value=false;
   notify((all?'已清空 ':'已删除 ')+ids.size+(all?' 项已完成任务':' 项任务'));
 }
@@ -74,6 +81,11 @@ function startPicking() {
 }
 function taskLocked(task: {taskId:string}) {
   return tab.value==='done' && blocked.value || !loaded.value || loading.value || client.busyFor('task', task);
+}
+function canSwipe(task:AgentTask) {
+  if (picking.value || composer.value || task.bodyDeleted) return false;
+  if (tab.value==='done') return task.status==='completed' && (!task.delegation || task.delegation.stage==='completed');
+  return tab.value==='todo' && !task.delegation && (!task.localOnly || !!task.localVersion);
 }
 const empty = computed(()=>{
   if (!client.nativeAvailable) return '请在客户端查看任务。';
@@ -127,7 +139,11 @@ function changed(task?:AgentTask) {
   return !latest || latest.bodyDeleted || latest.status!==task.status || latest.localVersion!==task.localVersion
     || latest.updatedAtMs!==task.updatedAtMs || latest.informationVersion!==task.informationVersion;
 }
-function view() { return {id:selected.value?.task.taskId || '',tab:tab.value,search:search.value,mobile:mobile.value}; }
+function view(change:LocalTaskChange) {
+  const moving=tab.value==='todo' && (change.action==='remove' || change.action==='complete');
+  return {id:selected.value?.task.taskId || '',tab:tab.value,search:search.value,mobile:mobile.value,
+    position:moving ? {navigation,top:feed.value?.clientHeight ? feed.value.scrollTop : undefined} : undefined};
+}
 const notice = shallowRef<{text:string;changeId?:string;before?:ReturnType<typeof view>}>();
 let timeout:ReturnType<typeof setTimeout>;
 function clearNotice() { clearTimeout(timeout); notice.value=undefined; }
@@ -155,7 +171,7 @@ watch(()=>client.snapshot?.data.bodyCount,(n,prev)=>{
 });
 onBeforeUnmount(()=>{epoch++;stopPicking();clearNotice();window.removeEventListener('keydown',shortcut);});
 function shortcut(e:KeyboardEvent) {
-  if (e.isComposing || document.querySelector('[role="dialog"]')) return;
+  if (e.defaultPrevented || e.isComposing || document.querySelector('[role="dialog"]')) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='f') {
     e.preventDefault(); searchBox.value?.focus(); searchBox.value?.select();
   } else if (e.key==='Escape' && picking.value) {
@@ -208,7 +224,18 @@ watch(tasks,rows=>{
   const to=taskTab(current,pending.value);
   if (to && to!==tab.value) { tab.value=to; reveal(); }
 });
-watch(()=>selected.value?.task.taskId,id=>{
+watch([groups,tab,search,()=>selected.value?.task.taskId],([current,mode,query,id],[previous,oldMode,oldQuery])=>{
+  // The work snapshot may arrive before the IPC receipt. Use the previous
+  // visible order before the fallback can switch the detail pane to row one.
+  if (mode==='todo' && oldMode===mode && query===oldQuery && activeId.value && activeId.value!==id) {
+    const removed=tasks.value.find(t=>t.taskId===activeId.value);
+    if (removed && isTerminal(removed.status)) {
+      const kept=new Set(current.flatMap(group=>group.rows.map(row=>row.task.taskId)));
+      id=nearest(previous.flatMap(group=>group.rows),key=>kept.has(key)) ?? id;
+      prepareExit();
+      mobile.value=false;
+    }
+  }
   if (id) activeId.value=id;
   else if (!loading.value) {activeId.value='';mobile.value=false;}
 });
@@ -217,9 +244,8 @@ async function saveLocal(change:LocalTaskChange, message:string) {
   const blocked = change.action==='create' ? client.busyFor('create')
     : 'taskId' in change ? taskLocked(change) : locked.value;
   if (blocked) return;
-  const snapshot=view(), version=epoch;
+  const snapshot=view(change), version=epoch;
   const editor=form.value, confirmation=confirm.value;
-  const prior = notice.value?.before;
   const result = await client.call('tasks.local',change) as {revision:number;taskChange?:{changeId?:string;taskId?:string}}|undefined;
   if (!result || version!==epoch) return;
   // An earlier row can finish while the user is editing a different one.
@@ -233,16 +259,37 @@ async function saveLocal(change:LocalTaskChange, message:string) {
   clearNotice();
   const rows = await latestItems();
   if (version!==epoch || result.revision!==lastChangeRevision) return;
-  if (change.action==='undo' && prior) {
-    tab.value=prior.tab; search.value=prior.search; activeId.value=prior.id; mobile.value=prior.mobile;
-    reveal();
-  } else if (change.action==='remove' || change.action==='complete') {
+  if (change.action==='undo') {
+    notify(message);
+    return true;
+  }
+  if (change.action==='remove' || change.action==='complete') {
     if (activeId.value===change.taskId) mobile.value=false;
+    // In a narrow window the feed was hidden while viewing the detail pane.
+    if (snapshot.position) snapshot.position.top ??= feed.value?.scrollTop;
   } else if (result.taskChange?.taskId && rows) {
     search.value='';
     select(result.taskChange.taskId,change.action!=='review');
   }
   notify(message,result.taskChange?.changeId,snapshot);
+}
+async function undoLocal(changeId:string) {
+  const prior=notice.value?.before, place=prior?.position, list=feed.value;
+  const top=list?.scrollTop ?? 0;
+  // A last-row removal can clamp the scroll offset. Only restore its selection
+  // if explicit navigation or scrolling hasn't superseded either request.
+  const atRemoval=list && Math.abs(top-Math.min(place?.top ?? top,list.scrollHeight-list.clientHeight))<1;
+  const stayed=()=>!place || atRemoval && navigation===place.navigation && feed.value===list
+    && tab.value===prior.tab && search.value===prior.search && list?.scrollTop===top && !composer.value;
+  const stop=place && watch([groups,tab,search],([,mode,q],[,oldMode,oldQ])=>{
+    if (mode===oldMode && q===oldQ && !stayed()) pinVisibleRow();
+  });
+  try {
+    if (!await saveLocal({action:'undo',changeId},'已撤销') || !prior || !stayed()) return;
+    tab.value=prior.tab; search.value=prior.search; activeId.value=prior.id; mobile.value=prior.mobile;
+    if (place?.top!=null && list) list.scrollTop=place.top;
+    else reveal();
+  } finally { stop?.(); }
 }
 function savePersonal(fields:PersonalTaskFields) {
   const task=form.value?.task;
@@ -361,7 +408,7 @@ function caption(t:AgentTask) {
 
 <template>
   <div class="vt">
-    <div class="head" data-tauri-drag-region>
+    <div class="head" :data-tauri-drag-region="client.macDragRegion ?? ''">
       <h1 data-tauri-drag-region>任务</h1><span class="grow" data-tauri-drag-region></span>
       <label class="search"><Icon name="search"/><input ref="searchBox" v-model="search" type="search" aria-label="搜索任务和会话" placeholder="搜索任务或会话" autocomplete="off" @input="filter"></label>
       <button type="button" class="btn" :disabled="!client.snapshot?.connection.accountAlias || client.busyFor('create')" @click="stopPicking();form={}"><Icon name="plus"/>新建待办</button>
@@ -410,22 +457,34 @@ function caption(t:AgentTask) {
           <TransitionGroup :css="false" @leave="leaveRow">
           <template v-for="group in groups" :key="group.day">
             <h3 class="group" :class="{overdue:group.overdue}">{{group.label}}<b>{{group.rows.length}}</b></h3>
-            <div v-for="{task,room,time} in group.rows" :key="'row:'+task.taskId" class="vs-task-choice task"
+            <div v-for="{task,room,time} in group.rows" :key="'row:'+task.taskId" class="task"
+              :data-swipe-key="canSwipe(task) && !taskLocked(task) ? task.taskId : undefined"
               :class="{picked:picking && checked.has(task.taskId)}" :aria-current="!picking && !composer && task.taskId===selected?.task.taskId">
-              <button v-if="picking" type="button" role="checkbox" :aria-checked="checked.has(task.taskId)" class="hit"
-                :aria-label="'选择 '+taskTitle(task)" :disabled="task.status!=='completed' || blocked" @click="toggle(task.taskId)"></button>
-              <button v-else type="button" class="hit" :aria-label="'查看 '+taskTitle(task)" @click="select(task.taskId)"></button>
-              <span v-if="picking" class="square"><Icon v-if="checked.has(task.taskId)" name="check"/></span>
-              <button v-else-if="tab==='todo' && task.localOnly" type="button" class="mark" :aria-label="'标记完成 '+taskTitle(task)" title="标记完成" :disabled="taskLocked(task)" @click="action(task,'complete')"><Icon name="check"/></button>
-              <span v-else class="mark" :class="tab==='todo'?'agent':tab"><Icon :name="tab==='done'?'check':tab==='confirm'?'decision':'spark'"/></span>
-              <span class="task-content">
-                <strong :title="taskTitle(task)">{{taskTitle(task)}}</strong>
-                <span class="meta">
-                  <template v-if="time"><span class="time"><Icon name="clock"/>{{time}}</span><span class="vert"></span></template>
-                  <span class="clip from" :title="room">{{room}}</span>
-                  <span v-if="caption(task)" class="line" :class="{attention:feedbackAttention(completedFeedback(task))}">{{caption(task)}}</span>
+              <div class="vs-task-choice">
+                <button v-if="picking" type="button" role="checkbox" :aria-checked="checked.has(task.taskId)" class="hit"
+                  :aria-label="'选择 '+taskTitle(task)" :disabled="task.status!=='completed' || blocked" @click="toggle(task.taskId)"></button>
+                <button v-else type="button" class="hit" data-swipe-handle :aria-keyshortcuts="canSwipe(task) && !taskLocked(task) ? 'ArrowLeft' : undefined"
+                  :aria-label="'查看 '+taskTitle(task)" @click="select(task.taskId)"></button>
+                <span v-if="picking" class="square"><Icon v-if="checked.has(task.taskId)" name="check"/></span>
+                <button v-else-if="tab==='todo' && task.localOnly" type="button" class="mark" :aria-label="'标记完成 '+taskTitle(task)" title="标记完成" :disabled="taskLocked(task)" @click="action(task,'complete')"><Icon name="check"/></button>
+                <span v-else class="mark" :class="tab==='todo'?'agent':tab"><Icon :name="tab==='done'?'check':tab==='confirm'?'decision':'spark'"/></span>
+                <span class="task-content">
+                  <strong :title="taskTitle(task)">{{taskTitle(task)}}</strong>
+                  <span class="meta">
+                    <template v-if="time"><span class="time"><Icon name="clock"/>{{time}}</span><span class="vert"></span></template>
+                    <span class="clip from" :title="room">{{room}}</span>
+                    <span v-if="caption(task)" class="line" :class="{attention:feedbackAttention(completedFeedback(task))}">{{caption(task)}}</span>
+                  </span>
                 </span>
-              </span>
+              </div>
+              <button v-if="canSwipe(task)" type="button" data-swipe-action :disabled="taskLocked(task)"
+                :aria-label="(tab==='done'?'删除任务 ':task.localOnly?'移出待办 ':'取消任务 ')+taskTitle(task)"
+                @click="tab==='done' ? askDelete('single',task.taskId) : action(task,'remove')">
+                <Icon v-if="tab==='done'" name="trash"/>
+                <Icon v-else-if="task.localOnly" name="mini" class="minus"/>
+                <Icon v-else name="x"/>
+                <span>{{tab==='done'?'删除':task.localOnly?'移出':'取消任务'}}</span>
+              </button>
             </div>
           </template>
           </TransitionGroup>
@@ -449,9 +508,9 @@ function caption(t:AgentTask) {
         :locked="locked" :planning="planning" @close="composer=undefined" @plan="delegate" @resources="form={resources:true}"/>
       <DelegationDetails v-else-if="selected?.task.delegation" :key="client.reviewKey(selected.task.taskId)+reviewEpoch" :task="selected.task"
         :delegation="selected.task.delegation" :locked="taskLocked(selected.task)" :planning="planning" :today="today"
-        @back="navigation++;mobile=false;reveal()" @edit="editPlan(selected.task)" @apply="delegate" @action="action(selected.task,$event)" @delete="askDelete('single',selected)"/>
+        @back="navigation++;mobile=false;reveal()" @edit="editPlan(selected.task)" @apply="delegate" @action="action(selected.task,$event)" @delete="askDelete('single',selected.task.taskId)"/>
       <TaskDetails v-else-if="selected" :key="client.reviewKey(selected.task.taskId)" :selected="selected.task" :room="selected.room" :today="today" :locked="taskLocked(selected.task)"
-        @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)" @delegate="fromTodo(selected.task)" @delete="askDelete('single',selected)"/>
+        @back="mobile=false;reveal()" @edit="form={task:selected.task}" @action="action(selected.task,$event)" @delegate="fromTodo(selected.task)" @delete="askDelete('single',selected.task.taskId)"/>
       <div v-else class="blank">
         <Icon name="tasks"/><strong>{{search.trim()?'试试其他关键词':'没有待查看的任务'}}</strong>
         <button v-if="legacy.length && tab==='todo'" type="button" class="textbtn" :disabled="locked" @click="reviewOpen=true"><Icon name="inbox"/>核对旧任务</button>
@@ -459,7 +518,7 @@ function caption(t:AgentTask) {
     </section>
     <div v-if="notice" class="snack" role="status">
       <span>{{notice.text}}</span>
-      <button v-if="notice.changeId" type="button" :disabled="locked" @click="saveLocal({action:'undo',changeId:notice.changeId},'已撤销')">撤销</button>
+      <button v-if="notice.changeId" type="button" :disabled="locked" @click="undoLocal(notice.changeId)">撤销</button>
       <button class="sqr" type="button" aria-label="关闭提示" @click="clearNotice"><Icon name="x"/></button>
     </div>
   </div>

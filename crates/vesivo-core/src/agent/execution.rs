@@ -61,9 +61,6 @@ impl Service {
     fn prepare_operation(&self, t: &mut V, p: &V, call: &V) -> Result<V> {
         let name = s(&call["name"]);
         let args = &call["arguments"];
-        if !WRITE.contains(&name) {
-            return Ok(V::Null);
-        }
         let business = operation_key(t, name);
         let id = format!("agent-{}", &business[..48]);
         let old = self.agent_operation(&id)?;
@@ -111,7 +108,7 @@ impl Service {
     }
     fn begin_tool(&self, t: &mut V, p: &V, name: &str, id: &str, reconcile: bool) -> Result<()> {
         self.agent_tx(|| {
-            let mut policy = if reconcile && reply_receipt(name) {
+            let mut policy = if reconcile && receipt_source(name).is_some_and(Definition::reply) {
                 self.receipt_base(t, Some(p))?
             } else {
                 self.agent_base(t, Some(p), reconcile)?
@@ -262,7 +259,7 @@ impl Service {
         let name = s(&call["name"]);
         let args = &call["arguments"];
         let id = s(&call["id"]);
-        validate_tool(name, args, self.now())?;
+        let tool = validate_tool(name, args, self.now())?;
         let grant = self.authorize_tool(t, name, args, p)?;
         if name == "messages_reply" && s(&args["text"]).ends_with(MARKER) {
             // An old, queued approval cannot authorize a different payload.
@@ -303,7 +300,11 @@ impl Service {
             self.changed()?;
             return Ok(true);
         }
-        let op = self.prepare_operation(t, p, call)?;
+        let op = if tool.external_write() {
+            self.prepare_operation(t, p, call)?
+        } else {
+            V::Null
+        };
         if !op.is_null() {
             match s(&op["status"]) {
                 "verified" if name == "messages_react" => {
@@ -336,7 +337,7 @@ impl Service {
         }
         let op_id = s(&op["operationId"]);
         self.begin_tool(t, p, name, id, false)?;
-        let external = EXTERNAL.contains(&name);
+        let external = tool.external();
         let mut dispatched = false;
         let outcome = (|| -> Result<V> {
             if !external {
@@ -749,16 +750,14 @@ impl Service {
         let mut verified_reply = None;
         for op_id in self.uncertain_ids(s(&task["taskId"]))? {
             let op = self.agent_operation(&op_id)?;
-            let name = match s(&op["toolName"]) {
-                "messages_reply" => "messages_reconcile",
-                "messages_react" => "messages_react_reconcile",
-                "calendar_create" => "calendar_reconcile",
-                _ => {
-                    return fail(
-                        "permission",
-                        "缺少可核对的操作收据，请本人关联原平台结果；不会重复发送或建会。",
-                    );
-                }
+            let Some(name) = tool_definition(s(&op["toolName"]))
+                .ok()
+                .and_then(|tool| tool.readback.as_deref())
+            else {
+                return fail(
+                    "permission",
+                    "缺少可核对的操作收据，请本人关联原平台结果；不会重复发送或建会。",
+                );
             };
             allow(
                 op["accountKey"] == task["accountKey"] && op["chatId"] == task["chatId"],

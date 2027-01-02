@@ -4,10 +4,17 @@ import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { chromium } from '@playwright/test';
+import { resolveVersion } from '../../tools/version.mjs';
 import { checkLaunch } from './browser-launch.mjs';
 import { checkWindowsLaunch } from '../windows/desktop/browser-launch.mjs';
 
-const dist = resolve('dist');
+const dist = resolve(process.env.VESIVO_UI_DIST || 'dist');
+// The native host and the bundled version must agree on tagged builds.
+// Untagged previews use the same stable 1.x fixture as the store tests.
+const currentVersion = resolveVersion().tag?.slice(1) ?? '1.2.17';
+const [majorNumber, minor, patch] = currentVersion.split('.').map(Number);
+const patchVersion = [majorNumber, minor, patch + 1].join('.');
+const majorVersion = [majorNumber + 1, 0, 0].join('.');
 const output = resolve('.local/test-results');
 mkdirSync(output, {recursive:true});
 const profile = mkdtempSync(join(output,'updates-'));
@@ -32,7 +39,7 @@ try {
     args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-breakpad','--no-default-browser-check'],
   });
   await context.route('**/*', route=>route.request().url().startsWith(origin+'/') ? route.continue() : route.abort());
-  await context.addInitScript(()=>{
+  await context.addInitScript(({currentVersion, patchVersion, majorVersion})=>{
     const snapshot={
       schemaVersion:2,phase:3,revision:1,autonomousEnabled:false,writesEnabled:false,
       runtime:{status:'paused',paused:true,sleeping:false,activeReads:0,externalProfile:{profile:'vesivo-owned-v1',state:location.search==='?blocked'?'blocked':'ready'}},
@@ -81,7 +88,7 @@ try {
             message:location.search==='?transition' ? '请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。' : 'Untrusted error'}};
         }
         const reply=data=>({ok:true,revision:snapshot.revision,requestId,data});
-        const error=message=>({ok:false,revision:1,requestId,error:{kind:'process',message}});
+        const error=(message,kind='process')=>({ok:false,revision:1,requestId,error:{kind,message}});
         if(method==='preferences.save') {
           sessionStorage.automatic=String(params.automaticUpdates);
           snapshot.preferences=params;
@@ -89,11 +96,13 @@ try {
         }
         if(!method.startsWith('update.'))return reply(structuredClone(snapshot));
         calls.push(args.request);
-        const version='2.3.4';
+        const version=location.search==='?major' ? majorVersion : patchVersion;
         if(method==='update.check'){
           if(location.origin==='http://tauri.localhost')return reply({status:'disabled'});
           if(window.upToDate || (location.search==='?schedule' && calls.length===1))return reply({status:'current'});
-          return reply({status:'available',version});
+          if(window.checkFailure)return error(window.checkFailure.message, window.checkFailure.kind);
+          if(location.search==='?major')return reply({status:'major',currentVersion,version});
+          return reply({status:'available',currentVersion,version});
         }
         if(method==='update.cancel' && params.downloadId===pending?.id){
           pending.cancel();
@@ -101,6 +110,7 @@ try {
           return reply({status:'cancelled'});
         }
         if(params.version!==version || params.confirm!==true)throw Error('Unexpected consent');
+        if(method==='update.openNotes')return reply({status:'major',currentVersion,version});
         if(method==='update.install')return new Promise(done=>{
           window.installProgress=(id=requestId)=>listeners['vesivo://update-progress']({payload:{requestId:id,phase:'installing'}});
           window.stopInstall=message=>done(error(message));
@@ -109,11 +119,11 @@ try {
         window.reportProgress=(downloaded,total)=>listeners['vesivo://update-progress']({payload:{requestId,downloaded,total}});
         return new Promise(done=>{
           pending={id:requestId,cancel:()=>done(error('下载已取消。'))};
-          window.finishDownload=()=>{pending=null;done(reply({status:'verified',version}));};
+          window.finishDownload=()=>{pending=null;done(reply({status:'verified',currentVersion,version}));};
         });
       },
     };
-  });
+  }, {currentVersion, patchVersion, majorVersion});
   page=context.pages()[0];
   page.setDefaultTimeout(8000);
   const errors=[];
@@ -125,7 +135,7 @@ try {
   const settings=page.getByRole('link',{name:'设置',exact:true});
   const badge=settings.locator('.vs-update-badge');
   async function checkBadge(label) {
-    const hint=label ? label+' · v2.3.4' : null;
+    const hint=label ? label+' · v'+(label==='新主版本' ? majorVersion : patchVersion) : null;
     assert.equal(await badge.isVisible(),!!label);
     assert.equal(await settings.getAttribute('title'),hint);
     assert.equal(await settings.getAttribute('aria-description'),hint);
@@ -141,6 +151,52 @@ try {
   }
   await page.clock.install();
   await checkLaunch(page,origin);
+  // A major release is guidance only. The real background timer may refresh
+  // that offer, but it must neither open a page nor touch the package path.
+  await page.goto(origin+'/?major');
+  await shortcut.getByText('新主版本').waitFor();
+  await checkBadge('新主版本');
+  await shortcut.click();
+  const major = panel.getByText(`发现新主版本 v${majorVersion}，不会自动下载或安装。`);
+  await major.waitFor();
+  assert.equal(await button('下载更新').count(),0);
+  assert.equal(await button('安装并重启').count(),0);
+  assert.equal(await page.getByRole('dialog').count(),0);
+  assert.deepEqual(await methods(),['update.check']);
+  const notes = page.getByRole('dialog',{name:`查看 v${majorVersion} 的升级说明？`});
+  await button('查看升级说明').click();
+  await notes.getByText(/GitHub 官方发布页/).waitFor();
+  await page.keyboard.press('Escape');
+  await notes.waitFor({state:'hidden'});
+  assert.deepEqual(await methods(),['update.check']);
+  await button('查看升级说明').click();
+  await notes.getByRole('button',{name:'取消'}).click();
+  await notes.waitFor({state:'hidden'});
+  assert.deepEqual(await methods(),['update.check']);
+  await button('查看升级说明').click();
+  await notes.waitFor();
+  await page.clock.fastForward(120*60_000);
+  await notes.waitFor({state:'hidden'});
+  await major.waitFor();
+  assert.deepEqual(await methods(),['update.check','update.check']);
+  await button('查看升级说明').click();
+  const confirmNotes = notes.getByRole('button',{name:'打开官方说明'});
+  await confirmNotes.focus();
+  await page.keyboard.press('Enter');
+  await notes.waitFor({state:'hidden'});
+  await major.waitFor();
+  assert.deepEqual(await methods(),['update.check','update.check','update.openNotes']);
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).params),{version:majorVersion,confirm:true});
+  for (const [kind,message] of [['unsupported','缺少升级所需的中间版本，无法跳过。请稍后重新检查。'],['network','无法连接更新服务，请稍后重试。']]) {
+    await page.evaluate(value=>{window.checkFailure=value;},{kind,message});
+    await page.clock.fastForward(120*60_000);
+    await panel.getByText(message).waitFor();
+    await checkBadge(null);
+    assert.equal(await button('查看升级说明').count(),0);
+    assert.equal(await button('检查更新').count(),1);
+  }
+  assert.deepEqual(await methods(),['update.check','update.check','update.openNotes','update.check','update.check']);
+  console.log('Major release notes require confirmation, stale offers expire, and missing steps differ from network errors.');
   // Viewing Settings must neither trigger another request nor suppress the next scheduled check.
   await page.goto(origin+'/?schedule');
   await page.waitForFunction(()=>window.calls.length>0);
@@ -158,12 +214,12 @@ try {
   await page.clock.fastForward(119*60_000);
   assert.deepEqual(await methods(),['update.check']);
   await page.clock.fastForward(60_000);
-  await panel.getByText('正在下载 v2.3.4').waitFor();
+  await panel.getByText(`正在下载 v${patchVersion}`).waitFor();
   await checkBadge('下载中');
   assert.deepEqual(await methods(),['update.check','update.check','update.download']);
   await checkWaitingForProgress();
   await page.evaluate(()=>window.reportProgress(8,8));
-  await panel.getByText('正在验证 v2.3.4…').waitFor();
+  await panel.getByText(`正在验证 v${patchVersion}…`).waitFor();
   assert.equal(await button('取消下载').isDisabled(),true);
   assert.equal(await button('安装并重启').count(),0);
 
@@ -191,7 +247,7 @@ try {
   await panel.getByText('1.5 MB').waitFor();
   assert.equal(await progress.getAttribute('aria-valuenow'),null);
   await button('取消下载').click();
-  await panel.getByText('发现新版本 v2.3.4').waitFor();
+  await panel.getByText(`发现新版本 v${patchVersion}`).waitFor();
   await checkBadge('有新版本');
   assert.equal(await progress.count(),0);
   await button('下载更新').click();
@@ -202,16 +258,16 @@ try {
   }
   await page.evaluate(()=>window.reportProgress(1572864,1572864));
   assert.equal(await meter.innerText(),'100%');
-  await panel.getByText('正在验证 v2.3.4…').waitFor();
+  await panel.getByText(`正在验证 v${patchVersion}…`).waitFor();
   await page.evaluate(()=>window.finishDownload());
-  await panel.getByText('v2.3.4 已就绪').waitFor();
+  await panel.getByText(`v${patchVersion} 已就绪`).waitFor();
   assert.deepEqual(await methods(),['update.check','update.download','update.cancel','update.download']);
   await overview.click();
   await shortcut.getByText('可安装').waitFor();
   await page.emulateMedia({colorScheme:'dark'});
   await checkBadge('可安装');
   await shortcut.click();
-  await panel.getByText('v2.3.4 已就绪').waitFor();
+  await panel.getByText(`v${patchVersion} 已就绪`).waitFor();
   assert.doesNotMatch(await panel.innerText(),/GitHub|安装前|备份|验签|稍后再说/);
   assert.equal(await panel.getByRole('button').count(),1);
   await button('安装并重启').click();
@@ -221,23 +277,23 @@ try {
   await page.evaluate(()=>window.installProgress('stale'));
   await checkBadge('等待中');
   await page.evaluate(()=>window.stopInstall('请先完成或取消飞书连接和授权，再安装更新。'));
-  await panel.getByText('v2.3.4 · 请先完成或取消飞书连接和授权，再安装更新。').waitFor();
+  await panel.getByText(`v${patchVersion} · 请先完成或取消飞书连接和授权，再安装更新。`).waitFor();
   assert.equal(await panel.getByRole('switch').isEnabled(),true);
   await button('安装并重启').click();
   await button('等待中').waitFor();
   await page.evaluate(()=>window.installProgress());
-  await panel.getByText('正在安装 v2.3.4…').waitFor();
+  await panel.getByText(`正在安装 v${patchVersion}…`).waitFor();
   assert.equal(await button('安装中').isDisabled(),true);
   await checkBadge('安装中');
   await page.evaluate(()=>window.stopInstall('无法安全保存更新，请检查磁盘空间和应用目录权限。'));
-  await panel.getByText('v2.3.4 · 无法安全保存更新，请检查磁盘空间和应用目录权限。').waitFor();
+  await panel.getByText(`v${patchVersion} · 无法安全保存更新，请检查磁盘空间和应用目录权限。`).waitFor();
   await checkBadge('可安装');
   assert.equal((await methods()).filter(m=>m==='update.install').length,2);
   assert.equal((await methods()).filter(m=>m==='update.download').length,2);
   assert.equal((await methods()).at(-1),'update.install');
   assert.equal(await button('安装并重启').isEnabled(),true);
   await button('重新检查').click();
-  await panel.getByText('发现新版本 v2.3.4').waitFor();
+  await panel.getByText(`发现新版本 v${patchVersion}`).waitFor();
   assert.equal((await methods()).at(-1),'update.check');
   await page.evaluate(()=>{window.upToDate=true;});
   await page.clock.fastForward(120*60_000);

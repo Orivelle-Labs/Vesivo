@@ -68,8 +68,11 @@ export function timeName(at:number) {
   const d = new Date(at);
   return pad(d.getHours())+':'+pad(d.getMinutes());
 }
+export function fromOwnerReply(t:AgentTask) {
+  return !!t.localOnly && t.businessKey.startsWith('local:');
+}
 function completionEvidence(t:AgentTask) {
-  if (!t.localOnly || t.status!=='completed' || !t.businessKey.startsWith('local:')) return;
+  if (!fromOwnerReply(t) || t.status!=='completed') return;
   const evidence = (t.result as {evidence?:{source?:string;messageIds?:string[];atMs?:number}} | null)?.evidence;
   if (evidence?.source==='owner_message' && evidence.messageIds?.length===1
       && t.source.messageIds.includes(evidence.messageIds[0])) return evidence;
@@ -148,7 +151,7 @@ export function taskGroups(rows:TaskRow[], tab:TaskTab, today:string) {
 
 export function taskSources(t:AgentTask, messages:TaskMessage[], room:string, group:boolean) {
   if (t.bodyDeleted) return [];
-  const mine = t.localOnly && t.businessKey.startsWith('local:');
+  const mine = fromOwnerReply(t);
   const completion = completionEvidence(t)?.messageIds?.[0];
   const generated = !t.localOnly && (t.businessKey.startsWith('commitment:') || 'ownerApprovalId' in t.source);
   const manual = !t.localOnly && !generated && t.source.type==='owner_gui';

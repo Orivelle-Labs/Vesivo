@@ -16,6 +16,15 @@
 #vesivo-ui [hidden] {display:none!important}
 #vesivo-ui button,#vesivo-ui input,#vesivo-ui textarea,#vesivo-ui select {font:inherit;color:inherit}
 #vesivo-ui button {touch-action:manipulation}
+/* Restrict selection only on the window chrome. In particular, the empty
+   conversation pane can contain a selectable approval card. */
+#vesivo-ui :is([data-tauri-drag-region="deep"], .vs-statusbar[data-tauri-drag-region]) {
+  -webkit-user-select:none;user-select:none
+}
+#vesivo-ui [data-tauri-drag-region="deep"] :is(input,textarea,[contenteditable="true"]) {
+  -webkit-user-select:text;user-select:text
+}
+#vesivo-ui [data-tauri-drag-region="deep"] :is(img,a) {-webkit-user-drag:none}
 #vesivo-ui button:focus-visible,#vesivo-ui input:focus-visible,#vesivo-ui textarea:focus-visible,#vesivo-ui select:focus-visible {outline:2px solid var(--vs-accent);outline-offset:3px}
 #vesivo-ui button {border:0}
 #vesivo-ui p,#vesivo-ui h1,#vesivo-ui h2,#vesivo-ui h3 {margin:0}

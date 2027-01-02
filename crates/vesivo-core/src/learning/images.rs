@@ -182,7 +182,7 @@ impl Service {
         // inference. Never split it into extra calls, or silently drop pictures.
         let wait = self.load_image_window(&task, p, &mut buffer, vision::IMAGE_BUDGET)?;
         if buffer.bytes() > vision::IMAGE_BUDGET {
-            return fail("validation", "图片超出单次总结容量，请分次勾选图片。");
+            return fail("validation", "所选图片超出单次处理上限，请分次勾选。");
         }
         if wait.is_some() {
             return fail(

@@ -226,7 +226,12 @@ fn select_rows(mut rows: Vec<V>, filter: &V) -> Result<(Vec<V>, usize)> {
     let mut anchor = if let Some(id) = filter.get("anchorId") {
         rows.iter()
             .position(|m| m["messageId"] == *id)
-            .ok_or_else(|| Error::new("permission", "这条消息已不在可总结的本机消息范围内。"))?
+            .ok_or_else(|| {
+                Error::new(
+                    "permission",
+                    "这条消息已不在可用于提炼记忆的本机消息范围内。",
+                )
+            })?
     } else {
         rows.len().saturating_sub(1)
     };
@@ -422,7 +427,7 @@ impl Service {
     }
     pub(crate) fn conversation_preview(&self, chat: &str, filter: &V) -> Result<V> {
         if !valid_summary_filter(filter) {
-            return fail("validation", "总结范围无效。");
+            return fail("validation", "提炼记忆的消息范围无效。");
         }
         let scope = self.summary_access(chat)?;
         let rows = self.summary_rows(chat, scope.since, scope.now, None)?;
@@ -479,7 +484,7 @@ impl Service {
     }
     pub(crate) fn conversation_batch(&self, selection: &V) -> Result<V> {
         if !valid_summary_selection(selection) {
-            return fail("validation", "请重新选择用于总结的消息。");
+            return fail("validation", "请重新选择用于提炼记忆的消息。");
         }
         let account = self.active_key()?;
         let chat = s(&selection["chatId"]);
@@ -506,7 +511,7 @@ impl Service {
     }
     pub(crate) fn conversation_payload(&self, selection: &V) -> Result<V> {
         if !valid_summary_selection(selection) {
-            return fail("validation", "请重新选择用于总结的消息。");
+            return fail("validation", "请重新选择用于提炼记忆的消息。");
         }
         let chat = s(&selection["chatId"]);
         let scope = self.summary_access(chat)?;
@@ -516,7 +521,7 @@ impl Service {
             .collect();
         let rows = self.summary_rows(chat, scope.since, scope.now, Some(&json!(ids)))?;
         if rows.windows(2).any(|pair| !topic::same(&pair[0], &pair[1])) {
-            return fail("validation", "一次只能总结同一话题中的消息。");
+            return fail("validation", "一次只能从同一话题的消息中提炼记忆。");
         }
         let echoes = self.possible_reply_echoes(&scope.account, chat, rows.iter())?;
         let mut messages = vec![];
@@ -537,7 +542,7 @@ impl Service {
             messages.push(row)
         }
         if json!(json!(messages).to_string()).to_string().len() > SAMPLE_BYTES + 3 {
-            return fail("validation", "所选文字超出单次总结上限，请减少消息。");
+            return fail("validation", "所选文字超出单次提炼上限，请减少消息。");
         }
         if messages.iter().map(|m| n(&m["imageCount"])).sum::<i64>()
             > n(&scope.grant["maxRequestsPerWindow"])
@@ -550,7 +555,7 @@ impl Service {
         Ok(json!({"messages":messages}))
     }
     pub(crate) fn conversation_finish(&self, job: &V, data: &V, reply: &V) -> Result<()> {
-        let invalid = || Error::new("protocol", "模型未返回可核对的会话总结，请调整选择后重试。");
+        let invalid = || Error::new("protocol", "模型未返回可核对的记忆建议，请调整选择后重试。");
         let selection = &job["learning"]["selection"];
         let ids = items(&job["source"]["messageIds"]);
         if !matches_summary_prompt(selection, data)

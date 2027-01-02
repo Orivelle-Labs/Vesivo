@@ -50,7 +50,7 @@ fn tombstone(task: &V) -> V {
     row["source"] = selected(&task["source"], &["messageIds"]);
     // A fresh, explicit "加入任务" may create a new row from the original
     // chat. It must never restore a deleted title, note or completion.
-    if yes(&task["localOnly"]) && s(&task["businessKey"]).starts_with("saved:") {
+    if yes(&task["localOnly"]) && TaskKind::of(task) == TaskKind::Saved {
         row["businessKey"] = json!(format!("deleted:{}", s(&task["taskId"])));
     }
     row
@@ -121,7 +121,7 @@ impl Service {
                 let id = s(&t["taskId"]);
                 // Manually typed personal tasks have no origin to deduplicate.
                 let changed = if yes(&t["localOnly"]) && t["chatId"] == ""
-                    && s(&t["businessKey"]).starts_with("personal:") {
+                    && TaskKind::of(t) == TaskKind::Personal {
                     discard.execute(params![account,id])?
                 } else {
                     let row = tombstone(t);

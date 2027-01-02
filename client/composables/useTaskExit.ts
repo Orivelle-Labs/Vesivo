@@ -4,9 +4,26 @@ import { nextTick, type Ref } from 'vue';
 // any row leaves the flow so consecutive removals keep distinct positions.
 export function useTaskExit(feed:Ref<HTMLElement|undefined>) {
   const tops=new Map<HTMLElement,number>();
+  // Undo can insert a task above a reader who has since scrolled elsewhere.
+  // Keep the first visible row at its current screen coordinate.
+  function pinVisibleRow() {
+    const list=feed.value;
+    if (!list?.clientHeight) return;
+    const top=list.scrollTop;
+    for (const row of list.querySelectorAll<HTMLElement>(':scope > .task:not([inert])')) {
+      const y=row.offsetTop;
+      if (y+row.offsetHeight<=top) continue;
+      void nextTick(()=>{
+        if (list===feed.value && row.isConnected && list.scrollTop===top) list.scrollTop+=row.offsetTop-y;
+      });
+      break;
+    }
+  }
   function prepareExit() {
     const list=feed.value;
     if (!list || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const detail=()=>list.closest('.board')?.querySelector(':scope > :is(.right,.blank)');
+    const prior=detail();
     const top=list.scrollTop, bottom=top+list.clientHeight;
     for (const row of list.querySelectorAll<HTMLElement>(':scope > :is(.task,.group)')) {
       const y=row.offsetTop;
@@ -28,9 +45,9 @@ export function useTaskExit(feed:Ref<HTMLElement|undefined>) {
       }
       for (const {el} of moves) void Promise.allSettled(el.getAnimations().map(a=>a.finished))
         .then(()=>el.classList.remove('vt-task-move'));
-      // The keyed pane is replaced on the next selection. Removing this
-      // class earlier would restart its ordinary mount animation.
-      list.closest('.board')?.querySelector(':scope > :is(.right,.blank)')?.classList.add('vt-task-in');
+      // A swipe can remove another row without replacing the detail pane.
+      const pane=detail();
+      if (pane!==prior) pane?.classList.add('vt-task-in');
       list.querySelector(':scope > .blank')?.classList.add('vt-task-in');
     });
   }
@@ -46,5 +63,5 @@ export function useTaskExit(feed:Ref<HTMLElement|undefined>) {
     el.classList.add('vt-task-leave-active');
     void nextTick(()=>Promise.allSettled(el.getAnimations().map(a=>a.finished)).then(()=>done()));
   }
-  return {prepareExit,leaveRow};
+  return {prepareExit,leaveRow,pinVisibleRow};
 }

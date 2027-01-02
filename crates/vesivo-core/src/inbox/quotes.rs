@@ -34,7 +34,8 @@ impl Store {
         )?)
     }
 
-    pub(super) fn cache_quote(&self, chat: &str, m: &V) -> Result<()> {
+    // Return true only for a newly stored body, within the caller's transaction.
+    pub(super) fn cache_quote(&self, chat: &str, m: &V) -> Result<bool> {
         store::validate_message(m, chat)?;
         // Never cache attachment handles, document permissions or further
         // reply edges. Recall responses sometimes still contain the old body.
@@ -57,11 +58,11 @@ impl Store {
                 }
             }
         }
-        self.db.execute(
+        let inserted = self.db.execute(
             "INSERT OR IGNORE INTO message_quotes VALUES (?,?,?,?)",
             params![self.key, chat, s(&m["messageId"]), quote.to_string()],
         )?;
-        Ok(())
+        Ok(inserted == 1 && data::has_body(&quote))
     }
 
     fn cached_parent(&self, m: &V) -> Result<Option<V>> {
