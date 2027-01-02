@@ -1251,6 +1251,31 @@ mod tests {
         }
     }
     #[test]
+    fn native_model_limits_preserve_the_narrow_review_exception() {
+        let (dir, store) = store("http://127.0.0.1:1/v1");
+        let mut r = request(&store);
+        r.messages[0].content = Some("中".repeat(8_000));
+        for timeout in [999, 1_000, 60_000, 60_001] {
+            r.timeout_ms = timeout;
+            assert_eq!(r.validate().is_ok(), matches!(timeout, 1_000 | 60_000));
+        }
+        r.timeout_ms = 60_000;
+        let mut system = r.messages[0].clone();
+        system.role = "system".into();
+        let prompt = vesivo_core::REPLY_REVIEW_PROMPT;
+        system.content = Some(prompt.into());
+        r.messages.insert(0, system);
+        r.messages[1].content = Some("x".repeat(40 * 1024 - prompt.len()));
+        assert!(r.validate().is_err());
+        r.tools[0].name = "memory_search".into();
+        assert!(r.validate().is_ok());
+        r.messages[1].content.as_mut().unwrap().push('x');
+        assert!(r.validate().is_err());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn api_local_diagnostic_vocabulary_retention_and_frozen_snapshot_are_bounded() {
         let stages = [
             ApiLocalStage::CredentialNotStarted,

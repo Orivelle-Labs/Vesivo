@@ -2694,6 +2694,8 @@ mod communication_tests;
 mod extraction_tests;
 #[path = "learning_tests.rs"]
 mod learning_tests;
+#[path = "limits_tests.rs"]
+mod limits_tests;
 #[path = "local_tasks_tests.rs"]
 mod local_tasks_tests;
 #[path = "../learning/communication_tests.rs"]
