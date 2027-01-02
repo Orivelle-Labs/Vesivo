@@ -6,6 +6,7 @@ import {
 } from 'reka-ui';
 import type { FocusAction, FocusItem, FocusPage, FocusSource } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
+import { replyKind } from '../conversations';
 import { day as messageDay, timeLabel } from '../conversation-history';
 import ChoiceMenu from './ChoiceMenu.vue';
 import ConversationAvatar from './ConversationAvatar.vue';
@@ -23,7 +24,7 @@ const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p
 function pendingReply(x:FocusItem) {
   const target=x.sources.at(-1);
   return target && client.queue.all.find(row=>row.chatId===x.chatId && row.task?.ownerReview!=='focus'
-    && (row.task?.businessKey.startsWith('focus-reply:') || row.task?.businessKey.startsWith('inbox:'))
+    && row.task && replyKind(row.task)
     && row.task.source.messageIds.includes(target))?.task?.taskId;
 }
 const rule=computed(()=>focus.value?.rules.find(r=>r.chatId===props.chatId));
