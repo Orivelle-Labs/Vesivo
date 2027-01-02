@@ -27,6 +27,13 @@ fn fp() -> String {
 fn ok(data: V) -> V {
     json!({"ok":true,"identity":"user","kind":"success","data":data})
 }
+// These deterministic fixtures pin the exact UTF-8 input sent by the
+// pre-refactor coordinator (96e4f20), including field and tool order.
+// Leave out per-call IDs, policy bindings and other transport metadata.
+fn assert_model_input(request: &V, expected: &str) {
+    let input = selected(request, &["messages", "tools", "images"]);
+    assert_eq!(sha256(input.to_string()), expected, "{input}");
+}
 fn answer(body: &str) -> V {
     json!({"role":"assistant","content":body})
 }
@@ -1915,6 +1922,14 @@ fn owner_task_and_memory_search_receive_only_typed_applicable_notes() {
     v.agent_tick().unwrap();
     assert_eq!((h.count(), h.writes()), (2, 0));
     let requests = h.requests.lock().unwrap();
+    assert_model_input(
+        &requests[0],
+        "9275703961607cffb039d82c57061766d759ed68e055467d0adcb7fa33aa332b",
+    );
+    assert_model_input(
+        &requests[1],
+        "87e54806ca9c102e5bf1502113d6082c6c284f39f577f552edcf9c250d232e03",
+    );
     let initial = &requests[0]["messages"];
     let prompt = s(&initial[0]["content"]);
     assert!(prompt.contains("knowledge（知识库）") && prompt.contains("preference（个人偏好）"));

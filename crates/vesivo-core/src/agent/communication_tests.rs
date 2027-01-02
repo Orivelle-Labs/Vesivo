@@ -112,6 +112,18 @@ fn personalized_draft_and_rewrite_use_the_latest_preferences_but_only_to_write()
         "张三哥，上次开会说的登录问题解决了吗？"
     );
     let r = &h.requests.lock().unwrap()[0].clone();
+    assert_model_input(
+        &h.decision_requests.lock().unwrap()[0],
+        "d903a1b0e55cda7da894d7d3a7ac1fe3f467cba1f4171e9b70370bccc645e160",
+    );
+    assert_model_input(
+        r,
+        "aa7bc42f289446e5cca3d988e0817e2f05e43456748f4b077dfe7e8070075c38",
+    );
+    assert_model_input(
+        &h.fact_requests.lock().unwrap()[0],
+        "5d04b5bed85c2b69708ae1443039f370f8e305ed763ed6122e18aa934ab69ef0",
+    );
     assert!(s(&r["messages"][0]["content"]).contains(COMMUNICATION_GUIDANCE));
     assert_eq!(
         data_of(r)["communication"],
@@ -132,6 +144,10 @@ fn personalized_draft_and_rewrite_use_the_latest_preferences_but_only_to_write()
         json!({"decision":"rewrite","approvalId":old["approvalId"],"replyText":old["arguments"]["text"],"instruction":"开头用张三，简短些"}),
     );
     v.agent_tick().unwrap();
+    assert_model_input(
+        &h.requests.lock().unwrap()[1],
+        "a1f527d8350917b69a0c8d18723d2c071efaaecba5d4c7e61ea2453c66e72769",
+    );
     let next = approval(&v);
     assert_eq!(
         data_of(&h.requests.lock().unwrap()[1])["communication"]["alias"],

@@ -237,6 +237,10 @@ fn image_caption_bursts_are_ordered_across_polls_and_revoke_the_old_draft() {
         ],
     );
     assert_eq!(h.count(), 1, "{}", first(&v));
+    assert_model_input(
+        &h.requests.lock().unwrap()[0],
+        "e882b71c8aa8464b9f5707936eb06e13353bd9c9f7eab7e905cbd17fe9c9d367",
+    );
     assert_eq!(seen(&h), vec![json!("om_first"), json!("om_second")]);
     let data = transcript(&h);
     assert_eq!(data["messages"][0]["text"], "帮看这两张界面");
