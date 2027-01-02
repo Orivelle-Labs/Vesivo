@@ -283,16 +283,10 @@ pub(super) fn stage(root: PathBuf, bytes: Vec<u8>, target: &str) -> NativeResult
     stage_at(root, installed()?, &bytes, CURRENT, target)
 }
 fn permitted_hop(current: &str, target: &str) -> NativeResult<()> {
-    let from = version(current)?;
-    let to = version(target)?;
-    valid(
-        to > from
-            && (if from == [1, 0, 0] {
-                to == [1, 1, 0]
-            } else {
-                from >= [1, 1, 0]
-            }),
-    )
+    valid(manifest::channel::valid_transition(
+        version(current)?,
+        version(target)?,
+    ))
 }
 fn stage_at(
     root: PathBuf,
@@ -314,7 +308,9 @@ impl Staged {
     // first extraction or SQLite snapshot. Until the exchange, both a kill
     // and a normal cancellation leave the original app as the live inode.
     fn reserve(root: PathBuf, app: PathBuf, current: &str, target: &str) -> NativeResult<Self> {
-        permitted_hop(current, target)?;
+        // Apply the live channel policy before publishing either receipt.
+        // Existing transactions still resume with the original permitted_hop.
+        valid(online_hop(version(current)?, version(target)?))?;
         private_dir(&root)?;
         valid(!cleanup::exists(&root.join(PENDING))? && !cleanup::exists(&root.join(CLEANUP))?)?;
         let mut tx = Transaction {
@@ -505,6 +501,10 @@ mod tests {
     fn only_the_bridge_can_take_over_the_original_version() {
         for (source, target) in [("1.0.0", "1.1.0"), ("1.1.0", "1.2.0"), ("1.2.0", "1.2.1")] {
             permitted_hop(source, target).unwrap();
+            assert!(online_hop(
+                version(source).unwrap(),
+                version(target).unwrap()
+            ));
         }
         for (source, target) in [
             ("1.0.0", "1.2.0"),
@@ -514,7 +514,22 @@ mod tests {
             ("0.0.99", "1.2.0"),
         ] {
             assert!(permitted_hop(source, target).is_err());
+            assert!(!online_hop(
+                version(source).unwrap(),
+                version(target).unwrap()
+            ));
         }
+    }
+
+    #[test]
+    fn a_new_install_cannot_reserve_a_major_or_skip_a_minor() {
+        let data = scratch();
+        let root = data.join("updates");
+        for target in ["1.4.0", "2.0.0", "3.2.18"] {
+            assert!(Staged::reserve(root.clone(), data.join(NAME), "1.2.17", target).is_err());
+            assert!(!root.exists());
+        }
+        fs::remove_dir_all(data).unwrap();
     }
 
     fn archive(path: &str, kind: tar::EntryType) -> Vec<u8> {

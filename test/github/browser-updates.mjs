@@ -81,7 +81,7 @@ try {
             message:location.search==='?transition' ? '请先安装并打开 Vesivo 1.1.0，完成数据接管后再安装当前版本。' : 'Untrusted error'}};
         }
         const reply=data=>({ok:true,revision:snapshot.revision,requestId,data});
-        const error=message=>({ok:false,revision:1,requestId,error:{kind:'process',message}});
+        const error=(message,kind='process')=>({ok:false,revision:1,requestId,error:{kind,message}});
         if(method==='preferences.save') {
           sessionStorage.automatic=String(params.automaticUpdates);
           snapshot.preferences=params;
@@ -90,10 +90,13 @@ try {
         if(!method.startsWith('update.'))return reply(structuredClone(snapshot));
         calls.push(args.request);
         const version='2.3.4';
+        const currentVersion=location.search==='?major' ? '1.2.17' : '2.3.3';
         if(method==='update.check'){
           if(location.origin==='http://tauri.localhost')return reply({status:'disabled'});
           if(window.upToDate || (location.search==='?schedule' && calls.length===1))return reply({status:'current'});
-          return reply({status:'available',version});
+          if(window.checkFailure)return error(window.checkFailure.message, window.checkFailure.kind);
+          if(location.search==='?major')return reply({status:'major',currentVersion,version});
+          return reply({status:'available',currentVersion,version});
         }
         if(method==='update.cancel' && params.downloadId===pending?.id){
           pending.cancel();
@@ -101,6 +104,7 @@ try {
           return reply({status:'cancelled'});
         }
         if(params.version!==version || params.confirm!==true)throw Error('Unexpected consent');
+        if(method==='update.openNotes')return reply({status:'major',currentVersion,version});
         if(method==='update.install')return new Promise(done=>{
           window.installProgress=(id=requestId)=>listeners['vesivo://update-progress']({payload:{requestId:id,phase:'installing'}});
           window.stopInstall=message=>done(error(message));
@@ -109,7 +113,7 @@ try {
         window.reportProgress=(downloaded,total)=>listeners['vesivo://update-progress']({payload:{requestId,downloaded,total}});
         return new Promise(done=>{
           pending={id:requestId,cancel:()=>done(error('下载已取消。'))};
-          window.finishDownload=()=>{pending=null;done(reply({status:'verified',version}));};
+          window.finishDownload=()=>{pending=null;done(reply({status:'verified',currentVersion,version}));};
         });
       },
     };
@@ -141,6 +145,46 @@ try {
   }
   await page.clock.install();
   await checkLaunch(page,origin);
+  // A major release is guidance only. The real background timer may refresh
+  // that offer, but it must neither open a page nor touch the package path.
+  await page.goto(origin+'/?major');
+  await shortcut.getByText('新主版本').waitFor();
+  await checkBadge('新主版本');
+  await shortcut.click();
+  const major = panel.getByText('发现新主版本 v2.3.4，不会自动下载或安装。');
+  await major.waitFor();
+  assert.equal(await button('下载更新').count(),0);
+  assert.equal(await button('安装并重启').count(),0);
+  assert.equal(await page.getByRole('dialog').count(),0);
+  assert.deepEqual(await methods(),['update.check']);
+  const notes = page.getByRole('dialog',{name:'查看 v2.3.4 的升级说明？'});
+  await button('查看升级说明').click();
+  await notes.getByText(/GitHub 官方发布页/).waitFor();
+  await notes.getByRole('button',{name:'取消'}).click();
+  await notes.waitFor({state:'hidden'});
+  assert.deepEqual(await methods(),['update.check']);
+  await button('查看升级说明').click();
+  await notes.waitFor();
+  await page.clock.fastForward(120*60_000);
+  await notes.waitFor({state:'hidden'});
+  await major.waitFor();
+  assert.deepEqual(await methods(),['update.check','update.check']);
+  await button('查看升级说明').click();
+  await notes.getByRole('button',{name:'打开官方说明'}).click();
+  await notes.waitFor({state:'hidden'});
+  await major.waitFor();
+  assert.deepEqual(await methods(),['update.check','update.check','update.openNotes']);
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).params),{version:'2.3.4',confirm:true});
+  for (const [kind,message] of [['unsupported','缺少升级所需的中间版本，无法跳过。请稍后重新检查。'],['network','无法连接更新服务，请稍后重试。']]) {
+    await page.evaluate(value=>{window.checkFailure=value;},{kind,message});
+    await page.clock.fastForward(120*60_000);
+    await panel.getByText(message).waitFor();
+    await checkBadge(null);
+    assert.equal(await button('查看升级说明').count(),0);
+    assert.equal(await button('检查更新').count(),1);
+  }
+  assert.deepEqual(await methods(),['update.check','update.check','update.openNotes','update.check','update.check']);
+  console.log('Major release notes require confirmation, stale offers expire, and missing steps differ from network errors.');
   // Viewing Settings must neither trigger another request nor suppress the next scheduled check.
   await page.goto(origin+'/?schedule');
   await page.waitForFunction(()=>window.calls.length>0);

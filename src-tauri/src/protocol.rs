@@ -850,7 +850,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
             );
         }
-        "update.download" | "update.install" => {
+        "update.download" | "update.install" | "update.openNotes" => {
             fields(&r.params, &["version", "confirm"])?;
             return ensure(
                 uuid::Uuid::parse_str(&r.request_id).is_ok()

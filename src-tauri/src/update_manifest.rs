@@ -32,7 +32,7 @@ pub(crate) fn version(raw: &str) -> NativeResult<[u64; 3]> {
 // validator above. Its offline tests use this exact macOS reader.
 #[cfg(any(not(windows), test))]
 pub(super) mod channel {
-    use super::{INVALID, NativeResult, error, valid, version};
+    use super::{INVALID, NativeError, NativeResult, error, valid, version};
     use base64::{Engine, engine::general_purpose::STANDARD};
     use minisign_verify::{PublicKey, Signature};
     use serde::Deserialize;
@@ -41,7 +41,11 @@ pub(super) mod channel {
     pub(crate) const RELEASES: &str = "https://api.github.com/repos/Orivelle-Labs/Vesivo/releases";
     pub(crate) const ASSETS: &str = "/Orivelle-Labs/Vesivo/releases/download/";
     pub(crate) const LIMIT: u64 = 512 * 1024 * 1024;
-    pub(crate) const NETWORK: &str = "无法连接更新服务，请稍后重试。";
+    pub(crate) const MISSING_HOP: &str = "缺少升级所需的中间版本，无法跳过。请稍后重新检查。";
+
+    fn incomplete_history() -> NativeError {
+        NativeError::new("protocol", "无法核对完整的正式版本记录，请稍后重新检查。")
+    }
 
     #[derive(Clone, Copy)]
     pub(crate) enum Target {
@@ -194,6 +198,29 @@ pub(super) mod channel {
     pub(crate) const MANIFEST_LIMIT: u64 = 65536;
     type Version = [u64; 3];
 
+    // The original installer always used the exact 1.1.0 bridge. Existing
+    // transaction recovery must stay independent of today's online channel.
+    pub(crate) fn valid_transition(from: Version, to: Version) -> bool {
+        if from == [1, 0, 0] {
+            return to == [1, 1, 0];
+        }
+        from >= [1, 1, 0] && to > from
+    }
+
+    pub(crate) fn online_hop(from: Version, to: Version) -> bool {
+        valid_transition(from, to) && to[0] == from[0] && to[1] <= from[1] + 1
+    }
+
+    #[derive(Default)]
+    pub(crate) enum Discovery {
+        #[default]
+        Current,
+        // A release tag is enough to show the official notes. This variant
+        // cannot hold a manifest, a cached package or an installable URL.
+        Major(String),
+        Package(Box<Candidate>),
+    }
+
     #[derive(serde::Deserialize)]
     struct Release {
         tag_name: String,
@@ -272,7 +299,7 @@ pub(super) mod channel {
         current: &str,
         platform: Target,
         mut fetch: F,
-    ) -> NativeResult<Option<Candidate>>
+    ) -> NativeResult<Discovery>
     where
         F: FnMut(String, u64) -> Fut,
         Fut: std::future::Future<Output = NativeResult<Fetched>>,
@@ -285,14 +312,14 @@ pub(super) mod channel {
             let result = fetch(url, PAGE_LIMIT).await?;
             valid(result.bytes.len() as u64 <= PAGE_LIMIT)?;
             let entries: Vec<Release> =
-                serde_json::from_slice(&result.bytes).map_err(|_| error(NETWORK))?;
+                serde_json::from_slice(&result.bytes).map_err(|_| incomplete_history())?;
             let count = entries.len();
             if count > PAGE_SIZE
                 || (expected_next && count == 0)
                 || (count < PAGE_SIZE && result.more)
                 || (count == PAGE_SIZE && page == MAX_PAGES)
             {
-                return Err(error(NETWORK));
+                return Err(incomplete_history());
             }
             for release in entries {
                 if release.draft || release.prerelease {
@@ -306,7 +333,7 @@ pub(super) mod channel {
                     continue;
                 };
                 if releases.insert(target, release).is_some() {
-                    return Err(error(NETWORK));
+                    return Err(incomplete_history());
                 }
             }
             if count < PAGE_SIZE {
@@ -315,19 +342,30 @@ pub(super) mod channel {
             expected_next = result.more;
         }
         if !releases.contains_key(&here) {
-            return Err(error(NETWORK));
+            return Err(incomplete_history());
         }
         let selected = [here[1], here[1] + 1].into_iter().find_map(|minor| {
             releases
                 .iter()
                 .rev()
-                .find(|&(&v, _)| v > here && v[0] == here[0] && v[1] == minor)
+                .find(|&(&v, _)| v[1] == minor && online_hop(here, v))
         });
         let Some((&target, release)) = selected else {
-            if releases.keys().any(|&v| v > here) {
-                return Err(error(NETWORK));
+            let mut newer =
+                releases.range((std::ops::Bound::Excluded(here), std::ops::Bound::Unbounded));
+            let Some((&first, release)) = newer.next() else {
+                return Ok(Discovery::Current);
+            };
+            // Never hide a missing intermediate minor behind a newer major.
+            // Even for notes, do not skip an entire major or the old handover.
+            if here < [1, 2, 0] || first[0] != here[0] + 1 {
+                return Err(NativeError::new("unsupported", MISSING_HOP));
             }
-            return Ok(None);
+            let latest = newer
+                .take_while(|(v, _)| v[0] == first[0])
+                .last()
+                .map_or(release, |(_, r)| r);
+            return Ok(Discovery::Major(latest.tag_name[1..].to_owned()));
         };
         let name = manifest_name(target);
         let tag = &release.tag_name;
@@ -346,7 +384,7 @@ pub(super) mod channel {
             .ok_or_else(|| error(INVALID))?;
         valid(candidate.version == tag[1..])?;
         candidate.advertised = Some(archive);
-        Ok(Some(candidate))
+        Ok(Discovery::Package(Box::new(candidate)))
     }
 }
 
@@ -372,8 +410,8 @@ mod tests {
     use super::{
         NativeResult,
         channel::{
-            ASSETS, Candidate, Fetched, MANIFEST_LIMIT, PAGE_LIMIT, RELEASES, Target, discover,
-            public_key,
+            ASSETS, Candidate, Discovery, Fetched, MANIFEST_LIMIT, PAGE_LIMIT, RELEASES, Target,
+            discover, public_key,
         },
     };
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -387,7 +425,7 @@ mod tests {
     // third request or a fallback to another asset fails the rehearsal.
     async fn select(fixture: &Value, platform: Target) -> NativeResult<Candidate> {
         let mut count = 0;
-        let candidate = discover(BRIDGE, platform, |url, limit| {
+        let Discovery::Package(candidate) = discover(BRIDGE, platform, |url, limit| {
             count += 1;
             let bytes = match count {
                 1 => {
@@ -408,10 +446,12 @@ mod tests {
             std::future::ready(Ok(Fetched { bytes, more: false }))
         })
         .await?
-        .ok_or_else(|| super::error(super::INVALID))?;
+        else {
+            return Err(super::error(super::INVALID));
+        };
         assert_eq!(count, 2);
         assert_eq!(candidate.version, "1.3.0");
-        Ok(candidate)
+        Ok(*candidate)
     }
 
     async fn exercise(fixture: &Value, setup: &mut [u8]) {
@@ -504,6 +544,27 @@ mod tests {
         let fixture = sample();
         let mut setup = fixture["windows"].as_str().unwrap().as_bytes().to_vec();
         exercise(&fixture, &mut setup).await;
+    }
+
+    #[tokio::test]
+    async fn a_major_without_a_known_package_format_is_only_a_notice() {
+        for platform in [Target::Mac, Target::Windows] {
+            let status = discover(BRIDGE, platform, |url, limit| {
+                assert_eq!(url, format!("{RELEASES}?per_page=100&page=1"));
+                assert_eq!(limit, PAGE_LIMIT);
+                let tags = json!([
+                    {"tag_name":"v2.0.0", "draft":false, "prerelease":false},
+                    {"tag_name":format!("v{BRIDGE}"), "draft":false, "prerelease":false}
+                ]);
+                std::future::ready(Ok(Fetched {
+                    bytes: serde_json::to_vec(&tags).unwrap(),
+                    more: false,
+                }))
+            })
+            .await
+            .unwrap();
+            assert!(matches!(status, Discovery::Major(v) if v == "2.0.0"));
+        }
     }
 
     #[test]
