@@ -305,7 +305,7 @@ impl Service {
                 ),
             "来信文档仅供分析和起草。",
         )?;
-        if let Some(action) = tool_action(name)
+        if let Some(action) = tool_definition(name)?.action.as_deref()
             && name != "messages_reply"
         {
             need!(
@@ -514,8 +514,8 @@ impl Service {
         let p = &ctx["policy"];
         let name = s(&ctx["toolName"]);
         let args = &ctx["arguments"];
-        if reply_receipt(name) || name == "calendar_reconcile" {
-            let pol = if reply_receipt(name) {
+        if let Some(source) = receipt_source(name) {
+            let pol = if source.reply() {
                 self.receipt_base(t, Some(p))?
             } else {
                 self.agent_base(t, Some(p), true)?
@@ -533,7 +533,7 @@ impl Service {
             grant["needsApproval"].is_null(),
             "代理授权版本已变化，请重新审阅待执行计划。",
         )?;
-        if WRITE.contains(&name) {
+        if tool_definition(name)?.external_write() {
             let op = self.agent_operation(s(&ctx["operationId"]))?;
             allow(
                 op["taskId"] == t["taskId"]

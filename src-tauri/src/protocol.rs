@@ -195,14 +195,7 @@ pub struct ModelRoutes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learning: Option<String>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelPurpose {
-    Default,
-    Reply,
-    Task,
-    Review,
-    Learning,
-}
+pub use vesivo_core::ModelPurpose;
 impl ModelRoutes {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         [&self.reply, &self.task, &self.review, &self.learning]

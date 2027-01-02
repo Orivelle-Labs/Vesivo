@@ -16,6 +16,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+// Independent native allowlist. A catalog edit alone must never authorize a
+// new name from a worker frame. The contract test also checks declaration order.
 pub const TOOL_NAMES: &[&str] = &[
     "documents_search",
     "documents_read",
@@ -2393,6 +2395,43 @@ mod tests {
             assert!(!format!("{error:?}").contains("CANARY"));
         }
         drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn tool_catalog_matches_native_allowlist_and_both_provider_formats() {
+        let (dir, s) = store("http://127.0.0.1:1/v1");
+        let mut r = request(&s);
+        r.tools = serde_json::from_value(json!(vesivo_core::agent_model_tools())).unwrap();
+        assert_eq!(
+            r.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            TOOL_NAMES
+        );
+        r.validate().unwrap();
+        // The original flat and namespaced Responses function arrays include
+        // the provider-specific wrappers and preserve parameter key order.
+        for (plan, expected) in [
+            (
+                false,
+                "4ddd333f07d51c555139f41e1579139cf38829a927c7610cce5590aaf09dab58",
+            ),
+            (
+                true,
+                "73d82a2aa409a9be1730b5afdb3674690ceae894f748979791078f6ca469c3e1",
+            ),
+        ] {
+            let wire = crate::responses::wire(&r, "fixture", plan);
+            assert_eq!(vesivo_core::sha256(wire["tools"].to_string()), expected);
+        }
+        for private in [
+            "messages_react",
+            "messages_reconcile",
+            "messages_react_reconcile",
+            "calendar_reconcile",
+        ] {
+            r.tools[0].name = private.into();
+            assert!(r.validate().is_err(), "{private}");
+        }
+        drop(s);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

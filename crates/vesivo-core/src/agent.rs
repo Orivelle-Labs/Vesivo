@@ -17,6 +17,9 @@ pub(crate) use communication::valid_salutation;
 pub mod limits;
 use limits::*;
 pub use limits::{MAX_REPLY_CHARS, REPLY_REVIEW_BYTES};
+mod catalog;
+pub use catalog::agent_model_tools;
+use catalog::*;
 mod schema;
 use schema::*;
 mod human_handling;
@@ -60,6 +63,9 @@ pub use organization::{
     valid_memory_resolution,
 };
 mod scheduler;
+mod task_kind;
+pub use task_kind::{ModelPurpose, TaskKind, task_purpose};
+use task_kind::{is_inbox, is_reply_task, is_work, scheduled_separately};
 
 // The first revision of the continuously displayed, identical learning plan.
 // This is never persisted or restored from a task.
@@ -172,18 +178,6 @@ fn push(v: &mut V, x: V) -> Result<()> {
 fn final_state(t: &V) -> bool {
     one_of(&t["status"], &["completed", "failed", "cancelled"])
 }
-fn is_inbox(t: &V) -> bool {
-    s(&t["businessKey"]).starts_with("inbox:")
-}
-fn is_reply_task(t: &V) -> bool {
-    is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
-}
-fn reply_action(name: &str) -> bool {
-    matches!(name, "messages_reply" | "messages_react")
-}
-fn reply_receipt(name: &str) -> bool {
-    matches!(name, "messages_reconcile" | "messages_react_reconcile")
-}
 fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now: i64) -> bool {
     m["source"] == "self_unattributed"
         && m["sender"]["type"] == "user"
@@ -214,18 +208,6 @@ fn reply_draft(t: &V, p: &V) -> bool {
         && (yes(&p["draftOnly"])
             || !t["focusDraft"].is_null()
             || is_inbox(t) && draft_for_review(t))
-}
-fn is_work(t: &V) -> bool {
-    !yes(&t["taskDeleted"])
-        && t["delegationAnalysis"].is_null()
-        && t["extraction"].is_null()
-        && t["focusAnalysis"].is_null()
-        && t["focusDraft"].is_null()
-        && t["review"].is_null()
-        && !is_inbox(t)
-        && !["review:", "learning:"]
-            .iter()
-            .any(|key| s(&t["businessKey"]).starts_with(key))
 }
 fn latest(t: &V) -> &V {
     items(&t["source"]["messageIds"]).last().unwrap_or(&V::Null)

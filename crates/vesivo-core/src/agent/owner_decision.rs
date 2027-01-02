@@ -52,27 +52,24 @@ pub(super) enum Outcome {
 // Delegated work can start from a direct owner instruction, a follow-up
 // deadline or a message folded into a task waiting for evidence.
 pub(super) fn delegated(t: &V) -> bool {
-    let key = s(&t["businessKey"]);
     is_work(t)
         && !yes(&t["localOnly"])
         && t["source"]["type"] == "owner_gui"
-        && (key.starts_with("owner:") || key.starts_with("commitment:"))
+        && TaskKind::of(t).owner_work()
 }
 
 pub(super) fn owner_instruction(t: &V) -> bool {
-    delegated(t) && s(&t["businessKey"]).starts_with("owner:") && text(&t["instruction"], 4000)
+    delegated(t) && TaskKind::of(t) == TaskKind::Owner && text(&t["instruction"], 4000)
 }
 
 pub fn owner_decision_turn(t: &V) -> bool {
-    let key = s(&t["businessKey"]);
     !yes(&t["bodyDeleted"])
         && t["question"].is_null()
         && t["review"].is_null()
         && t["learning"].is_null()
         && t["focusAnalysis"].is_null()
         && t["extraction"].is_null()
-        && (t["source"]["type"] == "message" && (is_inbox(t) || key.starts_with("focus-reply:"))
-            || delegated(t))
+        && (t["source"]["type"] == "message" && TaskKind::of(t).conversation() || delegated(t))
 }
 
 pub(super) fn required(t: &V, p: &V, messages: &V) -> bool {

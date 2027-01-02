@@ -229,12 +229,7 @@ impl Service {
                 }
                 continue;
             }
-            if yes(&t["localOnly"])
-                || !t["learning"].is_null()
-                || !t["focusAnalysis"].is_null()
-                || !t["extraction"].is_null()
-                || !t["delegationAnalysis"].is_null()
-            {
+            if scheduled_separately(&t) {
                 continue;
             }
             self.tick_task(&account, s(&t["taskId"]))?;

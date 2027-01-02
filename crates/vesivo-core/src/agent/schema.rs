@@ -9,35 +9,6 @@ pub(super) const ACTIONS: &[&str] = &[
     "calendar_create",
     "calendar_invite",
 ];
-pub(super) const EXTERNAL: &[&str] = &[
-    "documents_search",
-    "documents_read",
-    "messages_reply",
-    "messages_react",
-    "calendar_free_busy",
-    "calendar_create",
-];
-pub(super) const WRITE: &[&str] = &["messages_reply", "messages_react", "calendar_create"];
-pub(super) static TOOLS: LazyLock<Vec<V>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("tools.json")).expect("embedded tool schemas")
-});
-pub(super) fn tools(only: Option<&str>) -> Vec<V> {
-    TOOLS
-        .iter()
-        .filter(|t| only.is_none_or(|name| t["name"] == name))
-        .cloned()
-        .collect()
-}
-pub(super) fn tool_action(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "documents_search" | "documents_read" => "search_documents",
-        "messages_reply" | "messages_react" => "reply",
-        "tasks_create" | "tasks_update" => "create_tasks",
-        "calendar_free_busy" => "calendar_read",
-        "calendar_create" => "calendar_create",
-        _ => return None,
-    })
-}
 pub(super) fn integer(x: &V, min: i64, max: i64) -> bool {
     x.as_i64().is_some_and(|i| i >= min && i <= max)
 }
@@ -110,31 +81,21 @@ fn instant(v: &V) -> Option<i64> {
 fn zone(v: &V) -> bool {
     crate::feishu::valid_timezone(s(v))
 }
-// The provider may choose only fields in tools.json. A thread ID is a
+// The provider may choose only fields in the model projection. A thread ID is a
 // private routing decision made by the core, never a model suggestion.
 pub(super) fn validate_model_tool(name: &str, a: &V, now: i64) -> Result<()> {
     valid(a.get("threadId").is_none(), "模型不能指定回复话题。")?;
-    validate_tool(name, a, now)
+    if !TOOLS.iter().any(|t| t["name"] == name) {
+        return fail("unsupported", "模型请求了未支持的工具。");
+    }
+    validate_tool(name, a, now).map(|_| ())
 }
 
-pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
-    // Only the core can bind an observed symbol to the current incoming
-    // message. The provider's tool schema never grants this capability.
-    if name == "messages_react" {
-        fields(a, &["chatId", "parentMessageId", "emojiType"], &[])?;
-        return valid(
-            chat_id(&a["chatId"])
-                && token(s(&a["parentMessageId"]), "om_", 156)
-                && reaction_type(&a["emojiType"]),
-            "表情或原消息无效。",
-        );
-    }
-    let Some(tool) = TOOLS.iter().find(|x| x["name"] == name) else {
-        return fail("unsupported", "模型请求了未支持的工具。");
-    };
+pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<&'static Definition> {
+    let tool = tool_definition(name)?;
     fields(
         a,
-        &items(&tool["parameters"]["required"])
+        &items(&tool.parameters["required"])
             .iter()
             .map(s)
             .collect::<Vec<_>>(),
@@ -145,6 +106,13 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
         },
     )?;
     match name {
+        // Only the core can bind an observed symbol to the current incoming message.
+        "messages_react" => valid(
+            chat_id(&a["chatId"])
+                && token(s(&a["parentMessageId"]), "om_", 156)
+                && reaction_type(&a["emojiType"]),
+            "表情或原消息无效。",
+        ),
         "documents_search" => valid(
             text(&a["query"], 200)
                 && list(&a["documentIds"], doc_id, 10)
@@ -221,12 +189,31 @@ pub(super) fn validate_tool(name: &str, a: &V, now: i64) -> Result<()> {
             )
         }
         _ => fail("unsupported", "模型请求了未支持的工具。"),
-    }
+    }?;
+    Ok(tool)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reactions_are_internal_and_cannot_carry_approval_or_routing_overrides() {
+        let args = json!({"chatId":"oc_c","parentMessageId":"om_001","emojiType":"OK"});
+        assert!(validate_tool("messages_react", &args, 0).is_ok());
+        assert!(validate_model_tool("messages_react", &args, 0).is_err());
+        assert!(tools(Some("messages_react")).is_empty());
+        for field in ["approvalId", "threadId", "operationId"] {
+            let mut forged = args.clone();
+            forged[field] = json!("id");
+            assert!(validate_tool("messages_react", &forged, 0).is_err());
+        }
+        for field in ["chatId", "parentMessageId", "emojiType"] {
+            let mut missing = args.clone();
+            remove(&mut missing, &[field]);
+            assert!(validate_tool("messages_react", &missing, 0).is_err());
+        }
+    }
+
     #[test]
     fn closed_tool_surface() {
         assert_eq!(TOOLS.len(), 10);

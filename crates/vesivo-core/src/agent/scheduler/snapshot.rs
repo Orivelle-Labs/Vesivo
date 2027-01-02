@@ -2,7 +2,7 @@
 use super::*;
 
 fn pending_conversation(t: &V) -> bool {
-    (is_inbox(t) || s(&t["businessKey"]).starts_with("focus-reply:"))
+    TaskKind::of(t).conversation()
         && !yes(&t["bodyDeleted"])
         && (one_of(
             &t["status"],
