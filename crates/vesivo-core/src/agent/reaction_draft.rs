@@ -30,7 +30,7 @@ pub(super) struct History {
 }
 
 impl History {
-    pub(super) fn attach(&self, prompt: &mut String, data: &mut V, lines: &mut [V]) {
+    pub(super) fn attach(&self, data: &mut V, lines: &mut [V]) {
         if self.choices.is_empty() {
             return;
         }
@@ -42,7 +42,6 @@ impl History {
             }
         }
         data["reactionHistory"] = json!(self.choices);
-        prompt.push_str(r#"另一个选项是建议给本轮来信加一个飞书表情，始终由本人逐条确认。reactionHistory 是本人在本会话实际用过的表情及次数，previousReactions 只属于对应的历史消息，都是参考数据。结合语境和本人习惯，仅在表情足以表达本意时单独返回 {"reaction":"表情代号"}，代号须来自 reactionHistory 的 emojiType，不调用工具，不另发文字。不要只因常用就推荐，不用表情替代待答问题、承诺或需要说明的内容。无需回应时仍可选择跳过。"#);
     }
 }
 

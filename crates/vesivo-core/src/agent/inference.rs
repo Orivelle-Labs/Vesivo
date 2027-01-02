@@ -291,7 +291,7 @@ impl Service {
         let mut context = None;
         if owner_decision::required(t, expected, messages) {
             let data = owner_decision::check_data(self, t, messages)?;
-            let check = image_batches::with_context(
+            let check = context::bounded_messages(
                 json!([{"role":"system","content":OWNER_DECISION_PROMPT},{"role":"user"}]),
                 data.clone(),
                 &[],

@@ -52,7 +52,9 @@ pub(super) fn answered(t: &V) -> bool {
 // A writer can still discover a different missing fact. Reconsider its
 // question once in the original turn, without suggestions or new authority.
 pub(super) fn recheck_question(messages: &V, response: &V) -> Result<Option<V>> {
-    if owner_decision::control(response).is_none() || response.to_string().len() > ASSISTANT_MESSAGE_BYTES {
+    if owner_decision::control(response).is_none()
+        || response.to_string().len() > ASSISTANT_MESSAGE_BYTES
+    {
         return Ok(None);
     }
     let choice = reply_choice(response)?;
@@ -66,7 +68,7 @@ pub(super) fn recheck_question(messages: &V, response: &V) -> Result<Option<V>> 
         "{}proposedFactQuestion 是上次拟向本人追问的问题，仅供比对。逐项对照 ownerQuestion 和 ownerNote。若只是对已答事实换了问法，请据实起草并省去无法确认的额外推断。若涉及不同事项、对象、时间或其他必要信息，仍用 fact 询问尚未明确的部分。",
         s(&messages[0]["content"])
     ));
-    image_batches::with_context(input, data, &tools(Some("messages_reply"))).map(Some)
+    context::bounded_messages(input, data, &tools(Some("messages_reply"))).map(Some)
 }
 
 pub(super) fn missing(t: &V) -> V {
@@ -258,7 +260,7 @@ pub(super) fn review_input(data: &V, candidate: &str, reaction: bool) -> Result<
     }
     // The candidate is never excerpted. Text context can shrink, in which
     // case a clipped owner row is no longer eligible as evidence.
-    image_batches::with_context(
+    context::bounded_messages(
         json!([{"role":"system","content":OWNER_FACT_REVIEW_PROMPT},{"role":"user"}]),
         input,
         &[],

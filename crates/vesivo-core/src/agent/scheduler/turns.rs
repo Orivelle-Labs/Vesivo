@@ -83,8 +83,8 @@ impl Service {
             if checked_turn {
                 remove(&mut t, &["openQuestion"]);
             }
-            let delegated = owner_decision::delegated(&t) || is_inbox(&t) && t["trigger"] == "due";
-            if draft || is_inbox(&t) && t["trigger"] == "message" || delegated {
+            let turn = TaskTurn::of(&t);
+            if draft || turn != TaskTurn::Other {
                 let choice = reply_choice(&message)?;
                 if choice["basis"] == "humanRequired" {
                     return self.suggest_human(&mut t, &choice);
@@ -101,7 +101,7 @@ impl Service {
                     return self.changed();
                 }
                 check(
-                    !delegated || choice.is_null(),
+                    turn != TaskTurn::Delegated || choice.is_null(),
                     "protocol",
                     "委托任务需要明确的后续操作或向本人提问。",
                 )?;

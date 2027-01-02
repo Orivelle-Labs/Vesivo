@@ -130,7 +130,7 @@ impl Batches {
                 &mut data,
                 json!({"documentPart":part.info,"index":self.index+1,"total":self.total,"earlierFindings":[{"findings":self.notes}]}),
             );
-            let input = image_batches::with_context(
+            let input = context::bounded_messages(
                 json!([{"role":"system","content":crate::cloud::OBSERVE},{"role":"user"}]),
                 data,
                 &[],

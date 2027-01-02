@@ -91,6 +91,27 @@ pub(super) fn is_reply_task(t: &V) -> bool {
     TaskKind::of(t).conversation() || !t["focusDraft"].is_null()
 }
 
+// A due inbox follow-up must not take the new-message prompt or skip path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TaskTurn {
+    Inbox,
+    Delegated,
+    Other,
+}
+
+impl TaskTurn {
+    pub(super) fn of(t: &V) -> Self {
+        let inbox = is_inbox(t);
+        if inbox && t["trigger"] == "message" {
+            Self::Inbox
+        } else if owner_decision::delegated(t) || inbox && t["trigger"] == "due" {
+            Self::Delegated
+        } else {
+            Self::Other
+        }
+    }
+}
+
 fn separate_analysis(t: &V) -> bool {
     !t["delegationAnalysis"].is_null()
         || !t["extraction"].is_null()
@@ -116,6 +137,25 @@ pub(super) fn is_work(t: &V) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_up_prompts_do_not_change_the_inbox_model_or_grant_delegation() {
+        let mut t = json!({"businessKey":"inbox:a","trigger":"message"});
+        assert_eq!(TaskTurn::of(&t), TaskTurn::Inbox);
+        t["trigger"] = json!("due");
+        assert_eq!(TaskTurn::of(&t), TaskTurn::Delegated);
+        assert_eq!(task_purpose(&t), ModelPurpose::Reply);
+        assert!(!owner_decision::delegated(&t));
+        t["trigger"] = json!("owner");
+        assert_eq!(TaskTurn::of(&t), TaskTurn::Other);
+        t["businessKey"] = json!("owner:a");
+        assert_eq!(TaskTurn::of(&t), TaskTurn::Other);
+        t["source"] = json!({"type":"owner_gui"});
+        assert_eq!(TaskTurn::of(&t), TaskTurn::Delegated);
+        assert_eq!(task_purpose(&t), ModelPurpose::Task);
+        t["localOnly"] = json!(true);
+        assert_eq!(TaskTurn::of(&t), TaskTurn::Other);
+    }
 
     #[test]
     fn stored_key_families_keep_conversation_work_and_model_routes_distinct() {

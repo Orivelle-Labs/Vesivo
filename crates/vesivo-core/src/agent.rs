@@ -28,13 +28,19 @@ mod owner_facts;
 mod policy;
 pub use owner_decision::{OWNER_DECISION_PROMPT, owner_decision_turn};
 pub use owner_facts::OWNER_FACT_REVIEW_PROMPT;
+mod context;
+mod prompts;
 mod reply;
 mod requests;
 pub(crate) mod retention;
 mod rewrite;
 mod storage;
+use context::{BUDGET_MESSAGE, reference_excerpt, task_memory, terms};
+pub(crate) use context::{knowledge_score, knowledge_terms};
+use prompts::MEMORY_GUIDANCE;
+pub(crate) use prompts::VERIFICATION_GUIDANCE;
+pub(crate) use reply::excerpt;
 use reply::*;
-pub(crate) use reply::{VERIFICATION_GUIDANCE, excerpt, knowledge_score, knowledge_terms};
 mod approvals;
 mod delegation;
 pub use delegation::{is_delegation_prompt, valid_delegation_request};
@@ -65,7 +71,7 @@ pub use organization::{
 mod scheduler;
 mod task_kind;
 pub use task_kind::{ModelPurpose, TaskKind, task_purpose};
-use task_kind::{is_inbox, is_reply_task, is_work, scheduled_separately};
+use task_kind::{TaskTurn, is_inbox, is_reply_task, is_work, scheduled_separately};
 
 // The first revision of the continuously displayed, identical learning plan.
 // This is never persisted or restored from a task.
