@@ -291,7 +291,7 @@ impl Service {
         let mut context = None;
         if owner_decision::required(t, expected, messages) {
             let data = owner_decision::check_data(self, t, messages)?;
-            let check = image_batches::with_context(
+            let check = context::bounded_messages(
                 json!([{"role":"system","content":OWNER_DECISION_PROMPT},{"role":"user"}]),
                 data.clone(),
                 &[],
@@ -474,7 +474,7 @@ impl Service {
                 MODEL_BYTES
             };
         allow(
-            json!({"messages":messages,"tools":tools}).to_string().len() <= input_limit,
+            input_fits(messages, &tools, input_limit),
             "必要上下文已达到本次模型传输上限，请缩小任务范围。",
         )?;
         let id = self.id();
@@ -534,10 +534,10 @@ impl Service {
         let published = self.progress();
         self.agent.image_request.take();
         published?;
-        let remaining = self.agent.deadline.map(|d| d - self.now()).unwrap_or(60000);
+        let timeout = model_timeout(self.agent.deadline.map(|d| d - self.now()));
         let mut request = merged(
             base.clone(),
-            &json!({"messages":messages,"tools":tools,"timeoutMs":remaining.min(60000)}),
+            &json!({"messages":messages,"tools":tools,"timeoutMs":timeout}),
         );
         // Keep the local approval digest bound to the route. Only the
         // provider's original schema is suitable for a later model turn.
@@ -588,7 +588,7 @@ impl Service {
         let id = s(&base["callId"]).to_owned();
         let codex = one_of(&self.model["protocol"], &["chatgpt", "codex-app-server"]);
         let image_count = items(&request["images"]).len();
-        let result = if n(&request["timeoutMs"]) < 1000 || self.cancelled() {
+        let result = if n(&request["timeoutMs"]) < MIN_MODEL_TIMEOUT_MS || self.cancelled() {
             Err(safe_error("process"))
         } else {
             self.host.call("model", request)

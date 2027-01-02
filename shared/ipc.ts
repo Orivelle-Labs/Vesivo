@@ -92,6 +92,7 @@ export interface DiagnosticMethods {
 }
 export interface MethodMap {
   'update.check': Record<string,never>;
+  'update.openNotes': {version:string; confirm:true};
   'update.download': {version:string; confirm:true};
   'update.cancel': {downloadId:string};
   'update.install': {version:string; confirm:true};

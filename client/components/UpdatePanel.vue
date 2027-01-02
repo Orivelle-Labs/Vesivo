@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import Modal from './Modal.vue';
 import Toggle from './Toggle.vue';
 import { useClientStore } from '../stores/client';
 import { useUpdates } from '../stores/updates';
@@ -7,8 +8,15 @@ import { useUpdates } from '../stores/updates';
 const client = useClientStore();
 const updates = useUpdates();
 const downloading = computed(() => updates.operation === 'download');
+const reviewing = ref('');
+// A scheduled recheck supersedes the version the user was about to confirm.
+watch(() => updates.operation, () => { reviewing.value = ''; }, { flush: 'sync' });
+function openNotes() {
+  if (reviewing.value && reviewing.value === updates.target) void updates.perform('openNotes');
+}
 const status = computed(() => {
   if (updates.operation === 'check') return { icon: 'spin', text: '正在检查更新…' };
+  if (updates.operation === 'openNotes') return { icon: 'spin', text: '正在打开官方升级说明…' };
   if (updates.waitingForIdle) return { icon: 'spin', text: '正在等待当前活动结束，随后自动安装…' };
   if (updates.operation === 'install') return { icon: 'spin', text: '正在安装 v' + updates.target + '…' };
   if (downloading.value) {
@@ -24,6 +32,7 @@ const status = computed(() => {
     case 'current': return { icon: 'check', text: '已是最新版本' };
     case 'verified': return { icon: 'check', text: 'v' + updates.target + ' 已就绪' };
     case 'available': return { icon: 'arrow', text: '发现新版本 v' + updates.target };
+    case 'major': return { icon: 'info', text: '发现新主版本 v' + updates.target + '，不会自动下载或安装。' };
     case 'disabled': return { icon: 'info', text: client.isWindows
       ? 'Windows 工程版暂未开放在线更新。' : '请使用 DMG 手动升级' };
     default: return { icon: 'info', text: '尚未检查更新' };
@@ -83,8 +92,12 @@ async function saveAutomatic(automaticUpdates: boolean) {
           @click="updates.cancel()">取消下载</button>
       </template>
       <button v-else-if="updates.operation" type="button" class="btn" disabled>
-        {{ updates.operation === 'check' ? '检查中' : updates.waitingForIdle ? '等待中' : '安装中' }}
+        {{ updates.operation === 'check' ? '检查中' : updates.operation === 'openNotes' ? '打开中' : updates.waitingForIdle ? '等待中' : '安装中' }}
       </button>
+      <div v-else-if="updates.status === 'major'" class="btns">
+        <button type="button" class="text" @click="updates.perform('check')">重新检查</button>
+        <button type="button" class="btn primary" aria-haspopup="dialog" @click="reviewing = updates.target">查看升级说明</button>
+      </div>
       <div v-else-if="updates.offered" class="btns">
         <button v-if="updates.error" type="button" class="text" @click="updates.perform('check')">重新检查</button>
         <button v-if="updates.ready" type="button" class="btn primary"
@@ -95,4 +108,12 @@ async function saveAutomatic(automaticUpdates: boolean) {
         @click="updates.perform('check')">检查更新</button>
     </div>
   </section>
+  <Modal v-if="reviewing" open :title="'查看 v' + reviewing + ' 的升级说明？'"
+    description="将在浏览器中打开 Vesivo 的 GitHub 官方发布页。升级前请核对过渡版本和数据备份要求。青雀不会下载或安装此版本。"
+    @update:open="reviewing = ''">
+    <div class="vs-form-actions">
+      <button type="button" class="vs-button" @click="reviewing = ''">取消</button>
+      <button type="button" class="vs-button vs-primary" @click="openNotes">打开官方说明</button>
+    </div>
+  </Modal>
 </template>

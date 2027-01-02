@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import Modal from './Modal.vue';
 import ChoiceMenu from './ChoiceMenu.vue';
 import ConversationAvatar from './ConversationAvatar.vue';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 import Toggle from './Toggle.vue';
 import { useClientStore } from '../stores/client';
@@ -90,10 +91,7 @@ async function remove(){
 <template>
   <Modal surface :open="true" :title="removing?'取消关注':'重点关注'" @update:open="emit('close')">
     <form class="focus-form" @submit.prevent="!removing && save()">
-      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-        <h2 aria-hidden="true">{{removing?'取消关注？':'重点关注'}}</h2>
-        <button type="button" class="cross" aria-label="关闭" @click="emit('close')"><Icon name="x"/></button>
-      </header>
+      <DialogHeader :title="removing ? '取消关注？' : '重点关注'" @close="emit('close')"/>
       <template v-if="!removing">
         <div class="focus-fields">
           <p class="intro">{{policy?.takenOver && !policy.autoUntil ? '你来回复，青雀继续关注群里的重要进展。保存关注不会恢复代理回复。' : '留意群里的重要进展，即使没人 @ 你。回复设置保持不变。'}}</p>

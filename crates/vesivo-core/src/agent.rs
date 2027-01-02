@@ -14,6 +14,12 @@ mod communication;
 use communication::COMMUNICATION_GUIDANCE;
 pub use communication::valid_communication_request;
 pub(crate) use communication::valid_salutation;
+pub mod limits;
+use limits::*;
+pub use limits::{MAX_REPLY_CHARS, REPLY_REVIEW_BYTES};
+mod catalog;
+pub use catalog::agent_model_tools;
+use catalog::*;
 mod schema;
 use schema::*;
 mod human_handling;
@@ -22,13 +28,19 @@ mod owner_facts;
 mod policy;
 pub use owner_decision::{OWNER_DECISION_PROMPT, owner_decision_turn};
 pub use owner_facts::OWNER_FACT_REVIEW_PROMPT;
+mod context;
+mod prompts;
 mod reply;
 mod requests;
 pub(crate) mod retention;
 mod rewrite;
 mod storage;
+use context::{BUDGET_MESSAGE, reference_excerpt, task_memory, terms};
+pub(crate) use context::{knowledge_score, knowledge_terms};
+use prompts::MEMORY_GUIDANCE;
+pub(crate) use prompts::VERIFICATION_GUIDANCE;
+pub(crate) use reply::excerpt;
 use reply::*;
-pub(crate) use reply::{VERIFICATION_GUIDANCE, excerpt, knowledge_score, knowledge_terms};
 mod approvals;
 mod delegation;
 pub use delegation::{is_delegation_prompt, valid_delegation_request};
@@ -57,6 +69,9 @@ pub use organization::{
     valid_memory_resolution,
 };
 mod scheduler;
+mod task_kind;
+pub use task_kind::{ModelPurpose, TaskKind, task_purpose};
+use task_kind::{TaskTurn, is_inbox, is_reply_task, is_work, scheduled_separately};
 
 // The first revision of the continuously displayed, identical learning plan.
 // This is never persisted or restored from a task.
@@ -114,9 +129,6 @@ const TASK_HISTORY: &str =
 const DAY: i64 = 24 * HOUR;
 // Kept for reading legacy approvals and receipts. New sends never append it.
 const MARKER: &str = "\n\n（由 Vesivo 代回复）";
-pub const MAX_REPLY_CHARS: usize = 4000;
-// Two complete drafts, up to two incoming excerpts and the review instructions.
-pub const REPLY_REVIEW_BYTES: usize = 40 * 1024;
 fn no_marker(value: &V) -> &str {
     s(value).strip_suffix(MARKER).unwrap_or(s(value))
 }
@@ -172,18 +184,6 @@ fn push(v: &mut V, x: V) -> Result<()> {
 fn final_state(t: &V) -> bool {
     one_of(&t["status"], &["completed", "failed", "cancelled"])
 }
-fn is_inbox(t: &V) -> bool {
-    s(&t["businessKey"]).starts_with("inbox:")
-}
-fn is_reply_task(t: &V) -> bool {
-    is_inbox(t) || !t["focusDraft"].is_null() || s(&t["businessKey"]).starts_with("focus-reply:")
-}
-fn reply_action(name: &str) -> bool {
-    matches!(name, "messages_reply" | "messages_react")
-}
-fn reply_receipt(name: &str) -> bool {
-    matches!(name, "messages_reconcile" | "messages_react_reconcile")
-}
 fn owner_spoke(m: &V, owner: &V, echoes: &std::collections::HashSet<String>, now: i64) -> bool {
     m["source"] == "self_unattributed"
         && m["sender"]["type"] == "user"
@@ -214,18 +214,6 @@ fn reply_draft(t: &V, p: &V) -> bool {
         && (yes(&p["draftOnly"])
             || !t["focusDraft"].is_null()
             || is_inbox(t) && draft_for_review(t))
-}
-fn is_work(t: &V) -> bool {
-    !yes(&t["taskDeleted"])
-        && t["delegationAnalysis"].is_null()
-        && t["extraction"].is_null()
-        && t["focusAnalysis"].is_null()
-        && t["focusDraft"].is_null()
-        && t["review"].is_null()
-        && !is_inbox(t)
-        && !["review:", "learning:"]
-            .iter()
-            .any(|key| s(&t["businessKey"]).starts_with(key))
 }
 fn latest(t: &V) -> &V {
     items(&t["source"]["messageIds"]).last().unwrap_or(&V::Null)

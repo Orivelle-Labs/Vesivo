@@ -11,11 +11,22 @@
 | README 与专题 | 从[首页](../../README.md)检查文档可达性、链接、标题锚点和图片。移动前查脚本、测试及报告引用，提交前执行 `git diff --check`。 |
 | 随包指南 | `node --test test/phase4/ui/settings-guide.test.mjs` 检查安装、签名、授权与恢复说明。指南应能单独阅读，打包时按[随包路径](../development/build-and-release.md#自签名-dmg)比对。 |
 | Rust 业务、工作进程与原生壳 | `npm run assets:prepare` 和 `npm run test:fixtures` 准备资源后，执行 `cargo test --locked --offline --workspace`。按[业务对应表](rust-baseline.md)选择针对性测试。 |
+| 现行 Agent 行为 | `npm run test:agent:baseline` 按[固定用例](../../tools/transition/agent-baseline.mjs)依次执行核心、工作进程和原生端的离线回归，环境准备与 Rust 测试相同。 |
 | 飞书、客户端和代理 | `npm test`、`npm run test:client` 和 `npm run test:agent` 分别覆盖 CLI 与存储、连接与 IPC、任务与记忆的旧版对照。现行实现另查 Rust 回归。[Web 授权试验](../architecture/feishu.md#web-授权与长连接试验)有独立的本机测试。 |
 | 界面与诊断 | `npm run build` 检查类型并构建前端。运行[浏览器检查](#浏览器检查)，结合 `npm run test:release` 核对设置、授权、会话和诊断显示。 |
 | 打包、更新与发布 | `npm run test:workflow` 检查 GitHub 工作流相关逻辑。`npm run test:all` 汇总 [5 组 Node 测试](../../package.json)。[工程包演练](rust-transition.md)与[正式签名包](#正式版的离线升级演练)分别核对。 |
 | 历史报告和固定输入 | [阶段报告校验](#阶段记录与原始回执)保留各项证据。若改动 Rust 契约或测试映射，执行[行为核对](rust-transition.md#行为核对)，不要手改生成的对应表。 |
 | 真实业务 | 先核对已有回执和本次获准的账号、会话、资料、模型、费用和停止条件。记录服务返回、操作回读和完成依据。结果未知时保留原操作。历史许可不延续。 |
+
+### Agent 行为基线
+
+在 macOS 开发环境执行 `npm run test:agent:baseline`。脚本复用现有 Rust 测试，每项都要按完整名称运行并通过。删除、改名或忽略其中任一项都会失败。调整用例位置时同步更新[用例列表](../../tools/transition/agent-baseline.mjs)，保留原断言和封存对照。
+
+* 收信覆盖跨页补收、去重、话题和授权。回复覆盖偏好、图片、云文档、自动发送例外、接管和表情逐条审批。
+* 任务覆盖委托计划、本人追问、关注、记忆来源与范围、确认和撤销。外部操作覆盖结果未知后的回读，以及暂停、休眠、断开和重启。
+* 核心测试对照历史 JS 和重构前的确定性模型输入。工作进程核对串行执行、取消及迟到回执。原生端独立检查工具白名单、模型路由和请求限制。
+
+测试仅使用合成数据和模拟服务。完整的 Rust 工作区测试已包含这些用例。修改升级接管时，另查看 [v5 合成账户](../../src-tauri/src/takeover/tests/history.rs)的中断、回滚、重试与跨月恢复，以及[混合业务数据](../../crates/vesivo-core/src/agent/history_compatibility.rs)的逐项对照。
 
 ### 浏览器检查
 
@@ -85,7 +96,7 @@
 
 ## 更新等待与状态恢复
 
-运行 `cargo test --locked --offline -p vesivo --lib updates::`，再将 `cargo build --locked --offline -p vesivo-worker` 生成的工作进程路径传给 `node tools/transition/verify-update-handoff.mjs`。脚本在项目内创建隔离数据目录，构造忙碌窗口，分别从运行和暂停状态检查等待、取消、重试及重启后的写入。构建前端后运行 `node test/github/browser-updates.mjs` 检查等待、安装和失败后的重试界面。
+运行 `cargo test --locked --offline -p vesivo --lib updates::`，再将 `cargo build --locked --offline -p vesivo-worker` 生成的工作进程路径传给 `node tools/transition/verify-update-handoff.mjs`。脚本在项目内创建隔离数据目录，构造忙碌窗口，分别从运行和暂停状态检查等待、取消、重试及重启后的写入。构建前端后运行 `node test/github/browser-updates.mjs` 检查主版本说明的确认与失效、缺少过渡版、等待、安装和失败后的重试界面。
 
 ## 正式版的离线升级演练
 

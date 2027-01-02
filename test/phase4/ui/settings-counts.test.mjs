@@ -27,7 +27,7 @@ function setup(t) {
     },
   });
   const modules={vue,'../stores/client':{useClientStore:()=>client}};
-  for (const name of ['ChoiceMenu','Icon','Modal','ModelSettings','UpdatePanel']) modules['../components/'+name+'.vue']={default:()=>null};
+  for (const name of ['ChoiceMenu','DialogHeader','Icon','Modal','ModelSettings','UpdatePanel']) modules['../components/'+name+'.vue']={default:()=>null};
   const component=componentScript(descriptor,modules),scope=vue.effectScope();
   const ui=scope.run(()=>component.setup({}, {expose(){}}));
   t.after(()=>scope.stop());

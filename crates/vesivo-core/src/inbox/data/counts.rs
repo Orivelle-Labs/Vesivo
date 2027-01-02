@@ -12,6 +12,27 @@ fn month_start(now: i64) -> Result<i64> {
     midnight(first)
 }
 
+// The takeover trial and live migration may be months apart. Anchor the
+// imported bucket to the last retained addition, not the startup date.
+// Older buckets already read as zero and roll over on the next addition.
+fn import_month(db: &Connection, key: &str, now: i64) -> Result<i64> {
+    let last: Option<i64> = db.query_row(
+        "SELECT max(at) FROM (
+           SELECT max(CAST(first_seen_ms AS INTEGER)) AS at FROM messages WHERE account_key=?1
+           UNION ALL
+           SELECT max(CAST(json_extract(message_json,'$.createTimeMs') AS INTEGER))
+             FROM message_quotes WHERE account_key=?1)",
+        [key],
+        |r| r.get(0),
+    )?;
+    // An empty store has no additions. A skewed device clock or an invalid
+    // future quote must not move the bucket beyond the current month.
+    match last {
+        None => Ok(0),
+        Some(at) => month_start(at.max(0).min(now)),
+    }
+}
+
 pub(in crate::inbox) fn has_body(v: &V) -> bool {
     v["text"].is_string()
         || v["richText"].is_string()
@@ -52,14 +73,23 @@ fn display_counts(messages: i64, bodies: i64, operations: i64, unknown: i64) -> 
 }
 
 impl Store {
-    pub(in crate::inbox) fn init_counters(db: &Connection, key: &str, now: i64) -> Result<()> {
+    pub(in crate::inbox) fn init_counters(
+        db: &Connection,
+        key: &str,
+        now: i64,
+        import: bool,
+    ) -> Result<()> {
         if db.exists("SELECT 1 FROM data_counters WHERE account_key<>?", [key])? {
             return Err(store::invalid_store());
         }
         if db.exists("SELECT 1 FROM data_counters WHERE account_key=?", [key])? {
             return Ok(());
         }
-        let month = month_start(now)?;
+        let month = if import {
+            import_month(db, key, now)?
+        } else {
+            month_start(now)?
+        };
         let (messages, bodies) = retained(db, key, None)?;
         let (new_messages, new_bodies) = retained(db, key, Some(month))?;
         db.execute(

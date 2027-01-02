@@ -16,6 +16,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+// Independent native allowlist. A catalog edit alone must never authorize a
+// new name from a worker frame. The contract test also checks declaration order.
 pub const TOOL_NAMES: &[&str] = &[
     "documents_search",
     "documents_read",
@@ -323,7 +325,7 @@ pub(crate) fn valid_tool_arguments(name: &str, args: &Value) -> bool {
 }
 impl ModelRequest {
     pub fn validate(&self) -> NativeResult<()> {
-        use vesivo_core::vision;
+        use vesivo_core::{agent_limits, vision};
         if !vision::fits(
             self.images
                 .iter()
@@ -357,7 +359,8 @@ impl ModelRequest {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
             || self.policy_version == 0
-            || !(1000..=60000).contains(&self.timeout_ms)
+            || !(agent_limits::MIN_MODEL_TIMEOUT_MS as u64..=agent_limits::MODEL_TIMEOUT_MS as u64)
+                .contains(&self.timeout_ms)
             || self.messages.is_empty()
             || self.messages.len() > 64
             || matches!(
@@ -397,7 +400,7 @@ impl ModelRequest {
         {
             vesivo_core::REPLY_REVIEW_BYTES
         } else {
-            24_000
+            agent_limits::MODEL_BYTES
         };
         let mut bytes = 0;
         let mut pending = HashSet::new();
@@ -455,7 +458,7 @@ impl ModelRequest {
         self.chat_id == "memory"
             && self.policy_id == "memory.organize"
             && self.policy_version == 1
-            && self.timeout_ms == 60000
+            && self.timeout_ms == vesivo_core::agent_limits::MODEL_TIMEOUT_MS as u64
             && self.images.is_empty()
             && self.is_analysis(vesivo_core::MEMORY_ORGANIZATION_PROMPT)
     }
@@ -1249,6 +1252,31 @@ mod tests {
             timeout_ms: 5000,
         }
     }
+    #[test]
+    fn native_model_limits_preserve_the_narrow_review_exception() {
+        let (dir, store) = store("http://127.0.0.1:1/v1");
+        let mut r = request(&store);
+        r.messages[0].content = Some("中".repeat(8_000));
+        for timeout in [999, 1_000, 60_000, 60_001] {
+            r.timeout_ms = timeout;
+            assert_eq!(r.validate().is_ok(), matches!(timeout, 1_000 | 60_000));
+        }
+        r.timeout_ms = 60_000;
+        let mut system = r.messages[0].clone();
+        system.role = "system".into();
+        let prompt = vesivo_core::REPLY_REVIEW_PROMPT;
+        system.content = Some(prompt.into());
+        r.messages.insert(0, system);
+        r.messages[1].content = Some("x".repeat(40 * 1024 - prompt.len()));
+        assert!(r.validate().is_err());
+        r.tools[0].name = "memory_search".into();
+        assert!(r.validate().is_ok());
+        r.messages[1].content.as_mut().unwrap().push('x');
+        assert!(r.validate().is_err());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn api_local_diagnostic_vocabulary_retention_and_frozen_snapshot_are_bounded() {
         let stages = [
@@ -2367,6 +2395,43 @@ mod tests {
             assert!(!format!("{error:?}").contains("CANARY"));
         }
         drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn tool_catalog_matches_native_allowlist_and_both_provider_formats() {
+        let (dir, s) = store("http://127.0.0.1:1/v1");
+        let mut r = request(&s);
+        r.tools = serde_json::from_value(json!(vesivo_core::agent_model_tools())).unwrap();
+        assert_eq!(
+            r.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            TOOL_NAMES
+        );
+        r.validate().unwrap();
+        // The original flat and namespaced Responses function arrays include
+        // the provider-specific wrappers and preserve parameter key order.
+        for (plan, expected) in [
+            (
+                false,
+                "4ddd333f07d51c555139f41e1579139cf38829a927c7610cce5590aaf09dab58",
+            ),
+            (
+                true,
+                "73d82a2aa409a9be1730b5afdb3674690ceae894f748979791078f6ca469c3e1",
+            ),
+        ] {
+            let wire = crate::responses::wire(&r, "fixture", plan);
+            assert_eq!(vesivo_core::sha256(wire["tools"].to_string()), expected);
+        }
+        for private in [
+            "messages_react",
+            "messages_reconcile",
+            "messages_react_reconcile",
+            "calendar_reconcile",
+        ] {
+            r.tools[0].name = private.into();
+            assert!(r.validate().is_err(), "{private}");
+        }
+        drop(s);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

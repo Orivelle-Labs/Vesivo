@@ -502,7 +502,7 @@ impl Service {
         let chat = s(&rule["chatId"]);
         let mut job = V::Null;
         self.agent.deadline =
-            Some((self.now() + 65000).min(rule["until"].as_i64().unwrap_or(i64::MAX)));
+            Some((self.now() + FOCUS_TIMEOUT_MS).min(rule["until"].as_i64().unwrap_or(i64::MAX)));
         let result = (|| -> Result<Option<Code>> {
             job = self.agent_tx(|| {
                 let mut j=self.new_task(&json!({"chatId":chat,"businessKey":format!("focus-analysis:{}",self.id()),"title":"群动态分析","instruction":"","completionCriteria":"","source":{"type":"message","messageIds":[]}}))?;

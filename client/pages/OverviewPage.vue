@@ -4,7 +4,7 @@ import type { UpcomingTask } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
 import { launchTime, launchDuration } from '../composables/useLaunch';
 import { useTurnClickGuard } from '../composables/useTurnClickGuard';
-import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
+import { type ConversationItem, issueThread, needsGlobalModelReview, progressLabel, reactionFor, reactionLabel, replyKind, reviewLabel, reviewIdentity, threadName, turnSize } from '../conversations';
 import { timeLabel } from '../conversation-history';
 import { dueLabel, learningStatus } from '../overview';
 import { participationLabel, participationReview } from '../tasks';
@@ -157,7 +157,7 @@ async function complete() {
               <ConversationAvatar :seed="r.chatId" :group="chats.get(r.chatId)?.chatType==='group'" :size="38"/>
               <span class="copy">
                 <strong><span>{{reviewName(r)}}</span>
-                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task?.businessKey.startsWith('inbox:')" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
+                  <span v-if="chats.get(r.chatId)?.chatType==='group' && r.task && replyKind(r.task)==='inbox'" class="at">{{r.task.mentionsAll?'@所有人':'@我'}}</span>
                 </strong>
                 <span class="summary"><template v-if="sender(r)">{{sender(r)}}：</template><MessageText :text="incoming(r)" preview single-line/></span>
               </span>

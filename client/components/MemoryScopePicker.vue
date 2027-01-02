@@ -6,6 +6,7 @@ import { availableMemoryChats, scopeLabel, type MemoryScope } from '../memory';
 import { useClientStore } from '../stores/client';
 import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 
 const client = useClientStore();
@@ -75,10 +76,7 @@ function apply() {
   <Teleport defer to="#vesivo-ui">
     <Modal surface v-model:open="open" title="应用范围">
       <section class="scope-dialog">
-        <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-          <h2 aria-hidden="true">应用范围</h2>
-          <button class="cross" aria-label="关闭" type="button" @click="open=false"><Icon name="x"/></button>
-        </header>
+        <DialogHeader title="应用范围" @close="open=false"/>
         <section class="scope-options">
           <div v-for="op in options" :key="op.id" class="scope-option" :class="{chosen:mode===op.id}">
             <button type="button" class="scope-select" @click="mode=op.id" :aria-pressed="op.id===mode">

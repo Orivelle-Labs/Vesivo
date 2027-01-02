@@ -26,6 +26,10 @@ fn cloud_turn_review_is_mandatory_and_only_metadata_is_stored() {
     setting(&mut v, true);
     h.push(answer("建议核对保留期限。"));
     h.feed(&mut v, link(PERSON, "om_cloud", &[WIKI, DOC, DOC]));
+    assert_model_input(
+        &h.requests.lock().unwrap()[0],
+        "16c5003e06b4708bb8c36e78efe8e0f8c593db7ff975beebed57e415e64987e4",
+    );
     assert_eq!(h.writes(), 0);
     let t = first(&v);
     assert_eq!(

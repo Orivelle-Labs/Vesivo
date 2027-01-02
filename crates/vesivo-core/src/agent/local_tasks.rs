@@ -6,7 +6,7 @@ pub(super) fn legacy_candidate(t: &V) -> bool {
     yes(&t["localOnly"])
         && !yes(&t["bodyDeleted"])
         && t["status"] == "waiting_information"
-        && s(&t["businessKey"]).starts_with("local:")
+        && TaskKind::of(t) == TaskKind::Local
         && t["source"]["type"] == "owner_gui"
         && t["topic"].is_string()
         && t["verb"].is_string()
@@ -367,8 +367,7 @@ impl Service {
         }
         for (chat, ids) in sources {
             let replaced = self.agent_tasks(account, Some(chat))?.iter().any(|t| {
-                let key = s(&t["businessKey"]);
-                (key.starts_with("saved:") || key.starts_with("tracked:"))
+                matches!(TaskKind::of(t), TaskKind::Saved | TaskKind::Tracked)
                     && yes(&t["localOnly"])
                     && !final_state(t)
                     && !yes(&t["bodyDeleted"])

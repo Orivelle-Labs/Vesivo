@@ -251,7 +251,7 @@ impl Service {
             && automatic["id"] == auth["replyRuleId"]
             && n(&automatic["expiresAtMs"]) > self.now()
             && task["autoRuleId"] == automatic["id"]
-            && s(&task["businessKey"]).starts_with("delegate:")
+            && TaskKind::of(task) == TaskKind::Delegation
             && task["delegation"]["stage"] == "sending"
             && task["delegationDelivery"]["kind"] == "follow"
             && automatic["binding"] == auth["followUpBinding"]
@@ -271,7 +271,7 @@ impl Service {
             && automatic["id"] == auth["replyRuleId"]
             && n(&automatic["expiresAtMs"]) > self.now()
             && task["autoRuleId"] == automatic["id"]
-            && s(&task["businessKey"]).starts_with("inbox:")
+            && TaskKind::of(task) == TaskKind::Inbox
             && task["trigger"] == "message"
             && !s(&args["parentMessageId"]).is_empty()
             && items(&task["source"]["messageIds"]).last() == Some(&args["parentMessageId"])

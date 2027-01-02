@@ -195,14 +195,7 @@ pub struct ModelRoutes {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub learning: Option<String>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelPurpose {
-    Default,
-    Reply,
-    Task,
-    Review,
-    Learning,
-}
+pub use vesivo_core::ModelPurpose;
 impl ModelRoutes {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         [&self.reply, &self.task, &self.review, &self.learning]
@@ -857,7 +850,7 @@ pub fn validate_request(r: &ProductRequest) -> NativeResult<()> {
                     .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()),
             );
         }
-        "update.download" | "update.install" => {
+        "update.download" | "update.install" | "update.openNotes" => {
             fields(&r.params, &["version", "confirm"])?;
             return ensure(
                 uuid::Uuid::parse_str(&r.request_id).is_ok()

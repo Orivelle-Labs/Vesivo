@@ -2,7 +2,7 @@
 // The renderer never supplies a URL, a key, a filename or an installer command.
 use crate::{
     HostState, Services,
-    protocol::{NativeResult, ProductRequest},
+    protocol::{NativeError, NativeResult, ProductRequest},
 };
 use minisign_verify::PublicKey;
 use reqwest::{Client, Url, redirect::Policy};
@@ -38,7 +38,8 @@ pub(crate) use manifest::version;
 use manifest::{
     INVALID,
     channel::{
-        ASSETS, Candidate, Fetched, LIMIT, NETWORK, Target, discover, manifest_name, public_key,
+        ASSETS, Candidate, Discovery, Fetched, LIMIT, Target, discover, manifest_name, online_hop,
+        public_key,
     },
     error, valid,
 };
@@ -47,6 +48,27 @@ const TARGET: &str = "darwin-aarch64";
 const BUSY: &str = "另一项更新操作正在进行，请等待它结束。";
 const STORAGE: &str = "无法安全保存更新，请检查磁盘空间和应用目录权限。";
 const CANCELLED: &str = "下载已取消。";
+const NETWORK: &str = "无法连接更新服务，请稍后重试。";
+
+fn network_error() -> NativeError {
+    NativeError::new("network", NETWORK)
+}
+
+async fn open_release_page(page: String) -> Result<(), ()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new("/usr/bin/open")
+            .arg(page)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+            .then_some(())
+            .ok_or(())
+    })
+    .await
+    .map_err(|_| ())?
+}
 
 // A blocked migration has no worker and cannot use the ordinary update IPC.
 // The renderer can only open the pinned transition release or quit locally.
@@ -70,19 +92,7 @@ pub(crate) async fn vesivo_transition(
         return Err(());
     }
     match action.as_str() {
-        "open" => tauri::async_runtime::spawn_blocking(|| {
-            std::process::Command::new("/usr/bin/open")
-                .arg(BRIDGE_PAGE)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-                .then_some(())
-                .ok_or(())
-        })
-        .await
-        .map_err(|_| ())?,
+        "open" => open_release_page(BRIDGE_PAGE.into()).await,
         "quit" => {
             crate::graceful_quit(app.clone());
             Ok(())
@@ -208,8 +218,8 @@ async fn get(
             }
         }))
         .build()
-        .map_err(|_| error(NETWORK))?;
-    let response = client.get(url).send().await.map_err(|_| error(NETWORK))?;
+        .map_err(|_| network_error())?;
+    let response = client.get(url).send().await.map_err(|_| network_error())?;
     read_response(response, limit, progress).await
 }
 
@@ -219,7 +229,7 @@ async fn read_response(
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> NativeResult<Fetched> {
     if response.status() != 200 {
-        return Err(error(NETWORK));
+        return Err(network_error());
     }
     let more = response
         .headers()
@@ -234,7 +244,7 @@ async fn read_response(
     valid(total.is_none_or(|n| n <= limit))?;
     let mut data = Vec::new();
     let mut next = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| error(NETWORK))? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| network_error())? {
         valid(data.len().saturating_add(chunk.len()) as u64 <= limit)?;
         data.extend_from_slice(&chunk);
         if data.len() >= next {
@@ -282,11 +292,59 @@ impl Downloads {
 
 #[derive(Default)]
 pub(crate) struct Updates {
-    candidate: tokio::sync::Mutex<Option<Candidate>>,
+    discovery: tokio::sync::Mutex<Discovery>,
     downloads: Mutex<Downloads>,
 }
 fn view(status: &str, target: Option<&str>) -> Value {
     json!({"status":status,"currentVersion":CURRENT,"version":target})
+}
+
+impl Discovery {
+    fn checked(&mut self, root: &Path, key: &PublicKey) -> Value {
+        match self {
+            Self::Current => view("current", None),
+            Self::Major(target) => view("major", Some(target)),
+            Self::Package(candidate) => {
+                if let Ok(bytes) = candidate.cached(root, key) {
+                    candidate.digest = Some(Sha256::digest(&bytes).into());
+                }
+                view(
+                    if candidate.digest.is_some() {
+                        "verified"
+                    } else {
+                        "available"
+                    },
+                    Some(&candidate.version),
+                )
+            }
+        }
+    }
+
+    fn notes_page(&self, current: &str, params: &Value) -> NativeResult<String> {
+        let Self::Major(target) = self else {
+            return Err(error(INVALID));
+        };
+        valid(
+            params["version"] == *target
+                && params["confirm"] == true
+                && version(target)?[0] == version(current)?[0] + 1,
+        )?;
+        Ok(format!(
+            "https://github.com/Orivelle-Labs/Vesivo/releases/tag/v{target}"
+        ))
+    }
+
+    fn package(&mut self, current: &str, params: &Value) -> NativeResult<&mut Candidate> {
+        let Self::Package(candidate) = self else {
+            return Err(error(INVALID));
+        };
+        valid(
+            params["version"] == candidate.version
+                && params["confirm"] == true
+                && online_hop(version(current)?, version(&candidate.version)?),
+        )?;
+        Ok(candidate)
+    }
 }
 
 impl Updates {
@@ -307,41 +365,31 @@ impl Updates {
             self.downloads.lock().map_err(|_| error(BUSY))?.cancel(id);
             return Ok(view("cancelled", None));
         }
-        let mut slot = self.candidate.try_lock().map_err(|_| error(BUSY))?;
+        let mut slot = self.discovery.try_lock().map_err(|_| error(BUSY))?;
+        // Invalidate any prior consent target even if rechecking fails.
+        if r.method == "update.check" {
+            *slot = Discovery::Current;
+        }
         crate::takeover::registered(&services.data_dir, CURRENT)?;
         let root = services.data_dir.join("updates");
         private_dir(&root)?;
         if r.method == "update.check" {
-            *slot = None;
             let lookup = discover(CURRENT, Target::Mac, |url, limit| async move {
                 get(&url, limit, 20, |_, _| {}).await
             });
-            let Some(mut candidate) = tokio::time::timeout(Duration::from_secs(40), lookup)
+            *slot = tokio::time::timeout(Duration::from_secs(40), lookup)
                 .await
-                .map_err(|_| error(NETWORK))??
-            else {
-                return Ok(view("current", None));
-            };
-            if let Ok(bytes) = candidate.cached(&root, &key) {
-                candidate.digest = Some(Sha256::digest(&bytes).into())
-            }
-            let response = view(
-                if candidate.digest.is_some() {
-                    "verified"
-                } else {
-                    "available"
-                },
-                Some(&candidate.version),
-            );
-            *slot = Some(candidate);
-            return Ok(response);
+                .map_err(|_| network_error())??;
+            return Ok(slot.checked(&root, &key));
         }
-        let c = slot.as_mut().ok_or_else(|| error(INVALID))?;
-        valid(
-            params["version"] == c.version
-                && params["confirm"] == true
-                && version(&c.version)? > version(CURRENT)?,
-        )?;
+        if r.method == "update.openNotes" {
+            let page = slot.notes_page(CURRENT, params)?;
+            open_release_page(page)
+                .await
+                .map_err(|_| error("无法打开官方升级说明，请稍后重试。"))?;
+            return Ok(view("major", params["version"].as_str()));
+        }
+        let c = slot.package(CURRENT, params)?;
         if r.method == "update.download" {
             let mut rx = self
                 .downloads
@@ -486,7 +534,7 @@ mod tests {
     async fn simulate(
         current: &str,
         pages: Vec<NativeResult<Fetched>>,
-    ) -> (NativeResult<Option<Candidate>>, Vec<String>) {
+    ) -> (NativeResult<Discovery>, Vec<String>) {
         let mut requests = Vec::new();
         let mut entries = pages.into_iter();
         let result = discover(current, Target::Mac, |url, limit| {
@@ -529,7 +577,9 @@ mod tests {
             ],
         )
         .await;
-        let c = result.unwrap().unwrap();
+        let Discovery::Package(c) = result.unwrap() else {
+            panic!("expected signed package")
+        };
         assert_eq!(c.version, "2.3.4");
         assert_eq!(calls.len(), 3);
         assert_eq!(
@@ -545,6 +595,11 @@ mod tests {
         // replaced by the older signed fixture served from that tag.
         for (current, tags, want) in [
             (
+                "1.0.0",
+                vec!["v2.0.0", "v1.2.0", "v1.1.1", "v1.1.0"],
+                "v1.1.0/latest.json",
+            ),
+            (
                 "1.1.0",
                 vec!["v1.2.0", "v1.1.9", "v1.1.11"],
                 "v1.1.11/latest.json",
@@ -555,7 +610,16 @@ mod tests {
                 "v1.2.4/release.json",
             ),
             ("1.1.0", vec!["v1.0.0", "v1.2.0"], "v1.2.0/release.json"),
-            ("1.2.0", vec!["v1.1.0", "v1.2.1"], "v1.2.1/release.json"),
+            (
+                "1.2.0",
+                vec!["v1.1.0", "v1.2.1", "v1.3.5", "v2.0.0"],
+                "v1.2.1/release.json",
+            ),
+            (
+                "1.2.9",
+                vec!["v1.3.2", "v2.0.1", "v1.3.10"],
+                "v1.3.10/release.json",
+            ),
             ("1.9.4", vec!["v1.10.0", "v1.9.3"], "v1.10.0/release.json"),
         ] {
             let mut tags = tags.into_iter().map(published).collect::<Vec<_>>();
@@ -576,10 +640,10 @@ mod tests {
         let current = published("v2.2.0");
         let (sample, doc) = fixture();
         let (result, calls) = simulate("2.3.4", vec![page(json!([current, target]), false)]).await;
-        assert!(result.unwrap().is_none());
+        assert!(matches!(result.unwrap(), Discovery::Current));
         assert_eq!(calls.len(), 1);
         for entries in [
-            vec![Err(error(NETWORK))],
+            vec![Err(network_error())],
             vec![page(json!({"message":"API rate limit exceeded"}), false)],
             vec![page(json!([current]), true)],
             vec![page(json!([target]), false)],
@@ -597,7 +661,7 @@ mod tests {
                     ]),
                     true,
                 ),
-                Err(error(NETWORK)),
+                Err(network_error()),
             ],
             vec![
                 page(
@@ -636,8 +700,10 @@ mod tests {
         )
         .await
         .0
-        .unwrap()
         .unwrap();
+        let Discovery::Package(c) = c else {
+            panic!("expected signed package")
+        };
         assert!(
             c.verify(
                 &public_key(sample["publicKey"].as_str().unwrap()).unwrap(),
@@ -645,6 +711,119 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn major_notes_are_pinned_to_the_discovered_tag_and_never_become_a_package() {
+        let here = "1.2.17";
+        let mut first = vec![
+            published("v3.0.1"),
+            published("v2.1.9"),
+            json!({"tag_name":"v2.1.11","draft":true,"prerelease":false}),
+            json!({"tag_name":"v2.2.0","draft":false,"prerelease":true}),
+            json!({"tag_name":"v2.3.5-rc.1","draft":false,"prerelease":false}),
+        ];
+        first.resize(
+            PAGE_SIZE,
+            json!({"tag_name":"v2.01.11","draft":false,"prerelease":false}),
+        );
+        let last = json!([published("v1.2.17"), {
+            "tag_name":"v2.1.10","draft":false,"prerelease":false,
+            "html_url":"https://example.invalid/never-use-release-links"
+        }]);
+        let (result, calls) =
+            simulate(here, vec![page(json!(first), true), page(last, false)]).await;
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|url| url.starts_with(RELEASES)));
+        let mut offer = result.unwrap();
+        let (sample, doc) = fixture();
+        let key = public_key(sample["publicKey"].as_str().unwrap()).unwrap();
+        let dir = scratch();
+        fs::write(dir.join("update.tar.gz"), sample["body"].as_str().unwrap()).unwrap();
+        assert_eq!(offer.checked(&dir, &key), view("major", Some("2.1.10")));
+        let params = json!({"version":"2.1.10","confirm":true});
+        assert_eq!(
+            offer.notes_page(here, &params).unwrap(),
+            "https://github.com/Orivelle-Labs/Vesivo/releases/tag/v2.1.10"
+        );
+        assert!(offer.package(here, &params).is_err());
+        assert!(
+            offer
+                .notes_page(here, &json!({"version":"2.1.9","confirm":true}))
+                .is_err()
+        );
+        assert!(
+            offer
+                .notes_page(here, &json!({"version":"2.1.10","confirm":false}))
+                .is_err()
+        );
+        assert!(offer.notes_page("2.0.0", &params).is_err());
+        assert!(Discovery::Current.notes_page(here, &params).is_err());
+        for target in ["2.1.10?query", "2.01.10", "3.0.0", "../2.1.10"] {
+            let stale = Discovery::Major(target.to_owned());
+            assert!(
+                stale
+                    .notes_page(here, &json!({"version":target,"confirm":true}))
+                    .is_err()
+            );
+        }
+
+        // Even a valid signature and a verified cache cannot authorize a
+        // package from another major or across a missing intermediate minor.
+        let candidate = Candidate::parse(&serde_json::to_vec(&doc).unwrap(), "2.3.3")
+            .unwrap()
+            .unwrap();
+        let mut cached = Discovery::Package(Box::new(candidate));
+        let consent = json!({"version":"2.3.4","confirm":true});
+        assert_eq!(cached.checked(&dir, &key), view("verified", Some("2.3.4")));
+        assert!(cached.notes_page(here, &consent).is_err());
+        assert!(cached.package(here, &consent).is_err());
+        assert!(cached.package("2.1.9", &consent).is_err());
+        assert!(cached.package("2.2.0", &consent).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_steps_are_distinct_from_current_and_transport_failure() {
+        let here = published("v1.2.17");
+        for (current, entries) in [
+            (
+                "1.0.0",
+                json!([
+                    published("v1.0.0"),
+                    published("v1.1.1"),
+                    published("v2.0.0")
+                ]),
+            ),
+            ("1.1.0", json!([published("v1.1.0"), published("v2.0.0")])),
+            (
+                "1.2.17",
+                json!([here, published("v1.4.1"), published("v2.0.0")]),
+            ),
+            ("1.2.17", json!([here, published("v3.0.0")])),
+        ] {
+            let (result, calls) = simulate(current, vec![page(entries, false)]).await;
+            let e = result.err().unwrap();
+            assert_eq!(
+                (e.kind, e.message),
+                ("unsupported", manifest::channel::MISSING_HOP)
+            );
+            assert_eq!(calls.len(), 1);
+        }
+        let only_preview = json!([here,
+            {"tag_name":"v2.0.0","draft":false,"prerelease":true},
+            {"tag_name":"v2.0.1","draft":true,"prerelease":false}
+        ]);
+        assert!(matches!(
+            simulate("1.2.17", vec![page(only_preview, false)]).await.0,
+            Ok(Discovery::Current)
+        ));
+        let incomplete = page(json!([published("v2.0.0")]), false);
+        let (result, _) = simulate("1.2.17", vec![incomplete]).await;
+        assert_eq!(result.err().unwrap().kind, "protocol");
+        let (result, _) = simulate("1.2.17", vec![Err(network_error())]).await;
+        let e = result.err().unwrap();
+        assert_eq!((e.kind, e.message), ("network", NETWORK));
     }
 
     #[test]
@@ -695,7 +874,7 @@ mod tests {
         };
         assert!(valid("update.check", json!({})));
         assert!(!valid("update.check", json!({"url":RELEASES})));
-        for m in ["update.download", "update.install"] {
+        for m in ["update.download", "update.install", "update.openNotes"] {
             assert!(valid(m, json!({"version":"1.0.1","confirm":true})));
             assert!(!valid(m, json!({"version":"1.0.1","confirm":false})));
             assert!(!valid(
@@ -703,6 +882,11 @@ mod tests {
                 json!({"version":"1.0.1","confirm":true,"path":"file"})
             ));
             assert!(!valid(m, json!({"version":"1.0.01","confirm":true})));
+            assert!(!valid(
+                m,
+                json!({"version":"2.0.0","confirm":true,"url":RELEASES})
+            ));
+            assert!(!valid(m, json!({"version":"2.0.0/../../x","confirm":true})));
         }
         assert!(!valid("runtime.prepareUpdate", json!({})));
         assert!(!valid(

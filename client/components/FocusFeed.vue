@@ -6,11 +6,13 @@ import {
 } from 'reka-ui';
 import type { FocusAction, FocusItem, FocusPage, FocusSource } from '../../shared/agent';
 import { useClientStore } from '../stores/client';
+import { replyKind } from '../conversations';
 import { day as messageDay, timeLabel } from '../conversation-history';
 import ChoiceMenu from './ChoiceMenu.vue';
 import ConversationAvatar from './ConversationAvatar.vue';
 import Modal from './Modal.vue';
 import MessageText from './MessageText.vue';
+import DialogHeader from './DialogHeader.vue';
 import Icon from './Icon.vue';
 
 const props=defineProps<{chatId:string}>();
@@ -23,7 +25,7 @@ const ownerReplies=computed(()=>new Set(client.snapshot?.agent.policies.filter(p
 function pendingReply(x:FocusItem) {
   const target=x.sources.at(-1);
   return target && client.queue.all.find(row=>row.chatId===x.chatId && row.task?.ownerReview!=='focus'
-    && (row.task?.businessKey.startsWith('focus-reply:') || row.task?.businessKey.startsWith('inbox:'))
+    && row.task && replyKind(row.task)
     && row.task.source.messageIds.includes(target))?.task?.taskId;
 }
 const rule=computed(()=>focus.value?.rules.find(r=>r.chatId===props.chatId));
@@ -235,10 +237,7 @@ async function capture(x:FocusItem){
     </div>
     <Modal v-if="deleting" surface :open="true" title="删除这条动态？"
       @update:open="open=>{if(!open&&!busy)deleting=undefined;}">
-      <header class="dlg-title" :data-tauri-drag-region="client.macDragRegion">
-        <h2 aria-hidden="true">删除这条动态？</h2>
-        <button type="button" class="cross" aria-label="关闭" :disabled="busy" @click="deleting=undefined"><Icon name="x"/></button>
-      </header>
+      <DialogHeader title="删除这条动态？" :disabled="busy" @close="deleting=undefined"/>
       <div class="focus-delete">
         <div class="focus-delete-title">
           <small>{{names.get(deleting.chatId)}} · {{timeLabel(deleting.at,true)}}</small>

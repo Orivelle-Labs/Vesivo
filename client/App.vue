@@ -24,6 +24,7 @@ const sidebar = useSelectionIndicator(() => route.name);
 const router = useRouter();
 const updates = useUpdates();
 const updateLabel = computed(() => {
+  if (updates.status === 'major') return '新主版本';
   if (updates.operation === 'install') return updates.waitingForIdle ? '等待中' : '安装中';
   if (updates.operation === 'download') return '下载中';
   return updates.ready ? '可安装' : '有新版本';

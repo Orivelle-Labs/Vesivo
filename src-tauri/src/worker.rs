@@ -27,6 +27,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vesivo_core::{TaskKind, task_purpose};
 #[cfg(windows)]
 use {std::fs::File as ChildStdin, vesivo_core::windows_job::JobChild as Child};
 
@@ -699,10 +700,7 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 fn manual_task(t: &Value) -> bool {
-    t["learning"]["manual"] == true
-        || t["businessKey"]
-            .as_str()
-            .is_some_and(|key| key.starts_with("learning:manual:"))
+    t["learning"]["manual"] == true || TaskKind::of(t) == TaskKind::ManualLearning
 }
 fn explicit_grant(s: &Value, grant: &Value, chat: &str, now: u64) -> bool {
     grant.is_string()
@@ -949,20 +947,14 @@ impl ManualSummary {
             })
     }
     fn claim(&mut self, s: &Value, r: &ModelRequest) -> bool {
-        static TOOL: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
-            serde_json::from_str::<Vec<Value>>(include_str!(
-                "../../crates/vesivo-core/src/agent/tools.json"
-            ))
-            .expect("embedded tools")
-            .into_iter()
-            .find(|t| t["name"] == "memory_search")
-            .expect("learning tool")
-        });
+        let learning_tool = vesivo_core::agent_model_tools()
+            .iter()
+            .find(|t| t["name"] == "memory_search");
         if self.claimed.is_some()
             || !self.can_run(s, r)
             || r.validate().is_err()
             || r.tools.len() != 1
-            || json!(r.tools[0]) != *TOOL
+            || Some(&json!(r.tools[0])) != learning_tool
             || r.messages.len() != 2
             || r.messages[0].role != "system"
             || r.messages[1].role != "user"
@@ -1590,18 +1582,15 @@ impl Worker {
             && task["learning"]["generation"] == s["agent"]["learning"]["generation"]
             && task["learning"]["generation"].is_string()
             && task["learning"]["modelFingerprint"] == r.model_fingerprint;
-        let extraction = task["businessKey"]
-            .as_str()
-            .is_some_and(|k| k.starts_with("extract:"));
+        let kind = TaskKind::of(task);
+        let extraction = kind == TaskKind::Extraction;
         if extraction != r.is_task_extraction()
             || extraction != task["extraction"].is_object()
             || extraction && !current_extraction(&s, task, r, now)
         {
             return false;
         }
-        let delegation = task["businessKey"]
-            .as_str()
-            .is_some_and(|k| k.starts_with("delegate-analysis:"));
+        let delegation = kind == TaskKind::DelegationAnalysis;
         if delegation != r.is_delegation_analysis()
             || delegation != task["delegationAnalysis"].is_object()
             || delegation && !current_delegation(&s, task, r, now)
@@ -4347,18 +4336,16 @@ fn non_reply_task(task: &Value, r: &ModelRequest) -> bool {
     if !task["focusDraft"].is_null() || r.tools.iter().any(|tool| tool.name == "messages_reply") {
         return false;
     }
-    let key = task["businessKey"].as_str().unwrap_or_default();
-    if key.starts_with("focus-analysis:") {
+    let kind = TaskKind::of(task);
+    if kind == TaskKind::FocusAnalysis {
         return task["focusAnalysis"].is_string();
     }
-    if key.starts_with("review:") {
+    if kind == TaskKind::Review {
         return task["review"].is_object()
             && r.tools.len() == 1
             && r.tools[0].name == "memory_search";
     }
-    (key.starts_with("owner:") || key.starts_with("commitment:"))
-        && task["source"]["type"] == "owner_gui"
-        && task["localOnly"] != true
+    kind.owner_work() && task["source"]["type"] == "owner_gui" && task["localOnly"] != true
 }
 // No tools, no images, and exactly the prompt authorized by the running job.
 // A stale queue entry, a general owner task or a handoff grants no such route.
@@ -4460,10 +4447,10 @@ fn current_extraction(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool 
         })
 }
 fn current_focus_task(s: &Value, t: &Value, r: &ModelRequest, now: u64) -> bool {
-    let key = t["businessKey"].as_str().unwrap_or_default();
-    let (rule, tool) = if key.starts_with("focus-analysis:") {
+    let kind = TaskKind::of(t);
+    let (rule, tool) = if kind == TaskKind::FocusAnalysis {
         (&t["focusAnalysis"], "memory_search")
-    } else if key.starts_with("focus-reply:") {
+    } else if kind == TaskKind::FocusReply {
         (&t["focusDraft"]["ruleId"], "messages_reply")
     } else {
         return true;
@@ -4529,20 +4516,4 @@ fn continuous_draft_policy(s: &Value, p: &Value, chat: &str) -> bool {
                         .is_some_and(|ids| ids.iter().any(|id| id == chat))
             })
         })
-}
-
-fn task_purpose(task: &Value) -> crate::protocol::ModelPurpose {
-    use crate::protocol::ModelPurpose::*;
-    if task["learning"].is_object() {
-        Learning
-    } else if task["review"].is_object() {
-        Review
-    } else if task["businessKey"]
-        .as_str()
-        .is_some_and(|key| key.starts_with("inbox:") || key.starts_with("focus-reply:"))
-    {
-        Reply
-    } else {
-        Task
-    }
 }
